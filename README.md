@@ -179,6 +179,11 @@ flowchart LR
 | **SDLC** | Runaway Loops / Cost | `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + `is_blocked` | Caps requests at `60/min` and tokens at `8k/req` / `50k/issue`, halting runaway loops via `is_blocked`. |
 | **CI / Pre-Commit** | Out-of-Scope / Protected Edits | `ScopeGuard` (`agent_quality_gate.py`) | Enforces allowed path prefixes and blocks writes to protected paths before commit. |
 | **CI / Pre-Commit** | Unsafe Code / Style / Secrets | `ASTPolicyGate` + `RuffStandardsGate` + `SecretScanner` | Blocks `eval()`/`exec()`/`shell=True`, `F`/`S`/`E9` lints, and hardcoded secrets (`CRITICAL` tier, exits `1`). |
+
+**API &amp; MCP Authentication Breakdown (`app/main.py` &amp; `app/mcp/gateway.py`):**
+- **REST Endpoints Requiring User Token (`Depends(get_current_user)`):** `POST /api/v1/query`, `POST /api/v1/query/stream`, `GET/POST /api/v1/documents`, `DELETE /api/v1/documents/{document_id}`, `GET /api/v1/tokens/usage`, `POST /api/v1/tokens/limit`, `POST /api/v1/tokens/reset`, `GET /api/v1/tokens/ledger`, `POST /api/v1/memory/chat`, `POST /api/v1/memory/recall`, `POST /api/v1/memory/fact`, `GET /api/v1/memory/threads`.
+- **REST Endpoints Without User Token:** `GET /health`, `GET /healthz`, `GET /readyz`, `GET /api/v1/metrics/observability`, and `POST /webhooks/github` (uses `X-Hub-Signature-256` + `GITHUB_WEBHOOK_SECRET` for remote requests; bypasses verification for `localhost`/`testclient`).
+- **FastMCP Gateway (`/mcp`):** Transport mount does not enforce HTTP `Authorization`; tool-level `auth_token` (Google OAuth ID token) is required by all role-scoped tools via `_resolve_tool_roles()`, while attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution.
 ## 6. Technical Terms and Abbreviations Glossary
 ### Auth & Identity
 | Term | Meaning |
