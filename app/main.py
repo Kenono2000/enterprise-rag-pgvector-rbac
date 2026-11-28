@@ -211,13 +211,9 @@ class MemoryFactRequest(BaseModel):
 
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-    x_user_roles: Optional[str] = Header(default=None),
 ) -> UserIdentity:
     """
-    Authenticate caller via Google OAuth Bearer token or legacy dev header.
-    Priority:
-    1. Authorization: Bearer <google_id_token> -> Google JWKS verified.
-    2. X-User-Roles header (only when REQUIRE_GOOGLE_AUTH is false for local dev).
+    Authenticate caller via Google OAuth Bearer token.
     """
     require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
 
@@ -238,19 +234,6 @@ async def get_current_user(
             email=payload.get("email"),
             roles=roles,
         )
-
-    if not require_google and x_user_roles:
-        try:
-            raw_roles = json.loads(x_user_roles)
-            if not isinstance(raw_roles, list):
-                raise ValueError("X-User-Roles header must be a JSON array of strings")
-            roles = sanitize_roles_for_query(raw_roles)
-            return UserIdentity(sub="legacy-header-user", roles=roles)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid X-User-Roles header format: {exc}",
-            )
 
     if require_google:
         raise HTTPException(
@@ -331,6 +314,13 @@ async def trace_http_requests(request: Request, call_next):
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             span_data["attributes"]["http.status_code"] = response.status_code
             span_data["attributes"]["http.duration_ms"] = elapsed_ms
+            if response.status_code >= 400:
+                logger.error(
+                    "HTTP %s %s failed with status %s",
+                    request.method,
+                    request.url.path,
+                    response.status_code,
+                )
             # Mirror RFC 2026/Streamable HTTP transport headers when present for zero-DPI gateway routing
             mcp_method = request.headers.get("Mcp-Method")
             mcp_name = request.headers.get("Mcp-Name")
@@ -343,7 +333,33 @@ async def trace_http_requests(request: Request, call_next):
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             span_data["attributes"]["http.status_code"] = 500
             span_data["attributes"]["http.error"] = str(exc)
+            logger.error(
+                "Unhandled exception on %s %s: %s",
+                request.method,
+                request.url.path,
+                exc,
+                exc_info=True,
+            )
             raise
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    """Log HTTPException details to Jaeger before returning the JSON response."""
+    from fastapi.responses import JSONResponse
+
+    logger.error(
+        "HTTP %s %s (%s): %s",
+        request.method,
+        request.url.path,
+        exc.status_code,
+        exc.detail,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers=exc.headers,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +421,12 @@ async def query_rag(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AST security violation: {'; '.join(ast_violations)}",
+        )
+    injection_hits = PromptInjectionSanitizer.detect(request.question)
+    if injection_hits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
         )
     allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
     if not allowed_rate:
@@ -606,6 +628,12 @@ async def query_rag_stream(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AST security violation: {'; '.join(ast_violations)}",
+        )
+    injection_hits = PromptInjectionSanitizer.detect(request.question)
+    if injection_hits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
         )
     allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
     if not allowed_rate:

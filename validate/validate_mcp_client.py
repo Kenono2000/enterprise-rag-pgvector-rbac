@@ -1,6 +1,5 @@
 import asyncio
 import io
-import json
 import sys
 import os
 from dotenv import load_dotenv
@@ -14,8 +13,7 @@ class HorizonAuth(BearerAuth):
         self.roles = roles
 
     def auth_flow(self, request):
-        request.headers[""Authorization"] = f"Bearer {self.token.get_secret_value()}"
-        request.headers["x-user-roles"] = json.dumps(self.roles)
+        request.headers["Authorization"] = f"Bearer {self.token.get_secret_value()}"
         yield request
 
 
@@ -34,8 +32,7 @@ if not api_key:
     print("Error: HORIZON_API_KEY not found in .env file")
     sys.exit(1)
 
-# Use Bearer authentication with the API key and include the simulated
-# Auth0 role claim expected by the server's x-user-roles header.
+# Use Bearer authentication with the API key.
 client = Client(
     "https://enterprise-rag-mcp.fastmcp.app/mcp",
     auth=HorizonAuth(api_key, ["finance_executive"]),

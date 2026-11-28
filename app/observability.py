@@ -19,6 +19,54 @@ from contextlib import contextmanager
 logger = logging.getLogger("enterprise_rag.observability")
 
 
+def _attach_jaeger_error_handler(tracer: Any) -> None:
+    """Attach a logging handler that forwards ERROR+ logs to Jaeger via OTel spans."""
+    root_logger = logging.getLogger()
+    if any(isinstance(h, _JaegerSpanLogHandler) for h in root_logger.handlers):
+        return
+    root_logger.addHandler(_JaegerSpanLogHandler(tracer))
+
+
+class _JaegerSpanLogHandler(logging.Handler):
+    """Forward Python ERROR+ log records to the active OTel span or a new error span."""
+
+    def __init__(self, tracer: Any):
+        super().__init__(level=logging.ERROR)
+        self._tracer = tracer
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.name.startswith("opentelemetry."):
+            return
+        try:
+            from opentelemetry import trace
+            from opentelemetry.trace import StatusCode
+
+            msg = self.format(record)
+            attrs = {
+                "log.level": record.levelname,
+                "log.logger": record.name,
+                "log.message": msg[:1000],
+            }
+            span = trace.get_current_span()
+            if span and span.is_recording():
+                span.add_event("error.log", attributes=attrs)
+                span.set_status(StatusCode.ERROR, msg[:256])
+                if record.exc_info and record.exc_info[1]:
+                    span.record_exception(record.exc_info[1])
+            elif self._tracer is not None:
+                start_ns = time.time_ns()
+                err_span = self._tracer.start_span(f"error.log: {record.name}", start_time=start_ns)
+                try:
+                    err_span.set_attributes(attrs)
+                    err_span.set_status(StatusCode.ERROR, msg[:256])
+                    if record.exc_info and record.exc_info[1]:
+                        err_span.record_exception(record.exc_info[1])
+                finally:
+                    err_span.end(end_time=max(time.time_ns(), start_ns + 1))
+        except Exception:  # noqa: S110
+            pass
+
+
 class ObservabilityTracer:
     """
     Centralized observability tracer for Enterprise RAG.
@@ -62,6 +110,7 @@ class ObservabilityTracer:
                 provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
                 trace.set_tracer_provider(provider)
                 self._otel_tracer = trace.get_tracer(self.service_name)
+                _attach_jaeger_error_handler(self._otel_tracer)
                 logger.info("OpenTelemetry OTLP Tracer initialized for service: %s -> %s", self.service_name, endpoint)
             except Exception as exc:
                 logger.warning("OpenTelemetry OTLP setup failed (%s); using structured metric logging.", exc)

@@ -29,13 +29,13 @@ import logging
 import os
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Security, status
+from fastapi import APIRouter, Depends, HTTPException, Security, status
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.jwks import verify_google_token
-from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
+from app.auth.role_mapper import extract_roles
 from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
 from app.db.manager import DatabaseManager
 
@@ -94,14 +94,9 @@ class UserIdentity(BaseModel):
 
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-    x_user_roles: Optional[str] = Header(default=None),
 ) -> UserIdentity:
     """
-    Resolve the caller's identity and application roles.
-
-    Verification priority:
-    1. ``Authorization: Bearer <google_id_token>`` — verified via Google JWKS.
-    2. ``X-User-Roles`` legacy header — only when REQUIRE_GOOGLE_AUTH is not "true".
+    Resolve the caller's identity and application roles via Google OAuth Bearer token.
     """
     require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
 
@@ -124,22 +119,7 @@ async def get_current_user(
             roles=roles,
         )
 
-    # --- Path 2: Legacy X-User-Roles header (dev / backward-compat) ---
-    if not require_google and x_user_roles:
-        try:
-            raw_roles = json.loads(x_user_roles)
-            if not isinstance(raw_roles, list):
-                raise ValueError("X-User-Roles must be a JSON array")
-            roles = sanitize_roles_for_query(raw_roles)
-            logger.debug("Using legacy X-User-Roles header: %s", roles)
-            return UserIdentity(sub="legacy-header-user", roles=roles)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Invalid X-User-Roles header: {exc}",
-            ) from exc
-
-    # --- Path 3: No credentials ---
+    # --- Path 2: No credentials ---
     if require_google:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

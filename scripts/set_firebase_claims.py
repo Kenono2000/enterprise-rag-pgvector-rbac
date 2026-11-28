@@ -68,6 +68,13 @@ def init_firebase(creds_path: str | None = None) -> None:
         return  # already initialised
 
     creds_path = creds_path or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    if not creds_path or not os.path.exists(creds_path):
+        repo_creds = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "service_account.json",
+        )
+        if os.path.exists(repo_creds):
+            creds_path = repo_creds
     if not creds_path:
         sys.exit(
             "[ERROR]  No credentials found.\n"

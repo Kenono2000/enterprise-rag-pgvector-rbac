@@ -1,6 +1,6 @@
 -- ============================================================================
 -- schema.sql
--- PostgreSQL 16 + pgvector Normalized Architecture with Dual Indexing
+-- PostgreSQL 18 + pgvector Normalized Architecture with Dual Indexing
 -- Consolidated Database Initialization, Migration & Seed Script
 -- ============================================================================
 
@@ -387,7 +387,7 @@ CREATE TABLE IF NOT EXISTS rag_access_audit_log (
 CREATE INDEX IF NOT EXISTS idx_rag_audit_caller_time
     ON rag_access_audit_log (caller_id, created_at DESC);
 
--- Defense-in-depth PostgreSQL 16 Row-Level Security (fail-closed on empty/unset app.current_user_roles)
+-- Defense-in-depth PostgreSQL 18 Row-Level Security (fail-closed on empty/unset app.current_user_roles)
 -- Write policies are explicitly scoped to INSERT/UPDATE/DELETE (never FOR ALL) so they cannot OR-bypass SELECT RLS.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
