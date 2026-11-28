@@ -147,7 +147,9 @@ flowchart LR
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
+    S0["Git Commit Trigger<br/>(pre-commit: agent_quality_gate<br/>--staged + quality_proof.json)"] --> S4
     S1["GitHub Webhook<br/>(never_ask_approval, 60s Timeout)"] --> S2["TokenCircuitBreaker<br/>(8k/req, 50k/issue, is_blocked)"] --> S3["LangGraph Cyclic Loop<br/>(init, synth, audit, test, repair)<br/>+ PostgresSaver Checkpoints"] --> S4["CrewAI Tiered Verify<br/>(pro Judge &gt;= 0.70 + flash Triager)<br/>+ SDLC_PARALLEL_VERIFY=true"] --> S5["PolicyEngine.verify_ast()<br/>(blocks eval/exec/shell=True)<br/>+ SecretScanner + Protected Paths"] --> S6["Hermes Skill Distill<br/>(.agent/skills/ + ShareGPT RL)<br/>+ OTel Jaeger LSM &amp; App Insights"]
+    style S0 fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
     style S1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style S2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
     style S3 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
@@ -155,6 +157,27 @@ flowchart LR
     style S5 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
     style S6 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
+### 5.e Safeguard & CI Gate Reference
+**Pre-Commit / CI Quality Gate (`.pre-commit-config.yaml` → `scripts/agent_quality_gate.py`):**
+- **Command:** `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json`
+- **Pass/Fail Rule:** Exits `0` (`passed: true`) only when `blocking_count == 0`; any `BLOCKING` finding exits `1`.
+- **Pipeline Checks (`agent/quality_control.py`):** `ScopeGuard` (allowed path prefixes & protected-path blocks), `SecretScanner` (hardcoded secrets/tokens; escalates `risk_tier` to `CRITICAL`), `ASTPolicyGate` (blocks `eval()`, `exec()`, `compile()`, `__import__()`, `subprocess(..., shell=True)`), and `RuffStandardsGate` (`ruff check --select E,W,F,I,B,S` + `ruff format --check`; `F`/`S`/`E9` are `BLOCKING`, `S101` exempted in `tests/`/`test_*.py`).
+- **Risk Tiers & Proof:** `CRITICAL` (blocking secret), `HIGH` (blocking non-secret), `MEDIUM` (warnings only), `LOW` (clean); `--prove` writes `.pytest_cache/quality_proof.json` (`audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `timestamp_utc`).
+
+**RAG & SDLC Threat-to-Safeguard Matrix:**
+
+| Domain | Threat | Safeguard / Check | Mechanism |
+| :--- | :--- | :--- | :--- |
+| **RAG** | Unauthorized Access | `FORCE RLS` + `GIN ?\|` | PostgreSQL kernel RLS (`app.current_user_roles`) + `jsonb_ops` GIN index for fast RBAC pre-filtering. |
+| **RAG** | Recall Starvation | `hnsw.iterative_scan` | `relaxed_order` iterative HNSW scanning prevents empty/low-recall results under strict RBAC filters. |
+| **RAG** | Prompt / Memory Injection | `PromptInjectionSanitizer` | Unicode `NFKC` normalization + zero-width character stripping before LLM context assembly. |
+| **RAG** | Secret Leakage / Hallucination | `SecretScanner` + RAG Triad + `rag_access_audit_log` | Blocks credential leaks, evaluates Context Relevance / Faithfulness / Answer Relevance, and logs retrieval events. |
+| **SDLC** | Confused Deputy | `check_tool_permission()` | Enforces least-privilege tool authorization and fails closed on empty role/permission lists (`[]`). |
+| **SDLC** | Tool Poisoning (ASI04) | `verify_tool_manifest_integrity()` | Verifies SHA-256 digests of MCP tool manifests against pinned hashes to block rug-pull metadata injection. |
+| **SDLC** | Unsafe Patches | `PolicyEngine.verify_ast()` + Protected Paths | Deterministically blocks dangerous Python AST nodes and prevents writes to protected paths. |
+| **SDLC** | Runaway Loops / Cost | `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + `is_blocked` | Caps requests at `60/min` and tokens at `8k/req` / `50k/issue`, halting runaway loops via `is_blocked`. |
+| **CI / Pre-Commit** | Out-of-Scope / Protected Edits | `ScopeGuard` (`agent_quality_gate.py`) | Enforces allowed path prefixes and blocks writes to protected paths before commit. |
+| **CI / Pre-Commit** | Unsafe Code / Style / Secrets | `ASTPolicyGate` + `RuffStandardsGate` + `SecretScanner` | Blocks `eval()`/`exec()`/`shell=True`, `F`/`S`/`E9` lints, and hardcoded secrets (`CRITICAL` tier, exits `1`). |
 ## 6. Technical Terms & Abbreviations Glossary
 ### Auth & Identity
 | Term | Meaning |
