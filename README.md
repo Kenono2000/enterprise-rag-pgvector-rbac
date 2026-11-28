@@ -1,5 +1,5 @@
 # 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC — Interview Cheatsheet
-**TOC**: [1. Pitch](#1-30-second-elevator-pitch) | [2. Key Numbers](#2-key-numbers--performance-benchmarks) | [3. Trade-Offs](#3-component-selection--trade-offs-when--why) | [4.a In-DB RBAC](#4a-in-db-rbac--vector-storage-schemasql-appdb) | [4.b Auth & PKCE](#4b-stateless-identity--oauth-20-pkce-appauth) | [4.c Hybrid RAG](#4c-ingestion--hybrid-rag-scriptsingestpy-libs) | [4.d FastMCP & SDLC](#4d-gateways-observability--autonomous-sdlc-appmcpgatewaypy-agent) | [4.e Multi-Cloud](#4e-multi-cloud-vector-switching) | [5. Safeguards](#5-safeguarding-rag--sdlc--quick-drill-checklist)
+**TOC**: [1. Pitch](#1-30-second-elevator-pitch) | [2. Key Numbers](#2-key-numbers--performance-benchmarks) | [3. Trade-Offs](#3-component-selection--trade-offs-when--why) | [4.a In-DB RBAC](#4a-in-db-rbac--vector-storage-schemasql-appdb) | [4.b Auth & PKCE](#4b-stateless-identity--oauth-20-pkce-appauth) | [4.c Hybrid RAG](#4c-ingestion--hybrid-rag-scriptsingestpy-libs) | [4.d FastMCP & SDLC](#4d-gateways-observability--autonomous-sdlc-appmcpgatewaypy-agent) | [4.e Multi-Cloud](#4e-multi-cloud-vector-switching) | [5. Safeguards](#5-safeguarding-rag--sdlc--quick-drill-checklist) | [6. Glossary](#6-technical-terms--abbreviations-glossary)
 ## 1. 30-Second Elevator Pitch
 Production-grade **Zero-Trust Enterprise RAG & Autonomous SDLC** platform. Enforces **shift-left in-database RBAC** (`pgvector` + PostgreSQL 16 `FORCE RLS` + GIN pre-filtering), **stateless OAuth 2.0 PKCE**, **Hybrid RRF + RAG Triad** evaluation, and a **Fail-Closed FastMCP Gateway** with SHA-256 manifest pinning and LangGraph self-healing SDLC workflows.
 ```mermaid
@@ -114,39 +114,90 @@ flowchart LR
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    U1["Login / F5"] --> U2["PKCE + HMAC Cookie<br/>(15m idle / 12h max)"] --> U3["UserClaims<br/>(extra=forbid)"] --> U4["PromptInjectionSanitizer<br/>+ SecretScanner"]
+    U1["Login / F5"] --> U2["PKCE + HMAC State (300s)<br/>+ zlib HMAC Cookie (15m/12h)"] --> U3["RS256 JWKS (leeway=60s)<br/>+ UserClaims (extra=forbid)"] --> U4["sanitize_roles_for_query()<br/>+ PG16 FORCE RLS &amp; GIN (?|)"] --> U5["PromptInjectionSanitizer<br/>+ SecretScanner + Audit Log"]
     style U1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style U2 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style U3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
-    style U4 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style U4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
+    style U5 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
 ```
 ### 5.b REST API Safeguards (`FastAPI`)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    A1["API Request"] --> A2["sanitize_roles_for_query()<br/>+ Rate Limit (60/m)"] --> A3["PG16 FORCE RLS<br/>+ GIN (?|)"] --> A4["RAG Triad +<br/>rag_access_audit_log"]
+    A1["API Request<br/>(Bearer JWT)"] --> A2["RS256 JWKS + UserClaims<br/>(extra=forbid)"] --> A3["SlidingWindowRateLimiter (60/m)<br/>+ TokenCircuitBreaker (8k/50k)"] --> A4["sanitize_roles_for_query()<br/>+ PG16 FORCE RLS &amp; GIN (?|)"] --> A5["PromptInjectionSanitizer<br/>+ SecretScanner + RAG Triad + Audit Log"]
     style A1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
-    style A2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
-    style A3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
-    style A4 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style A2 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style A3 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style A4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
+    style A5 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
 ### 5.c MCP Gateway Safeguards (`FastMCP`)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    M1["/mcp Call"] --> M2["check_tool_permission()<br/>(Fail-Closed [])"] --> M3["extra=forbid +<br/>Manifest SHA-256 Pin"] --> M4["propose_patch:<br/>verify_ast + SecretScanner"]
+    M1["/mcp Call<br/>(Bearer JWT)"] --> M2["RS256 JWKS + UserClaims<br/>+ extra=forbid Schemas"] --> M3["check_tool_permission() (Fail-Closed [])<br/>+ verify_tool_manifest_integrity() (SHA-256)"] --> M4["Rate Limit (60/m) + TokenBreaker<br/>+ sanitize_roles_for_query() + FORCE RLS"] --> M5["PromptInjectionSanitizer + SecretScanner<br/>+ propose_patch (verify_ast + Protected Paths)"]
     style M1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
-    style M2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
-    style M3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
-    style M4 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+    style M2 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style M3 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style M4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
+    style M5 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
 ### 5.d Autonomous SDLC Safeguards (`agent/`)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    S1["Webhook<br/>(never_ask_approval)"] --> S2["TokenCircuitBreaker<br/>(8k/req, 50k/issue)"] --> S3["LangGraph PostgresSaver<br/>+ CrewAI Judge"] --> S4["PolicyEngine.verify_ast()<br/>+ Hermes Skill"]
+    S1["GitHub Webhook<br/>(never_ask_approval, 60s Timeout)"] --> S2["TokenCircuitBreaker<br/>(8k/req, 50k/issue, is_blocked)"] --> S3["LangGraph Cyclic Loop<br/>(init, synth, audit, test, repair)<br/>+ PostgresSaver Checkpoints"] --> S4["CrewAI Tiered Verify<br/>(pro Judge &gt;= 0.70 + flash Triager)<br/>+ SDLC_PARALLEL_VERIFY=true"] --> S5["PolicyEngine.verify_ast()<br/>(blocks eval/exec/shell=True)<br/>+ SecretScanner + Protected Paths"] --> S6["Hermes Skill Distill<br/>(.agent/skills/ + ShareGPT RL)<br/>+ OTel Jaeger LSM &amp; App Insights"]
     style S1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style S2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
     style S3 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
-    style S4 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style S4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
+    style S5 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style S6 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
+## 6. Technical Terms & Abbreviations Glossary
+### Auth & Identity
+| Term | Meaning |
+| :--- | :--- |
+| **OAuth 2.0** | Open Authorization 2.0: industry-standard delegated authorization framework allowing users to grant scoped access without sharing passwords. |
+| **PKCE** | Proof Key for Code Exchange: OAuth 2.0 extension binding the authorization request to the token exchange via a cryptographic `code_verifier`/`code_challenge` to prevent code interception. |
+| **S256** | SHA-256 PKCE code challenge method: hashes the random `code_verifier` with SHA-256 before sending it to the IdP, ensuring only the original client can exchange the code. |
+| **HMAC / HMAC-SHA256** | Hash-based Message Authentication Code: symmetric keyed hash used here to sign stateless PKCE `state` payloads and `zlib`-compressed session cookies against tampering. |
+| **JWKS** | JSON Web Key Set: public cryptographic keys published by an IdP (`/.well-known/jwks.json`) used to verify incoming JWT signatures without shared secrets. |
+| **JWT** | JSON Web Token: compact, URL-safe, signed token carrying user identity claims (`sub`, `email`, `roles`) between the IdP, UI, API, and MCP gateway. |
+| **RS256** | RSA Signature with SHA-256: asymmetric JWT signing algorithm verified against the IdP's public JWKS (configured with `leeway=60s` for clock skew). |
+| **TTL** | Time To Live: strict expiration window limiting token/state validity (e.g., `300s` for PKCE `state`, `15m` idle / `12h` max for session cookies). |
+| **IdP** | Identity Provider: external authentication authority (Google, Azure AD, Okta, AWS Cognito, Keycloak) that issues and signs identity tokens. |
+| **RBAC** | Role-Based Access Control: restricts data and tool access based on verified user roles (`engineer`, `admin`, `compliance_auditor`, etc.) rather than individual user IDs. |
+| **SOC-2** | System and Organization Controls 2: enterprise security/compliance standard requiring strict session bounds, least-privilege access, and immutable audit trails. |
+### Database & Vector Search
+| Term | Meaning |
+| :--- | :--- |
+| **PG16** | PostgreSQL 16: relational database engine hosting both transactional metadata, `pgvector` embeddings, and kernel-level Row-Level Security. |
+| **RLS / FORCE RLS** | Row-Level Security: PostgreSQL kernel policy filtering rows per session (`app.current_user_roles`); `FORCE RLS` ensures even table owners cannot bypass it. |
+| **GIN** | Generalized Inverted Index: index type for composite/array/JSONB values; `jsonb_ops` accelerates the `?|` key-existence operator for fast RBAC role pre-filtering. |
+| **HNSW** | Hierarchical Navigable Small World: multi-layer graph index for fast approximate nearest-neighbor vector search; paired with `hnsw.iterative_scan = 'relaxed_order'` to prevent recall starvation. |
+| **ANN** | Approximate Nearest Neighbor: high-speed similarity search trading exactness for sub-linear latency on high-dimensional vector embeddings. |
+| **MRL** | Matryoshka Representation Learning: embedding training technique allowing 3072-d vectors to be truncated to 1536-d (50% RAM savings) with L2 re-normalization and minimal recall loss. |
+| **`halfvec(1536)`** | pgvector IEEE 754 16-bit floating-point (`binary16`) vector type: cuts storage/RAM another 50% (75% total) and doubles max HNSW dimensions to 4,000. |
+| **`NaN` / `±Inf`** | Not a Number / Positive or Negative Infinity: invalid float values scrubbed to `0.0` by `format_halfvec()` before SQL writes to prevent distance corruption. |
+### RAG & Security
+| Term | Meaning |
+| :--- | :--- |
+| **RAG** | Retrieval-Augmented Generation: grounds LLM responses in retrieved enterprise documents rather than relying solely on parametric model memory. |
+| **RRF** | Reciprocal Rank Fusion: rank-aggregation algorithm merging dense vector similarity (`pgvector`) and sparse keyword rankings (`BM25`) into a unified relevance score. |
+| **BM25** | Best Matching 25: classic probabilistic sparse/lexical ranking algorithm that complements dense semantic search for exact identifiers, error codes, and symbols. |
+| **NFKC** | Normalization Form Compatibility Composition: Unicode normalization applied by `PromptInjectionSanitizer` to collapse homoglyphs and strip zero-width characters before LLM context assembly. |
+| **O(1)** | Constant-time lookup: achieved during document ingestion by hashing 64KB chunks with SHA-256 to skip unchanged files without re-embedding. |
+### Gateways, SDLC & Observability
+| Term | Meaning |
+| :--- | :--- |
+| **MCP / FastMCP** | Model Context Protocol: standardized protocol exposing tools, resources, and prompts to AI agents over `streamable-http` or `stdio`. |
+| **RFC 9728 / RFC 8707** | OAuth 2.0 Protected Resource Metadata / Resource Indicators: standards for machine-readable gateway discovery (`get_gateway_metadata`) and audience/scope-bound tokens. |
+| **ASI04** | OWASP Agentic Security Initiative #04: threat category covering Tool Poisoning and Rug-Pull metadata injection, mitigated by SHA-256 manifest pinning (`verify_tool_manifest_integrity()`). |
+| **AST** | Abstract Syntax Tree: structural code representation inspected by `PolicyEngine.verify_ast()` to deterministically block `eval()`, `exec()`, `compile()`, `__import__()`, and `subprocess(shell=True)`. |
+| **SDLC** | Software Development Life Cycle: automated end-to-end engineering loop (triage → synthesize → audit → test → repair) orchestrated by LangGraph, CrewAI, and Hermes. |
+| **RL / GRPO** | Reinforcement Learning / Group Relative Policy Optimization: exports ShareGPT trajectories with Atropos step rewards so Hermes can distill verified patches into reusable skills. |
+| **OTel** | OpenTelemetry: vendor-neutral observability SDK capturing distributed traces and spans across FastAPI, FastMCP, and SDLC agents. |
+| **LSM** | Log-Structured Merge-tree: high-throughput append-only storage engine used by Jaeger Badger for 7-day local trace persistence. |
+| **SLA** | Service Level Agreement: measurable reliability, latency, and security bounds (e.g., 60 req/min rate limit, 60s webhook timeout, >0.90 Context Precision). |
