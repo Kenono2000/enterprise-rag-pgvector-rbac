@@ -1,5 +1,5 @@
 # 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC — Interview Cheatsheet
-**Deep-dive**: [SAFEGUARD.md](SAFEGUARD.md)
+**TOC**: [1. Pitch](#1-30-second-elevator-pitch) | [2. Key Numbers](#2-key-numbers--performance-benchmarks) | [3. Trade-Offs](#3-component-selection--trade-offs-when--why) | [4.a In-DB RBAC](#4a-in-db-rbac--vector-storage-schemasql-appdb) | [4.b Auth & PKCE](#4b-stateless-identity--oauth-20-pkce-appauth) | [4.c Hybrid RAG](#4c-ingestion--hybrid-rag-scriptsingestpy-libs) | [4.d FastMCP & SDLC](#4d-gateways-observability--autonomous-sdlc-appmcpgatewaypy-agent) | [4.e Multi-Cloud](#4e-multi-cloud-vector-switching) | [5. Safeguards](#5-safeguarding-rag--sdlc--quick-drill-checklist)
 ## 1. 30-Second Elevator Pitch
 Production-grade **Zero-Trust Enterprise RAG & Autonomous SDLC** platform. Enforces **shift-left in-database RBAC** (`pgvector` + PostgreSQL 16 `FORCE RLS` + GIN pre-filtering), **stateless OAuth 2.0 PKCE**, **Hybrid RRF + RAG Triad** evaluation, and a **Fail-Closed FastMCP Gateway** with SHA-256 manifest pinning and LangGraph self-healing SDLC workflows.
 ```mermaid
@@ -27,7 +27,7 @@ flowchart LR
     style RAG fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style SDLC fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-## 2. Instant-Recall Numbers & SLAs
+## 2. Key Numbers & Performance Benchmarks
 | Metric / Bound | Value | Why It Matters |
 | :--- | :--- | :--- |
 | **Vector RAM Savings** | **75%** (`3.08 KB` vs `12.28 KB`) | Matryoshka 3072-d → 1536-d (50%) + `halfvec(1536)` binary16 (50%) with **>98% recall** |
@@ -107,8 +107,46 @@ flowchart LR
     style Eng fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
 - **Quad-Mode Adapter**: `get_vector_search_adapter()` switches between `pgvector`, Azure AI Search, GCP Vertex AI, and Databricks Vector Search via `.env` with native RBAC pre-filtering.
-## 5. Deep-Dive Interview Q&A Toolkit
-- *"How do you prevent ANN recall starvation with RBAC?"* → `GIN (jsonb_ops)` pre-filters `allowed_roles ?| $2::text[]`, and pgvector 0.8+ `hnsw.iterative_scan = 'relaxed_order'` resumes discarded candidates in `ef_search` batches (80/40/20 by role cardinality).
-- *"How do you stop confused deputy / tool poisoning in MCP?"* → `check_tool_permission()` fails closed on empty claims (`roles == []`), `verify_tool_manifest_integrity()` pins a canonical SHA-256 over tool names/roles/docstrings/schemas, and `propose_patch` runs `PromptInjectionSanitizer` + `SecretScanner` + `PolicyEngine.verify_ast`.
-- *"Why `jsonb_ops` instead of `jsonb_path_ops`?"* → The key-existence operator `?|` is only accelerated by `jsonb_ops` (`jsonb_path_ops` only supports `@>`, `@?`, `@@`).
-- *"How does the autonomous SDLC recover from crashes?"* → LangGraph `PostgresSaver` (`sdlc_workflow_checkpoints`) checkpoints every node for pod-restart resume and time-travel recovery.
+## 5. Safeguarding RAG & SDLC — Quick-Drill Checklist
+- **RAG Threats**: Unauthorized access → `FORCE RLS` + GIN `?|`; Recall starvation → `hnsw.iterative_scan`; Prompt/memory injection → `PromptInjectionSanitizer`; Secret leakage / hallucination → `SecretScanner` + RAG Triad + `rag_access_audit_log`.
+- **SDLC Threats**: Confused deputy → `check_tool_permission()` (fail-closed on `[]`); Tool poisoning (ASI04) → `verify_tool_manifest_integrity()` (SHA-256); Unsafe patches → `PolicyEngine.verify_ast()` + protected-path checks; Runaway loops/cost → `SlidingWindowRateLimiter` (60/m) + `TokenCircuitBreaker` (8k/50k) + `is_blocked`.
+### 5.a UI App Safeguards (`Streamlit`)
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    U1["Login / F5"] --> U2["PKCE + HMAC Cookie<br/>(15m idle / 12h max)"] --> U3["UserClaims<br/>(extra=forbid)"] --> U4["PromptInjectionSanitizer<br/>+ SecretScanner"]
+    style U1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style U2 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style U3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style U4 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+```
+### 5.b REST API Safeguards (`FastAPI`)
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    A1["API Request"] --> A2["sanitize_roles_for_query()<br/>+ Rate Limit (60/m)"] --> A3["PG16 FORCE RLS<br/>+ GIN (?|)"] --> A4["RAG Triad +<br/>rag_access_audit_log"]
+    style A1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style A2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style A3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style A4 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+```
+### 5.c MCP Gateway Safeguards (`FastMCP`)
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    M1["/mcp Call"] --> M2["check_tool_permission()<br/>(Fail-Closed [])"] --> M3["extra=forbid +<br/>Manifest SHA-256 Pin"] --> M4["propose_patch:<br/>verify_ast + SecretScanner"]
+    style M1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style M2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style M3 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style M4 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+```
+### 5.d Autonomous SDLC Safeguards (`agent/`)
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    S1["Webhook<br/>(never_ask_approval)"] --> S2["TokenCircuitBreaker<br/>(8k/req, 50k/issue)"] --> S3["LangGraph PostgresSaver<br/>+ CrewAI Judge"] --> S4["PolicyEngine.verify_ast()<br/>+ Hermes Skill"]
+    style S1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style S2 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style S3 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style S4 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+```
