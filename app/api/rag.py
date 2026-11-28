@@ -223,7 +223,10 @@ async def _retrieve_and_build_prompt(
         raw_content = str(r.get("content") or "")
         if PromptInjectionSanitizer.detect(raw_content):
             logger.warning("Potential indirect prompt injection detected in RAG doc_id=%s", r.get("document_id"))
-        fenced = PromptInjectionSanitizer.fence_untrusted_text(raw_content, source=f"rag_{r.get('document_id', 'doc')}")
+        cleaned_content = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(raw_content)
+        )
+        fenced = PromptInjectionSanitizer.fence_untrusted_text(cleaned_content, source=f"rag_{r.get('document_id', 'doc')}")
         fenced_chunks.append(f"[{r['title']}]:\n{fenced}")
     context_chunks = "\n\n".join(fenced_chunks)
 
@@ -273,7 +276,12 @@ async def query_rag(
             authorized_roles_evaluated=user.roles,
         )
 
-    answer_text = await chat_completion(prompt)
+    from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+
+    raw_answer_text = await chat_completion(prompt)
+    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        SecretScanner.redact_secrets(raw_answer_text)
+    )
     await _record_tokens_safe(
         caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode
     )

@@ -470,6 +470,8 @@ def test_mcp_tool_schemas_forbid_extra_fields():
     from app.mcp.gateway import (
         MCPHermesSkillRequest,
         MCPListDocumentsRequest,
+        MCPMemoryCleanupRequest,
+        MCPMemorySummaryRequest,
         MCPPatchRequest,
         MCPSDLCCrewRequest,
         MCPSearchRequest,
@@ -481,12 +483,22 @@ def test_mcp_tool_schemas_forbid_extra_fields():
         MCPSDLCCrewRequest,
         MCPHermesSkillRequest,
         MCPListDocumentsRequest,
+        MCPMemoryCleanupRequest,
+        MCPMemorySummaryRequest,
     )
     for model in models:
         assert model.model_config.get("extra") == "forbid"
         with pytest.raises(pydantic.ValidationError):
-            model(question="q", branch_name="b", issue_title="i", query="q",
-                  patch_content="p", unexpected_field="boom")
+            model(
+                question="q",
+                branch_name="b",
+                issue_title="i",
+                query="q",
+                patch_content="p",
+                thread_id="t",
+                summary="s",
+                unexpected_field="boom",
+            )
 
 
 def test_api_schemas_forbid_extra_fields():

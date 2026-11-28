@@ -32,7 +32,7 @@ from app.db import DatabaseManager, generate_embedding, chat_completion, chat_co
 from app.rag import ContextAssembler, RAGTriadEvaluator
 from app.auth import verify_google_token, extract_roles
 from agent.guardrails import PolicyEngine
-from agent.quality_control import SecretScanner
+from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.role_mapper import sanitize_roles_for_query
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
@@ -498,7 +498,9 @@ async def query_rag(
 
     gen_start = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
-    answer_text = SecretScanner.redact_secrets(raw_answer_text)
+    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        SecretScanner.redact_secrets(raw_answer_text)
+    )
     gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
     p_tokens = len(prompt.split())
     c_tokens = len(answer_text.split())

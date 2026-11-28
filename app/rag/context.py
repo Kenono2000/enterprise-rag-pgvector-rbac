@@ -61,7 +61,12 @@ class ContextAssembler:
 
         if PromptInjectionSanitizer.detect(content):
             logger.warning("Potential indirect prompt injection detected in RAG chunk title=%r chunk=%d", title, chunk_index)
-            content = PromptInjectionSanitizer.fence_untrusted_text(content, source=f"rag_{title}_c{chunk_index}")
+            cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+                PromptInjectionSanitizer.strip_invisible_chars(content)
+            )
+            content = PromptInjectionSanitizer.fence_untrusted_text(cleaned, source=f"rag_{title}_c{chunk_index}")
+        else:
+            content = PromptInjectionSanitizer.strip_invisible_chars(content)
         return f"[Doc: {title}, Chunk {chunk_index}]:\n{content}"
 
     @classmethod

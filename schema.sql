@@ -23,14 +23,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- 2. Master Documents Table (Metadata, Governance, De-duplication)
-DROP TABLE IF EXISTS document_chunks CASCADE;
-DROP TABLE IF EXISTS documents CASCADE;
-DROP TABLE IF EXISTS sdlc_outbox_events CASCADE;
-DROP TABLE IF EXISTS sdlc_workflow_checkpoints CASCADE;
-DROP TABLE IF EXISTS token_consumption_ledger CASCADE;
-DROP TABLE IF EXISTS token_managed_limits CASCADE;
-
-CREATE TABLE documents (
+CREATE TABLE IF NOT EXISTS documents (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     document_id VARCHAR(100) NOT NULL UNIQUE,
     title VARCHAR(255) NOT NULL,
@@ -44,14 +37,18 @@ CREATE TABLE documents (
 );
 
 -- Trigger for documents updated_at
-DROP TRIGGER IF EXISTS trg_documents_updated_at ON documents;
-CREATE TRIGGER trg_documents_updated_at
-    BEFORE UPDATE ON documents
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_documents_updated_at') THEN
+        CREATE TRIGGER trg_documents_updated_at
+            BEFORE UPDATE ON documents
+            FOR EACH ROW
+            EXECUTE FUNCTION update_updated_at_column();
+    END IF;
+END $$;
 
 -- 3. Document Chunks Table (Vector Embeddings, 16-bit halfvec Compaction, Content, Chunk Sequence)
-CREATE TABLE document_chunks (
+CREATE TABLE IF NOT EXISTS document_chunks (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
     chunk_id VARCHAR(128) NOT NULL UNIQUE,
@@ -114,7 +111,7 @@ ON document_chunks
 USING gin (tsv);
 
 -- 5.7 Transactional Outbox & Distributed Worker Queue (FOR UPDATE SKIP LOCKED)
-CREATE TABLE sdlc_outbox_events (
+CREATE TABLE IF NOT EXISTS sdlc_outbox_events (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     event_key VARCHAR(128) NOT NULL UNIQUE,
     aggregate_type VARCHAR(64) NOT NULL DEFAULT 'sdlc_webhook',
@@ -132,7 +129,7 @@ ON sdlc_outbox_events (created_at ASC)
 WHERE status = 'PENDING';
 
 -- 5.8 LangGraph PostgreSQL Checkpoint Persistence (PostgresSaver Crash-Resilient Resume)
-CREATE TABLE sdlc_workflow_checkpoints (
+CREATE TABLE IF NOT EXISTS sdlc_workflow_checkpoints (
     thread_id VARCHAR(255) NOT NULL,
     checkpoint_ns VARCHAR(255) NOT NULL DEFAULT '',
     checkpoint_id VARCHAR(255) NOT NULL,
@@ -147,7 +144,7 @@ CREATE INDEX IF NOT EXISTS idx_sdlc_checkpoints_thread
 ON sdlc_workflow_checkpoints (thread_id, created_at DESC);
 
 -- 5.9 Token Consumption Ledger & Managed Budget Limits
-CREATE TABLE token_consumption_ledger (
+CREATE TABLE IF NOT EXISTS token_consumption_ledger (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL,
     model VARCHAR(100) NOT NULL DEFAULT 'gpt-4o',
@@ -165,7 +162,7 @@ ON token_consumption_ledger (caller_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_token_ledger_created_at
 ON token_consumption_ledger (created_at DESC);
 
-CREATE TABLE token_managed_limits (
+CREATE TABLE IF NOT EXISTS token_managed_limits (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL UNIQUE,
     max_budget_tokens BIGINT NOT NULL DEFAULT 50000,
@@ -180,11 +177,15 @@ CREATE TABLE token_managed_limits (
 );
 
 -- Trigger for token_managed_limits updated_at
-DROP TRIGGER IF EXISTS trg_token_managed_limits_updated_at ON token_managed_limits;
-CREATE TRIGGER trg_token_managed_limits_updated_at
-    BEFORE UPDATE ON token_managed_limits
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_token_managed_limits_updated_at') THEN
+        CREATE TRIGGER trg_token_managed_limits_updated_at
+            BEFORE UPDATE ON token_managed_limits
+            FOR EACH ROW
+            EXECUTE FUNCTION update_updated_at_column();
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_token_limits_caller
 ON token_managed_limits (caller_id);
@@ -197,12 +198,8 @@ ON token_managed_limits (caller_id);
 -- contract as documents, so shared memory inherits the project's zero-trust
 -- RBAC invariants (see app/memory/store.py).
 
-DROP TABLE IF EXISTS shared_chat_messages CASCADE;
-DROP TABLE IF EXISTS shared_chat_threads CASCADE;
-DROP TABLE IF EXISTS agent_memories CASCADE;
-
 -- Shared chat threads: a conversation visible to every role in allowed_roles.
-CREATE TABLE shared_chat_threads (
+CREATE TABLE IF NOT EXISTS shared_chat_threads (
     thread_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     title VARCHAR(255) NOT NULL,
     created_by VARCHAR(128) NOT NULL DEFAULT 'anonymous',
@@ -218,7 +215,7 @@ CREATE INDEX IF NOT EXISTS idx_shared_threads_created_at
     ON shared_chat_threads (created_at DESC);
 
 -- Shared chat messages: each message embedded for semantic recall.
-CREATE TABLE shared_chat_messages (
+CREATE TABLE IF NOT EXISTS shared_chat_messages (
     message_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     thread_id UUID NOT NULL REFERENCES shared_chat_threads(thread_id) ON DELETE CASCADE,
     role VARCHAR(32) NOT NULL DEFAULT 'user',
@@ -238,7 +235,7 @@ CREATE INDEX IF NOT EXISTS idx_shared_messages_embedding_hnsw
 
 -- Agent memories: durable cross-agent facts with semantic embeddings.
 -- memory_key is unique so re-learning a fact upserts rather than duplicates.
-CREATE TABLE agent_memories (
+CREATE TABLE IF NOT EXISTS agent_memories (
     memory_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     memory_key VARCHAR(128) NOT NULL UNIQUE,
     value TEXT NOT NULL,
@@ -261,18 +258,26 @@ CREATE INDEX IF NOT EXISTS idx_agent_memories_key
     ON agent_memories (memory_key);
 
 -- Trigger for shared_chat_threads updated_at
-DROP TRIGGER IF EXISTS trg_shared_threads_updated_at ON shared_chat_threads;
-CREATE TRIGGER trg_shared_threads_updated_at
-    BEFORE UPDATE ON shared_chat_threads
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_shared_threads_updated_at') THEN
+        CREATE TRIGGER trg_shared_threads_updated_at
+            BEFORE UPDATE ON shared_chat_threads
+            FOR EACH ROW
+            EXECUTE FUNCTION update_updated_at_column();
+    END IF;
+END $$;
 
 -- Trigger for agent_memories updated_at
-DROP TRIGGER IF EXISTS trg_agent_memories_updated_at ON agent_memories;
-CREATE TRIGGER trg_agent_memories_updated_at
-    BEFORE UPDATE ON agent_memories
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_agent_memories_updated_at') THEN
+        CREATE TRIGGER trg_agent_memories_updated_at
+            BEFORE UPDATE ON agent_memories
+            FOR EACH ROW
+            EXECUTE FUNCTION update_updated_at_column();
+    END IF;
+END $$;
 
 -- NOTE: hnsw.iterative_scan / hnsw.max_scan_tuples / hnsw.ef_search are
 -- PGC_USERSET session GUCs applied per connection at runtime by
@@ -383,6 +388,7 @@ CREATE INDEX IF NOT EXISTS idx_rag_audit_caller_time
     ON rag_access_audit_log (caller_id, created_at DESC);
 
 -- Defense-in-depth PostgreSQL 16 Row-Level Security (fail-closed on empty/unset app.current_user_roles)
+-- Write policies are explicitly scoped to INSERT/UPDATE/DELETE (never FOR ALL) so they cannot OR-bypass SELECT RLS.
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS rls_documents_select ON documents;
@@ -392,10 +398,19 @@ CREATE POLICY rls_documents_select ON documents
         allowed_roles ?| string_to_array(NULLIF(current_setting('app.current_user_roles', true), ''), ',')
     );
 DROP POLICY IF EXISTS rls_documents_write ON documents;
-CREATE POLICY rls_documents_write ON documents
-    FOR ALL
+DROP POLICY IF EXISTS rls_documents_insert ON documents;
+CREATE POLICY rls_documents_insert ON documents
+    FOR INSERT
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_documents_update ON documents;
+CREATE POLICY rls_documents_update ON documents
+    FOR UPDATE
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only')
-    WITH CHECK (true);
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_documents_delete ON documents;
+CREATE POLICY rls_documents_delete ON documents
+    FOR DELETE
+    USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
 
 ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE document_chunks FORCE ROW LEVEL SECURITY;
@@ -410,10 +425,19 @@ CREATE POLICY rls_document_chunks_select ON document_chunks
         )
     );
 DROP POLICY IF EXISTS rls_document_chunks_write ON document_chunks;
-CREATE POLICY rls_document_chunks_write ON document_chunks
-    FOR ALL
+DROP POLICY IF EXISTS rls_document_chunks_insert ON document_chunks;
+CREATE POLICY rls_document_chunks_insert ON document_chunks
+    FOR INSERT
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_document_chunks_update ON document_chunks;
+CREATE POLICY rls_document_chunks_update ON document_chunks
+    FOR UPDATE
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only')
-    WITH CHECK (true);
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_document_chunks_delete ON document_chunks;
+CREATE POLICY rls_document_chunks_delete ON document_chunks
+    FOR DELETE
+    USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
 
 ALTER TABLE shared_chat_threads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE shared_chat_threads FORCE ROW LEVEL SECURITY;
@@ -424,10 +448,19 @@ CREATE POLICY rls_shared_threads_select ON shared_chat_threads
         allowed_roles ?| string_to_array(NULLIF(current_setting('app.current_user_roles', true), ''), ',')
     );
 DROP POLICY IF EXISTS rls_shared_threads_write ON shared_chat_threads;
-CREATE POLICY rls_shared_threads_write ON shared_chat_threads
-    FOR ALL
+DROP POLICY IF EXISTS rls_shared_threads_insert ON shared_chat_threads;
+CREATE POLICY rls_shared_threads_insert ON shared_chat_threads
+    FOR INSERT
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_shared_threads_update ON shared_chat_threads;
+CREATE POLICY rls_shared_threads_update ON shared_chat_threads
+    FOR UPDATE
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only')
-    WITH CHECK (true);
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_shared_threads_delete ON shared_chat_threads;
+CREATE POLICY rls_shared_threads_delete ON shared_chat_threads
+    FOR DELETE
+    USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
 
 ALTER TABLE shared_chat_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE shared_chat_messages FORCE ROW LEVEL SECURITY;
@@ -442,10 +475,19 @@ CREATE POLICY rls_shared_messages_select ON shared_chat_messages
         )
     );
 DROP POLICY IF EXISTS rls_shared_messages_write ON shared_chat_messages;
-CREATE POLICY rls_shared_messages_write ON shared_chat_messages
-    FOR ALL
+DROP POLICY IF EXISTS rls_shared_messages_insert ON shared_chat_messages;
+CREATE POLICY rls_shared_messages_insert ON shared_chat_messages
+    FOR INSERT
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_shared_messages_update ON shared_chat_messages;
+CREATE POLICY rls_shared_messages_update ON shared_chat_messages
+    FOR UPDATE
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only')
-    WITH CHECK (true);
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_shared_messages_delete ON shared_chat_messages;
+CREATE POLICY rls_shared_messages_delete ON shared_chat_messages
+    FOR DELETE
+    USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
 
 ALTER TABLE agent_memories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE agent_memories FORCE ROW LEVEL SECURITY;
@@ -456,7 +498,24 @@ CREATE POLICY rls_agent_memories_select ON agent_memories
         allowed_roles ?| string_to_array(NULLIF(current_setting('app.current_user_roles', true), ''), ',')
     );
 DROP POLICY IF EXISTS rls_agent_memories_write ON agent_memories;
-CREATE POLICY rls_agent_memories_write ON agent_memories
-    FOR ALL
+DROP POLICY IF EXISTS rls_agent_memories_insert ON agent_memories;
+CREATE POLICY rls_agent_memories_insert ON agent_memories
+    FOR INSERT
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_agent_memories_update ON agent_memories;
+CREATE POLICY rls_agent_memories_update ON agent_memories
+    FOR UPDATE
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only')
-    WITH CHECK (true);
+    WITH CHECK (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+DROP POLICY IF EXISTS rls_agent_memories_delete ON agent_memories;
+CREATE POLICY rls_agent_memories_delete ON agent_memories
+    FOR DELETE
+    USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
+
+-- ============================================================================
+-- 8. Idempotent Schema Alterations (ALTER OBJECT)
+-- ============================================================================
+-- Convention: When a change requires altering an existing object:
+--   1. Update the object's CREATE statement above for fresh installations.
+--   2. Add an idempotent ALTER statement here (e.g. ADD COLUMN IF NOT EXISTS)
+--      for existing databases.

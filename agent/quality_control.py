@@ -17,6 +17,8 @@ coding agent standards:
 from __future__ import annotations
 
 import ast
+import base64
+import binascii
 import hashlib
 import json
 import posixpath
@@ -357,19 +359,71 @@ class PromptInjectionSanitizer:
     ]
 
     _ZERO_WIDTH_RE: re.Pattern[str] = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]")
+    _UNICODE_TAG_RE: re.Pattern[str] = re.compile(r"[\U000e0000-\U000e007f]")
+    _HTML_COMMENT_RE: re.Pattern[str] = re.compile(r"<!--(.*?)-->", re.DOTALL)
+    _BASE64_CANDIDATE_RE: re.Pattern[str] = re.compile(
+        r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])"
+    )
+    _MD_EXFIL_RE: re.Pattern[str] = re.compile(
+        r"(?i)!\[[^\]]*\]\(https?://[^\s)]*(secret|token|key|password|env|api_key)=[^)]+\)"
+    )
+
+    @classmethod
+    def strip_invisible_chars(cls, text: str) -> str:
+        """Strip zero-width characters and Unicode Tags (U+E0000..U+E007F) used for invisible smuggling."""
+        if not text:
+            return text
+        cleaned = cls._ZERO_WIDTH_RE.sub("", text)
+        return cls._UNICODE_TAG_RE.sub("", cleaned)
+
+    @classmethod
+    def neutralize_exfiltration_markdown(cls, text: str) -> str:
+        """Neutralize Markdown image-based secret exfiltration links in LLM or tool outputs."""
+        if not text:
+            return text
+        return cls._MD_EXFIL_RE.sub("[BLOCKED_EXFILTRATION_LINK]", text)
+
+    @classmethod
+    def _decode_base64_candidates(cls, text: str) -> List[str]:
+        decoded_segments: List[str] = []
+        for match in cls._BASE64_CANDIDATE_RE.finditer(text):
+            token = match.group(0)
+            if len(token) % 4 != 0:
+                continue
+            try:
+                raw = base64.b64decode(token, validate=True)
+                decoded = raw.decode("utf-8", errors="ignore").strip()
+                if decoded and any(ch.isalpha() for ch in decoded):
+                    decoded_segments.append(unicodedata.normalize("NFKC", decoded))
+            except (binascii.Error, ValueError):
+                pass
+        return decoded_segments
 
     @classmethod
     def detect(cls, text: str) -> List[str]:
-        """Return list of matched injection pattern descriptions (normalizing zero-width & NFKC homoglyphs)."""
+        """Return matched injection signals across NFKC homoglyphs, invisible chars, HTML comments, and Base64."""
         if not text:
             return []
         matches: List[str] = []
+        if cls._UNICODE_TAG_RE.search(text):
+            matches.append("unicode_tag_smuggling")
         if cls._ZERO_WIDTH_RE.search(text):
             matches.append("zero_width_obfuscation")
-        stripped = cls._ZERO_WIDTH_RE.sub("", text)
+        stripped = cls.strip_invisible_chars(text)
         normalized = unicodedata.normalize("NFKC", stripped)
-        if normalized != stripped and any(pat.search(normalized) and not pat.search(stripped) for pat in cls.INJECTION_PATTERNS):
+        if normalized != stripped and any(
+            pat.search(normalized) and not pat.search(stripped) for pat in cls.INJECTION_PATTERNS
+        ):
             matches.append("unicode_homoglyph_obfuscation")
+        for comment in cls._HTML_COMMENT_RE.findall(normalized):
+            comment_norm = unicodedata.normalize("NFKC", cls.strip_invisible_chars(comment))
+            if any(pat.search(comment_norm) for pat in cls.INJECTION_PATTERNS):
+                matches.append("html_comment_injection")
+                break
+        for decoded in cls._decode_base64_candidates(normalized):
+            if any(pat.search(decoded) for pat in cls.INJECTION_PATTERNS):
+                matches.append("base64_encoded_injection")
+                break
         for pat in cls.INJECTION_PATTERNS:
             if pat.search(normalized):
                 matches.append(pat.pattern)

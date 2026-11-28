@@ -134,6 +134,76 @@ class MCPMemoryFactRequest(BaseModel):
     user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
 
+class MCPMemoryCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    older_than_days: int = Field(default=30, ge=1, le=3650, description="Retention threshold in days (1..3650).")
+    auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
+    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+
+
+class MCPMemorySummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str = Field(..., min_length=1, description="Thread ID whose conversation is being summarized.")
+    summary: str = Field(..., min_length=1, description="Rolling summary text.")
+    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read the summary.")
+    message_count: Optional[int] = Field(default=None, ge=0, description="Number of raw messages covered.")
+    auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
+    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+
+
+def validate_mcp_token_binding(payload: Dict[str, Any]) -> Optional[str]:
+    """
+    Enforce RFC 8707 Resource Indicator / Confused Deputy token binding (CVE-2026-27124).
+
+    When ``MCP_ENFORCE_RESOURCE_INDICATOR=true``, tokens carrying a ``resource`` or ``aud``
+    claim that does not match ``MCP_RESOURCE_INDICATOR`` (or the configured OIDC client ID)
+    are rejected to prevent cross-server token replay.
+    """
+    if os.getenv("MCP_ENFORCE_RESOURCE_INDICATOR", "false").lower() != "true":
+        return None
+    expected_resource = os.getenv("MCP_RESOURCE_INDICATOR", "https://enterprise-rag.internal/mcp").rstrip("/")
+    allowed_audiences = {expected_resource}
+    for env_key in ("GOOGLE_CLIENT_ID", "OIDC_CLIENT_ID"):
+        val = os.getenv(env_key)
+        if val:
+            allowed_audiences.add(val.strip())
+
+    token_resource = payload.get("resource")
+    if token_resource is not None:
+        resources = [token_resource] if isinstance(token_resource, str) else list(token_resource)
+        if not any(str(r).rstrip("/") == expected_resource for r in resources):
+            return f"RFC 8707 resource mismatch: token resource '{token_resource}' != '{expected_resource}'."
+
+    token_aud = payload.get("aud")
+    if token_aud is not None:
+        auds = [token_aud] if isinstance(token_aud, str) else list(token_aud)
+        if not any(str(a).rstrip("/") in allowed_audiences for a in auds):
+            return f"RFC 8707 audience mismatch: token aud '{token_aud}' not bound to MCP resource."
+    return None
+
+
+def _extract_diff_target_paths(patch_content: str) -> List[str]:
+    """Extract target file paths from unified diff headers (`+++ b/...`, `--- a/...`, `diff --git`)."""
+    paths: List[str] = []
+    for line in (patch_content or "").splitlines():
+        if line.startswith("diff --git "):
+            parts = line.split()
+            for part in parts[2:]:
+                cleaned = part[2:] if part.startswith(("a/", "b/")) else part
+                if cleaned and cleaned != "/dev/null" and cleaned not in paths:
+                    paths.append(cleaned)
+        elif line.startswith(("+++ ", "--- ")):
+            raw = line[4:].strip().split("\t", 1)[0]
+            if raw == "/dev/null":
+                continue
+            cleaned = raw[2:] if raw.startswith(("a/", "b/")) else raw
+            if cleaned and cleaned not in paths:
+                paths.append(cleaned)
+    return paths
+
+
 def _resolve_tool_roles(
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,
@@ -149,6 +219,10 @@ def _resolve_tool_roles(
     if auth_token:
         try:
             payload = verify_google_token(auth_token)
+            binding_err = validate_mcp_token_binding(payload)
+            if binding_err:
+                logger.warning("MCP RFC 8707 binding failed: %s", binding_err)
+                return None, binding_err
             roles = extract_roles(payload)
             logger.info("MCP authenticated sub=%s roles=%s", payload.get("sub"), roles)
             return roles, None
@@ -340,7 +414,9 @@ async def search_sdlc_context(
 
     assembly = ContextAssembler.assemble(rows, validated.question)
     raw_answer = await chat_completion(assembly.prompt)
-    answer_text = SecretScanner.redact_secrets(raw_answer)
+    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        SecretScanner.redact_secrets(raw_answer)
+    )
 
     citations = [f"- {r['title']} (similarity: {round(float(r['similarity']), 3)})" for r in rows]
     citations_text = "\n".join(citations)
@@ -397,6 +473,19 @@ async def propose_patch(
     if validated.auth_token:
         try:
             payload = verify_google_token(validated.auth_token)
+            binding_err = validate_mcp_token_binding(payload)
+            if binding_err:
+                duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+                err_msg = f"⛔ {binding_err}"
+                tracer.record_mcp_tool_execution(
+                    tool_name="propose_patch",
+                    parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
+                    result=err_msg,
+                    roles=None,
+                    duration_ms=duration_ms,
+                    error=binding_err,
+                )
+                return err_msg
             submitter = payload.get("email") or payload.get("sub", "authenticated-user")
             caller_roles = extract_roles(payload)
             allowed_acl, acl_err = check_tool_permission("propose_patch", caller_roles)
@@ -473,6 +562,8 @@ async def propose_patch(
     if PromptInjectionSanitizer.detect(validated.patch_content):
         patch_violations.append("Indirect prompt injection pattern detected in patch_content.")
     patch_violations.extend(PolicyEngine.verify_protected_path(validated.branch_name))
+    for diff_target in _extract_diff_target_paths(validated.patch_content):
+        patch_violations.extend(PolicyEngine.verify_protected_path(diff_target))
     patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
     patch_violations.extend(
         v for v in PolicyEngine.verify_ast(validated.patch_content)
@@ -1243,13 +1334,18 @@ async def memory_cleanup(
     growth (retention guardrail). Engineer/admin only.
 
     Parameters:
-    - older_than_days: Delete shared_chat_messages older than this many days (default 30).
+    - older_than_days: Delete shared_chat_messages older than this many days (default 30, range 1..3650).
     - auth_token: Optional Google ID token.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
     """
     t_start = time.perf_counter()
-    roles, error = _resolve_tool_roles(auth_token, user_roles)
-    attribution = _resolve_caller_attribution(auth_token)
+    validated = MCPMemoryCleanupRequest(
+        older_than_days=older_than_days,
+        auth_token=auth_token,
+        user_roles=user_roles,
+    )
+    roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
+    attribution = _resolve_caller_attribution(validated.auth_token)
     caller_key = attribution["caller_sub"]
 
     if error:
@@ -1257,7 +1353,7 @@ async def memory_cleanup(
         res = f"⛔ {error}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
-            parameters={"older_than_days": older_than_days, **attribution},
+            parameters={"older_than_days": validated.older_than_days, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=error,
         )
         return res
@@ -1268,7 +1364,7 @@ async def memory_cleanup(
         res = f"⛔ {acl_err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
-            parameters={"older_than_days": older_than_days, **attribution},
+            parameters={"older_than_days": validated.older_than_days, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=acl_err,
         )
         return res
@@ -1280,17 +1376,17 @@ async def memory_cleanup(
         res = f"⛔ {err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
-            parameters={"older_than_days": older_than_days, **attribution},
+            parameters={"older_than_days": validated.older_than_days, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=err,
         )
         return res
 
     try:
-        deleted = await SharedMemoryStore.cleanup_expired_messages(older_than_days)
-        res = json.dumps({"deleted": deleted, "older_than_days": older_than_days}, indent=2)
+        deleted = await SharedMemoryStore.cleanup_expired_messages(validated.older_than_days)
+        res = json.dumps({"deleted": deleted, "older_than_days": validated.older_than_days}, indent=2)
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
-            parameters={"older_than_days": older_than_days, **attribution},
+            parameters={"older_than_days": validated.older_than_days, **attribution},
             result=f"{deleted} shared messages cleaned up",
             roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
@@ -1300,7 +1396,7 @@ async def memory_cleanup(
         err_msg = f"Failed to cleanup shared messages: {str(exc)}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
-            parameters={"older_than_days": older_than_days, **attribution},
+            parameters={"older_than_days": validated.older_than_days, **attribution},
             result=err_msg, roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
             error=err_msg,
@@ -1331,17 +1427,25 @@ async def memory_store_summary(
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
     """
     t_start = time.perf_counter()
-    roles, error = _resolve_tool_roles(auth_token, user_roles)
-    attribution = _resolve_caller_attribution(auth_token)
+    validated = MCPMemorySummaryRequest(
+        thread_id=thread_id,
+        summary=summary,
+        allowed_roles=allowed_roles,
+        message_count=message_count,
+        auth_token=auth_token,
+        user_roles=user_roles,
+    )
+    roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
+    attribution = _resolve_caller_attribution(validated.auth_token)
     caller_key = attribution["caller_sub"]
-    validated_roles = allowed_roles or list(roles or [])
+    validated_roles = validated.allowed_roles or list(roles or [])
 
     if error:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
         res = f"⛔ {error}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": thread_id, **attribution},
+            parameters={"thread_id": validated.thread_id, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=error,
         )
         return res
@@ -1352,7 +1456,7 @@ async def memory_store_summary(
         res = f"⛔ {acl_err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": thread_id, **attribution},
+            parameters={"thread_id": validated.thread_id, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=acl_err,
         )
         return res
@@ -1364,26 +1468,37 @@ async def memory_store_summary(
         res = f"⛔ {err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": thread_id, **attribution},
+            parameters={"thread_id": validated.thread_id, **attribution},
             result=res, roles=roles, duration_ms=duration_ms, error=err,
         )
         return res
 
+    if PromptInjectionSanitizer.detect(validated.summary) or SecretScanner().scan(validated.summary):
+        err_msg = "Summary rejected by ASI06 memory poisoning / DLP secret scanner."
+        tracer.record_mcp_tool_execution(
+            tool_name="memory_store_summary",
+            parameters={"thread_id": validated.thread_id, **attribution},
+            result=f"⛔ {err_msg}", roles=roles,
+            duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
+            error=err_msg,
+        )
+        return f"⛔ {err_msg}"
+
     try:
         memory_id = await SharedMemoryStore.store_thread_summary(
-            thread_id=thread_id,
-            summary=summary,
+            thread_id=validated.thread_id,
+            summary=validated.summary,
             allowed_roles=validated_roles,
             source="summary",
-            message_count=message_count,
+            message_count=validated.message_count,
         )
         if not memory_id:
             raise RuntimeError("Failed to store thread summary (no valid allowed_roles).")
-        res = json.dumps({"memory_id": memory_id, "thread_id": thread_id, "stored": True}, indent=2)
+        res = json.dumps({"memory_id": memory_id, "thread_id": validated.thread_id, "stored": True}, indent=2)
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": thread_id, "message_count": message_count, **attribution},
-            result=f"summary for {thread_id} stored as {memory_id}",
+            parameters={"thread_id": validated.thread_id, "message_count": validated.message_count, **attribution},
+            result=f"summary for {validated.thread_id} stored as {memory_id}",
             roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
         )
@@ -1392,7 +1507,7 @@ async def memory_store_summary(
         err_msg = f"Failed to store thread summary: {str(exc)}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": thread_id, **attribution},
+            parameters={"thread_id": validated.thread_id, **attribution},
             result=err_msg, roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
             error=err_msg,
@@ -1551,6 +1666,8 @@ _TOOL_REQUEST_MODELS: Dict[str, type[BaseModel]] = {
     "memory_recall": MCPMemoryRecallRequest,
     "memory_store_fact": MCPMemoryFactRequest,
     "memory_list_threads": MCPListDocumentsRequest,
+    "memory_cleanup": MCPMemoryCleanupRequest,
+    "memory_store_summary": MCPMemorySummaryRequest,
 }
 
 

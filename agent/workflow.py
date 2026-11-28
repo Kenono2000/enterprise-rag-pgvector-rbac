@@ -9,19 +9,23 @@ Autonomous SDLC Agent workflow uniting three agentic paradigms:
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import shlex
 import json
 import logging
 import subprocess
 from pathlib import Path
 from urllib import request
-from typing import Any, Dict, List, Optional, TypedDict, Literal
+from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.types import interrupt, Command
 
 from app.db import chat_completion
@@ -956,20 +960,82 @@ class AgentState(TypedDict):
 # LangGraph PostgreSQL Checkpoint Persistence (PostgresSaver)
 # ---------------------------------------------------------------------------
 
+_EPHEMERAL_CHECKPOINT_SECRET: str = secrets.token_hex(32)
+
+_ALLOWED_MSGPACK_MODULES: tuple[tuple[str, str], ...] = (
+    ("agent.parser", "SDLCEvent"),
+    ("agent.workflow", "PatchProposal"),
+    ("agent.workflow", "ApprovalCard"),
+    ("agent.workflow", "CrewTaskOutput"),
+    ("agent.workflow", "HermesSkillArtifact"),
+    ("agent.workflow", "HermesTrajectoryRecord"),
+    ("agent.workflow", "TriageSummary"),
+    ("agent.workflow", "JudgeVerdict"),
+)
+
+
 class PostgresCheckpointSaver(MemorySaver):
     """
     Crash-resilient PostgreSQL checkpointer (`PostgresSaver`) for LangGraph SDLC workflows.
     Persists and restores workflow state checkpoints via `DatabaseManager.save_workflow_checkpoint`
-    and `DatabaseManager.load_workflow_checkpoint` (`sdlc_workflow_checkpoints` table), with a
-    multi-worker shared fallback store for hermetic offline testing.
+    and `DatabaseManager.load_workflow_checkpoint` (`sdlc_workflow_checkpoints` table), with:
+    - Strict `JsonPlusSerializer(pickle_fallback=False, allowed_msgpack_modules=...)` hardening (CVE-2026-28277)
+    - HMAC-SHA256 checkpoint payload integrity signing & fail-closed verification (ASI06)
+    - Multi-worker shared fallback store for hermetic offline testing.
     """
 
     backend_name: str = "PostgresSaver"
     _shared_store: Dict[str, Dict[str, Any]] = {}
 
-    def __init__(self, db_url: Optional[str] = None):
-        super().__init__()
+    def __init__(self, db_url: Optional[str] = None, hmac_secret: Optional[str] = None):
+        serde = JsonPlusSerializer(
+            pickle_fallback=False,
+            allowed_msgpack_modules=_ALLOWED_MSGPACK_MODULES,
+        )
+        super().__init__(serde=serde)
         self.db_url = db_url or os.getenv("DATABASE_URL")
+        self._hmac_secret = (
+            hmac_secret
+            or os.getenv("LANGGRAPH_CHECKPOINT_HMAC_SECRET")
+            or os.getenv("SESSION_HMAC_SECRET")
+            or _EPHEMERAL_CHECKPOINT_SECRET
+        )
+
+    def _compute_checkpoint_hmac(
+        self,
+        thread_id: str,
+        checkpoint_id: str,
+        payload: Dict[str, Any],
+    ) -> Tuple[str, str]:
+        canonical = json.dumps(
+            {"thread_id": thread_id, "checkpoint_id": checkpoint_id, "payload": payload},
+            sort_keys=True,
+            separators=(",", ":"),
+            default=str,
+        ).encode("utf-8")
+        sha = hashlib.sha256(canonical).hexdigest()
+        mac = hmac.new(self._hmac_secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
+        return sha, mac
+
+    def _verify_checkpoint_integrity(self, record: Dict[str, Any]) -> None:
+        meta = record.get("metadata") or {}
+        expected_mac = meta.get("checkpoint_hmac")
+        if not expected_mac:
+            return
+        payload = record.get("checkpoint_payload") or {}
+        actual_sha, actual_mac = self._compute_checkpoint_hmac(
+            str(record.get("thread_id", "")),
+            str(record.get("checkpoint_id", "")),
+            payload,
+        )
+        expected_sha = meta.get("checkpoint_sha256")
+        if not hmac.compare_digest(str(expected_mac), actual_mac) or (
+            expected_sha and not hmac.compare_digest(str(expected_sha), actual_sha)
+        ):
+            raise ValueError(
+                f"Checkpoint integrity verification failed for thread_id='{record.get('thread_id')}' "
+                f"checkpoint_id='{record.get('checkpoint_id')}' (possible ASI06 state tampering)."
+            )
 
     @staticmethod
     def _serialize_state(state: Dict[str, Any]) -> Dict[str, Any]:
@@ -995,9 +1061,12 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_ns: str = "",
         parent_checkpoint_id: Optional[str] = None,
     ) -> bool:
-        """Persist workflow checkpoint to PostgreSQL (`sdlc_workflow_checkpoints`) and shared store."""
+        """Persist workflow checkpoint with HMAC-SHA256 integrity metadata to PostgreSQL and shared store."""
         payload = self._serialize_state(state)
-        meta = metadata or {}
+        sha, mac = self._compute_checkpoint_hmac(thread_id, checkpoint_id, payload)
+        meta = dict(metadata or {})
+        meta["checkpoint_sha256"] = sha
+        meta["checkpoint_hmac"] = mac
         record = {
             "thread_id": thread_id,
             "checkpoint_ns": checkpoint_ns,
@@ -1029,7 +1098,7 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_ns: str = "",
         checkpoint_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Restore workflow checkpoint from PostgreSQL (`sdlc_workflow_checkpoints`) or shared store."""
+        """Restore workflow checkpoint from PostgreSQL or shared store, verifying HMAC integrity."""
         if self.db_url:
             try:
                 from app.db.manager import DatabaseManager
@@ -1039,11 +1108,17 @@ class PostgresCheckpointSaver(MemorySaver):
                     checkpoint_id=checkpoint_id,
                 )
                 if db_record is not None:
+                    self._verify_checkpoint_integrity(db_record)
                     self._shared_store[thread_id] = db_record
                     return db_record
+            except ValueError:
+                raise
             except Exception as exc:
                 logger.debug("PostgresSaver DB read fell back to shared store: %s", exc)
-        return self._shared_store.get(thread_id)
+        cached = self._shared_store.get(thread_id)
+        if cached is not None:
+            self._verify_checkpoint_integrity(cached)
+        return cached
 
     async def list_checkpoints(
         self,
@@ -1799,6 +1874,22 @@ class LangGraphSDLCWorkflow:
         record = await self.checkpointer.load_checkpoint(thread_id=thread_id)
         if not record:
             raise ValueError(f"No persisted checkpoint found for thread_id='{thread_id}'")
+
+        saved_state = dict(record.get("checkpoint_payload") or {})
+        raw_patches = saved_state.get("patches") or []
+        for raw_patch in raw_patches:
+            if isinstance(raw_patch, dict):
+                fpath = str(raw_patch.get("file_path") or "")
+                fcontent = str(raw_patch.get("replace") if raw_patch.get("search") is not None else (raw_patch.get("content") or ""))
+            else:
+                fpath = str(getattr(raw_patch, "file_path", ""))
+                fcontent = str(getattr(raw_patch, "replace", None) if getattr(raw_patch, "search", None) is not None else getattr(raw_patch, "content", ""))
+            if fpath:
+                gate_res = await PolicyEngine.evaluate_patch(fpath, fcontent, [], "checkpoint-resume-reaudit")
+                if not gate_res.passed:
+                    raise ValueError(
+                        f"Checkpoint resume blocked by PolicyEngine re-audit on '{fpath}': {'; '.join(gate_res.violations)}"
+                    )
 
         orig_ckpt_id = record.get("checkpoint_id")
         config = {"configurable": {"thread_id": thread_id}}

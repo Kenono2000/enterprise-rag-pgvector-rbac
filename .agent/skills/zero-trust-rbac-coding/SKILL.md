@@ -40,3 +40,6 @@ LIMIT $3;
    - `embedding` MUST use an `HNSW` index (`USING hnsw (embedding vector_cosine_ops)`).
 3. **Deterministic Dimension**:
    - Vector dimension must always strictly be `vector(1536)` (matching `text-embedding-3-large`).
+4. **Idempotent `schema.sql` & Non-Destructive Alterations**:
+   - Always keep `schema.sql` re-runnable: never use `DROP TABLE`, always check if objects exist (`CREATE TABLE IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`, `DO $$ BEGIN IF NOT EXISTS ... END $$` for triggers).
+   - When altering an existing object, update its `CREATE` statement first for fresh installs, then add an idempotent `ALTER` statement (e.g., `ADD COLUMN IF NOT EXISTS`) in the `8. Idempotent Schema Alterations (ALTER OBJECT)` section at the bottom of `schema.sql`.

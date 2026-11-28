@@ -82,6 +82,15 @@ class DatabaseManager:
             return False
 
     @classmethod
+    async def reset_rls_context(cls, conn: Any) -> bool:
+        """Clear `app.current_user_roles` before returning a pooled connection to prevent cross-tenant GUC leakage."""
+        try:
+            await conn.execute("SELECT set_config('app.current_user_roles', '', false)")
+            return True
+        except Exception:
+            return False
+
+    @classmethod
     async def configure_iterative_scan(
         cls,
         conn: Any,
@@ -248,12 +257,15 @@ class DatabaseManager:
             """
         async with pool.acquire() as conn:
             await cls.configure_rls_context(conn, sanitized_roles)
-            await cls.configure_iterative_scan(
-                conn,
-                max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
-                ef_search=cls.scaled_ef_search(sanitized_roles),
-            )
-            return await conn.fetch(sql, vector_str, sanitized_roles, limit)
+            try:
+                await cls.configure_iterative_scan(
+                    conn,
+                    max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
+                    ef_search=cls.scaled_ef_search(sanitized_roles),
+                )
+                return await conn.fetch(sql, vector_str, sanitized_roles, limit)
+            finally:
+                await cls.reset_rls_context(conn)
 
     @classmethod
     async def hybrid_search(
@@ -418,15 +430,18 @@ class DatabaseManager:
         try:
             async with pool.acquire() as conn:
                 await cls.configure_rls_context(conn, sanitized_roles)
-                await cls.configure_iterative_scan(
-                    conn,
-                    max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
-                    ef_search=cls.scaled_ef_search(sanitized_roles),
-                )
-                fused_rows = await conn.fetch(
-                    fused_sql, vector_str, query_text, sanitized_roles, fetch_limit,
-                    float(dense_weight), float(sparse_weight), int(rrf_k), limit,
-                )
+                try:
+                    await cls.configure_iterative_scan(
+                        conn,
+                        max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
+                        ef_search=cls.scaled_ef_search(sanitized_roles),
+                    )
+                    fused_rows = await conn.fetch(
+                        fused_sql, vector_str, query_text, sanitized_roles, fetch_limit,
+                        float(dense_weight), float(sparse_weight), int(rrf_k), limit,
+                    )
+                finally:
+                    await cls.reset_rls_context(conn)
             return [
                 {
                     "chunk_id_pk": r["chunk_id_pk"],
@@ -448,16 +463,19 @@ class DatabaseManager:
 
         async with pool.acquire() as conn:
             await cls.configure_rls_context(conn, sanitized_roles)
-            await cls.configure_iterative_scan(
-                conn,
-                max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
-                ef_search=cls.scaled_ef_search(sanitized_roles),
-            )
-            dense_rows = await conn.fetch(dense_sql, vector_str, sanitized_roles, fetch_limit)
             try:
-                sparse_rows = await conn.fetch(sparse_sql, query_text, vector_str, sanitized_roles, fetch_limit)
-            except Exception:
-                sparse_rows = []
+                await cls.configure_iterative_scan(
+                    conn,
+                    max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
+                    ef_search=cls.scaled_ef_search(sanitized_roles),
+                )
+                dense_rows = await conn.fetch(dense_sql, vector_str, sanitized_roles, fetch_limit)
+                try:
+                    sparse_rows = await conn.fetch(sparse_sql, query_text, vector_str, sanitized_roles, fetch_limit)
+                except Exception:
+                    sparse_rows = []
+            finally:
+                await cls.reset_rls_context(conn)
 
         # 3. Reciprocal Rank Fusion (RRF)
         # RRF Score = sum( weight / (k + rank) )
@@ -649,17 +667,20 @@ class DatabaseManager:
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
             await cls.configure_rls_context(conn, clean_roles)
-            query = """
-                SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at,
-                       COUNT(c.id) AS chunk_count
-                FROM documents d
-                LEFT JOIN document_chunks c ON d.id = c.document_id
-                WHERE d.allowed_roles ?| $1::text[]
-                GROUP BY d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at
-                ORDER BY d.created_at DESC
-                LIMIT $2 OFFSET $3;
-            """
-            rows = await conn.fetch(query, clean_roles, limit, offset)
+            try:
+                query = """
+                    SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at,
+                           COUNT(c.id) AS chunk_count
+                    FROM documents d
+                    LEFT JOIN document_chunks c ON d.id = c.document_id
+                    WHERE d.allowed_roles ?| $1::text[]
+                    GROUP BY d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at
+                    ORDER BY d.created_at DESC
+                    LIMIT $2 OFFSET $3;
+                """
+                rows = await conn.fetch(query, clean_roles, limit, offset)
+            finally:
+                await cls.reset_rls_context(conn)
             return [
                 {
                     "id": str(r["id"]),

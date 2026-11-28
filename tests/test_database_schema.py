@@ -450,6 +450,11 @@ def test_schema_sql_enforces_pg16_force_rls_and_audit_log():
     ):
         assert f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY;" in sql_text
         assert f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY;" in sql_text
+    # Ensure non-comment SQL write policies never use FOR ALL (which would OR-bypass SELECT RLS)
+    non_comment_sql = "\n".join(
+        line for line in sql_text.splitlines() if not line.strip().startswith("--")
+    )
+    assert "FOR ALL" not in non_comment_sql
     assert "current_setting('app.current_user_roles', true)" in sql_text
 
 

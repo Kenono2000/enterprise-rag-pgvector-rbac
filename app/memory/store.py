@@ -295,19 +295,23 @@ class SharedMemoryStore:
         try:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
-                rows = await conn.fetch(
-                    """
-                    SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at
-                    FROM shared_chat_messages m
-                    JOIN shared_chat_threads t ON t.thread_id = m.thread_id
-                    WHERE m.thread_id = $1 AND t.allowed_roles ?| $2::text[]
-                    ORDER BY m.created_at ASC
-                    LIMIT $3
-                    """,
-                    thread_id,
-                    roles,
-                    limit,
-                )
+                await DatabaseManager.configure_rls_context(conn, roles)
+                try:
+                    rows = await conn.fetch(
+                        """
+                        SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at
+                        FROM shared_chat_messages m
+                        JOIN shared_chat_threads t ON t.thread_id = m.thread_id
+                        WHERE m.thread_id = $1 AND t.allowed_roles ?| $2::text[]
+                        ORDER BY m.created_at ASC
+                        LIMIT $3
+                        """,
+                        thread_id,
+                        roles,
+                        limit,
+                    )
+                finally:
+                    await DatabaseManager.reset_rls_context(conn)
                 return [
                     {
                         "message_id": r["message_id"],
@@ -340,17 +344,21 @@ class SharedMemoryStore:
         try:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
-                rows = await conn.fetch(
-                    """
-                    SELECT thread_id, title, created_by, allowed_roles, created_at
-                    FROM shared_chat_threads
-                    WHERE allowed_roles ?| $1::text[]
-                    ORDER BY created_at DESC
-                    LIMIT $2
-                    """,
-                    roles,
-                    limit,
-                )
+                await DatabaseManager.configure_rls_context(conn, roles)
+                try:
+                    rows = await conn.fetch(
+                        """
+                        SELECT thread_id, title, created_by, allowed_roles, created_at
+                        FROM shared_chat_threads
+                        WHERE allowed_roles ?| $1::text[]
+                        ORDER BY created_at DESC
+                        LIMIT $2
+                        """,
+                        roles,
+                        limit,
+                    )
+                finally:
+                    await DatabaseManager.reset_rls_context(conn)
                 return [
                     {
                         "thread_id": r["thread_id"],
@@ -386,10 +394,13 @@ class SharedMemoryStore:
         if not roles:
             logger.warning("store_fact refused for key=%s: no valid allowed_roles (fail-closed).", key)
             return None
-        from agent.quality_control import PromptInjectionSanitizer
+        from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
         if PromptInjectionSanitizer.detect(value):
             logger.warning("store_fact refused for key=%s: potential memory injection (MINJA) detected.", key)
+            return None
+        if SecretScanner().scan(value, file_path=f"agent_memories:{key}"):
+            logger.warning("store_fact refused for key=%s: raw credential/secret detected (ASI06 DLP guard).", key)
             return None
         safe_key = _safe_key(key)
         try:
@@ -502,19 +513,22 @@ class SharedMemoryStore:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
                 await cls._configure_scan(conn, roles, ef_search=ef_search)
-                rows = await conn.fetch(
-                    """
-                    SELECT memory_id, memory_key, value, source, allowed_roles, created_at,
-                           1 - (embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
-                    FROM agent_memories
-                    WHERE allowed_roles ?| $2::text[]
-                    ORDER BY embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
-                    LIMIT $3
-                    """,
-                    vec_literal,
-                    roles,
-                    top_k,
-                )
+                try:
+                    rows = await conn.fetch(
+                        """
+                        SELECT memory_id, memory_key, value, source, allowed_roles, created_at,
+                               1 - (embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+                        FROM agent_memories
+                        WHERE allowed_roles ?| $2::text[]
+                        ORDER BY embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                        LIMIT $3
+                        """,
+                        vec_literal,
+                        roles,
+                        top_k,
+                    )
+                finally:
+                    await DatabaseManager.reset_rls_context(conn)
                 result = [
                     {
                         "memory_id": r["memory_id"],
@@ -602,20 +616,23 @@ class SharedMemoryStore:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
                 await cls._configure_scan(conn, roles, ef_search=ef_search)
-                rows = await conn.fetch(
-                    """
-                    SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at,
-                           1 - (m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
-                    FROM shared_chat_messages m
-                    JOIN shared_chat_threads t ON t.thread_id = m.thread_id
-                    WHERE t.allowed_roles ?| $2::text[]
-                    ORDER BY m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
-                    LIMIT $3
-                    """,
-                    vec_literal,
-                    roles,
-                    top_k,
-                )
+                try:
+                    rows = await conn.fetch(
+                        """
+                        SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at,
+                               1 - (m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+                        FROM shared_chat_messages m
+                        JOIN shared_chat_threads t ON t.thread_id = m.thread_id
+                        WHERE t.allowed_roles ?| $2::text[]
+                        ORDER BY m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                        LIMIT $3
+                        """,
+                        vec_literal,
+                        roles,
+                        top_k,
+                    )
+                finally:
+                    await DatabaseManager.reset_rls_context(conn)
                 return [
                     {
                         "message_id": r["message_id"],
