@@ -224,18 +224,28 @@ class DatabaseManager:
             else f"[{','.join(map(str, query_vector))}]"
         )
 
-        vec_col = "c.embedding::halfvec(1536)" if halfvec_enabled else "c.embedding"
-        vec_param = "$1::vector::halfvec(1536)" if halfvec_enabled else "$1::vector"
-        sql = f"""  # noqa: S608
-            SELECT d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
-                   1 - ({vec_col} <=> {vec_param}) as similarity
-            FROM document_chunks c
-            JOIN documents d ON c.document_id = d.id
-            WHERE d.allowed_roles ?| $2::text[]
-              AND (c.embedding_model = 'text-embedding-3-small' OR c.embedding_model IS NULL)
-            ORDER BY {vec_col} <=> {vec_param}
-            LIMIT $3
-        """
+        if halfvec_enabled:
+            sql = """
+                SELECT d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                       1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) as similarity
+                FROM document_chunks c
+                JOIN documents d ON c.document_id = d.id
+                WHERE d.allowed_roles ?| $2::text[]
+                  AND (c.embedding_model = 'text-embedding-3-small' OR c.embedding_model IS NULL)
+                ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                LIMIT $3
+            """
+        else:
+            sql = """
+                SELECT d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                       1 - (c.embedding <=> $1::vector) as similarity
+                FROM document_chunks c
+                JOIN documents d ON c.document_id = d.id
+                WHERE d.allowed_roles ?| $2::text[]
+                  AND (c.embedding_model = 'text-embedding-3-small' OR c.embedding_model IS NULL)
+                ORDER BY c.embedding <=> $1::vector
+                LIMIT $3
+            """
         async with pool.acquire() as conn:
             await cls.configure_rls_context(conn, sanitized_roles)
             await cls.configure_iterative_scan(
