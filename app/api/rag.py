@@ -23,18 +23,20 @@ by setting the ``REQUIRE_GOOGLE_AUTH=true`` environment variable.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Security, status
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.jwks import verify_google_token
 from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
-from app.db.llm import chat_completion, generate_embedding
+from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
 from app.db.manager import DatabaseManager
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,7 @@ class RAGQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(..., json_schema_extra={"example": "What is my life purpose in God's eyes?"})
+    search_mode: str = Field(default="hybrid", pattern="^(hybrid|vector)$")
 
 
 class RAGResponse(BaseModel):
@@ -154,17 +157,11 @@ async def get_current_user(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/query", response_model=RAGResponse)
-async def query_rag(
+async def _retrieve_and_build_prompt(
     request: RAGQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
+    user: UserIdentity,
 ):
-    """
-    Zero-Trust RAG query.
-
-    The caller's roles (extracted from the verified Google ID token) are passed
-    directly into the pgvector RBAC SQL filter — no post-processing step.
-    """
+    """Validate input, enforce token limits, retrieve authorized chunks, and build a fenced prompt."""
     caller_key = user.email or user.sub or "anonymous"
     from agent.guardrails import PolicyEngine
 
@@ -191,35 +188,34 @@ async def query_rag(
         logger.debug("Database token limit check bypassed in rag router: %s", exc)
 
     logger.info(
-        "RAG query: sub=%s roles=%s question=%r",
+        "RAG query: sub=%s roles=%s mode=%s question=%r",
         user.sub,
         user.roles,
+        request.search_mode,
         request.question[:80],
     )
 
     query_vector = await generate_embedding(request.question)
-    rows = await DatabaseManager.secure_search(query_vector, user.roles)
+    if request.search_mode == "hybrid":
+        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+    else:
+        rows = await DatabaseManager.secure_search(query_vector, user.roles)
 
     if not rows:
-        return RAGResponse(
-            answer="No authorized documentation found.",
-            citations=[],
-            confidence_score=0.0,
-            authorized_roles_evaluated=user.roles,
-        )
+        return None, [], 0.0, caller_key
 
     citations = [
         Citation(
             document_id=r["document_id"],
             title=r["title"],
-            similarity_score=round(float(r["similarity"]), 3),
+            similarity_score=round(float(r.get("similarity", r.get("rrf_score", 0.0))), 3),
         )
         for r in rows
     ]
-
     avg_confidence = round(
         sum(c.similarity_score for c in citations) / len(citations), 3
     )
+
     from agent.quality_control import PromptInjectionSanitizer
 
     fenced_chunks = []
@@ -232,25 +228,112 @@ async def query_rag(
     context_chunks = "\n\n".join(fenced_chunks)
 
     prompt = f"Answer strictly using context:\n\n{context_chunks}\n\nQuestion: {request.question}"
-    answer_text = await chat_completion(prompt)
+    return prompt, citations, avg_confidence, caller_key
 
+
+async def _record_tokens_safe(
+    caller_key: str,
+    prompt: str,
+    answer_text: str,
+    citations_count: int,
+    operation_type: str,
+    search_mode: str,
+) -> None:
+    """Record token consumption without failing the response on DB errors."""
     try:
-        p_tokens = len(prompt.split())
-        c_tokens = len(answer_text.split())
         await DatabaseManager.record_token_consumption(
             caller_id=caller_key,
-            prompt_tokens=p_tokens,
-            completion_tokens=c_tokens,
+            prompt_tokens=len(prompt.split()),
+            completion_tokens=len(answer_text.split()),
             model="gpt-4o-mini",
-            operation_type="rag_query",
-            metadata={"citations_count": len(citations)},
+            operation_type=operation_type,
+            metadata={"citations_count": citations_count, "search_mode": search_mode},
         )
     except Exception as exc:
-        logger.debug("Token consumption recording deferred in rag router: %s", exc)
+        logger.debug("Token consumption recording deferred in %s: %s", operation_type, exc)
+
+
+@router.post("/query", response_model=RAGResponse)
+async def query_rag(
+    request: RAGQueryRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """
+    Zero-Trust RAG query.
+
+    The caller's roles (extracted from the verified Google ID token) are passed
+    directly into the pgvector RBAC SQL filter — no post-processing step.
+    """
+    prompt, citations, avg_confidence, caller_key = await _retrieve_and_build_prompt(request, user)
+    if prompt is None:
+        return RAGResponse(
+            answer="No authorized documentation found.",
+            citations=[],
+            confidence_score=0.0,
+            authorized_roles_evaluated=user.roles,
+        )
+
+    answer_text = await chat_completion(prompt)
+    await _record_tokens_safe(
+        caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode
+    )
 
     return RAGResponse(
         answer=answer_text,
         citations=citations,
         confidence_score=avg_confidence,
         authorized_roles_evaluated=user.roles,
+    )
+
+
+@router.post("/query/stream")
+async def stream_rag(
+    request: RAGQueryRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """
+    Zero-Trust RAG SSE streaming endpoint.
+
+    Retrieves authorized context and releases the DB connection before
+    streaming LLM tokens over Server-Sent Events.
+    """
+    prompt, citations, avg_confidence, caller_key = await _retrieve_and_build_prompt(request, user)
+
+    async def event_generator():
+        try:
+            meta = {
+                "citations": [c.model_dump() for c in citations],
+                "confidence_score": avg_confidence,
+                "authorized_roles_evaluated": user.roles,
+            }
+            yield f"event: metadata\ndata: {json.dumps(meta)}\n\n"
+            if prompt is None:
+                yield f"data: {json.dumps({'token': 'No authorized documentation found.'})}\n\n"
+                yield "data: [DONE]\n\n"
+                return
+
+            chunks: List[str] = []
+            async for token in chat_completion_stream(prompt):
+                chunks.append(token)
+                yield f"data: {json.dumps({'token': token})}\n\n"
+            yield "data: [DONE]\n\n"
+            await _record_tokens_safe(
+                caller_key,
+                prompt,
+                "".join(chunks),
+                len(citations),
+                "rag_query_stream",
+                request.search_mode,
+            )
+        except asyncio.CancelledError:
+            logger.debug("Client disconnected from SSE stream")
+            raise
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )

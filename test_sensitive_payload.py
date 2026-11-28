@@ -1,8 +1,19 @@
 import json
-from agent.parser import parse_github_webhook, SDLCEvent
+import os
+import sys
+
+from agent.parser import SDLCEvent, parse_github_webhook
+
+_PAYLOAD_PATH = "validate/sensitive_rbac_webhook_payload.json"
+if not os.path.exists(_PAYLOAD_PATH):
+    if "pytest" in sys.modules:
+        import pytest
+
+        pytest.skip(f"Missing fixture {_PAYLOAD_PATH}", allow_module_level=True)
+    raise FileNotFoundError(_PAYLOAD_PATH)
 
 # Load the sensitive RBAC payload
-with open('validate/sensitive_rbac_webhook_payload.json', 'r') as f:
+with open(_PAYLOAD_PATH, "r") as f:
     payload = json.load(f)
 
 print('=== Payload loaded successfully ===')
