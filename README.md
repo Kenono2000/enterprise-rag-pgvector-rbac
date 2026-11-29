@@ -158,11 +158,44 @@ flowchart LR
     style S6 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
 ### 5.e Safeguard & CI Gate Reference
-**Pre-Commit / CI Quality Gate (`.pre-commit-config.yaml` → `scripts/agent_quality_gate.py`):**
-- **Command:** `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json`
-- **Pass/Fail Rule:** Exits `0` (`passed: true`) only when `blocking_count == 0`; any `BLOCKING` finding exits `1`.
-- **Pipeline Checks (`agent/quality_control.py`):** `ScopeGuard` (allowed path prefixes & protected-path blocks), `SecretScanner` (hardcoded secrets/tokens; escalates `risk_tier` to `CRITICAL`), `ASTPolicyGate` (blocks `eval()`, `exec()`, `compile()`, `__import__()`, `subprocess(..., shell=True)`), and `RuffStandardsGate` (`ruff check --select E,W,F,I,B,S` + `ruff format --check`; `F`/`S`/`E9` are `BLOCKING`, `S101` exempted in `tests/`/`test_*.py`).
-- **Risk Tiers & Proof:** `CRITICAL` (blocking secret), `HIGH` (blocking non-secret), `MEDIUM` (warnings only), `LOW` (clean); `--prove` writes `.pytest_cache/quality_proof.json` (`audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `timestamp_utc`).
+**Local Pre-Commit & CI Gate (`scripts/agent_quality_gate.py`):**
+
+| Aspect | Specification |
+| :--- | :--- |
+| **Command** | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
+| **Pass/Fail** | Exits `0` (`passed: true`) only when `blocking_count == 0`; any `BLOCKING` finding exits `1`. |
+| **Checks (`agent/quality_control.py`)** | `ScopeGuard` (allowed prefixes & protected paths), `SecretScanner` (hardcoded secrets → `CRITICAL`), `ASTPolicyGate` (blocks `eval()`, `exec()`, `compile()`, `__import__()`, `subprocess(..., shell=True)`), `RuffStandardsGate` (`E,W,F,I,B,S` + `ruff format --check`; `F`/`S`/`E9` blocking, `S101` exempted in `tests/`/`test_*.py`). |
+| **Risk Tiers & Proof** | `CRITICAL` (secret), `HIGH` (non-secret blocking), `MEDIUM` (warnings), `LOW` (clean); `--prove` writes `.pytest_cache/quality_proof.json` (`audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `timestamp_utc`). |
+
+**Centralized Multi-Repo CI Gate (`Kenono2000/quality-gate`):**
+
+| Aspect | Specification |
+| :--- | :--- |
+| **Architecture** | Standalone pip-installable package, `.pre-commit-hooks.yaml` (`id: quality-gate`), and reusable workflow (`Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main`) consumed by `enterprise-rag-pgvector-rbac`, `poc`, and `abyssium-studio`. |
+| **Multi-Language** | Universal secret/token & merge-conflict detection (`SEC-001..003`, `GIT-001`), Python `ast.parse()` + Ruff (repo `pyproject.toml`/`ruff.toml` or `E,W,F,I,B,S`), JS/TS `eval()` guard, and Dart `dart analyze`. |
+| **Diff-Only CI Mode** | `diff-only: true` with `actions/checkout@v5` + `actions/setup-python@v6` (Node 24); runs `--diff-base origin/<base>` on PRs or `--commit HEAD` on pushes so legacy debt does not block new changes. |
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    subgraph Repos ["1. Consumer Repositories"]
+        direction TB
+        R1["enterprise-rag-pgvector-rbac<br/>(Python)"]
+        R2["poc<br/>(Python / Flutter)"]
+        R3["abyssium-studio<br/>(React / TS)"]
+    end
+    R1 --> B{"diff-only<br/>mode?"}
+    R2 --> B
+    R3 --> B
+    B -->|"PR"| C["quality-gate<br/>--diff-base origin/base"]
+    B -->|"Push"| D["quality-gate<br/>--commit HEAD"]
+    B -->|"Pre-Commit"| E["quality-gate<br/>--staged"]
+    C --> F["Universal + Lang Checks<br/>(Python / JS-TS / Dart)"]
+    D --> F
+    E --> F
+    F --> G{"blocking == 0?"}
+    G -->|"Yes"| H["Exit 0 +<br/>quality_proof.json"]
+    G -->|"No"| I["Exit 1<br/>(Gate Blocked)"]
+```
 
 **RAG & SDLC Threat-to-Safeguard Matrix:**
 
@@ -181,9 +214,12 @@ flowchart LR
 | **CI / Pre-Commit** | Unsafe Code / Style / Secrets | `ASTPolicyGate` + `RuffStandardsGate` + `SecretScanner` | Blocks `eval()`/`exec()`/`shell=True`, `F`/`S`/`E9` lints, and hardcoded secrets (`CRITICAL` tier, exits `1`). |
 
 **API &amp; MCP Authentication Breakdown (`app/main.py` &amp; `app/mcp/gateway.py`):**
-- **REST Endpoints Requiring User Token (`Depends(get_current_user)`):** `POST /api/v1/query`, `POST /api/v1/query/stream`, `GET/POST /api/v1/documents`, `DELETE /api/v1/documents/{document_id}`, `GET /api/v1/tokens/usage`, `POST /api/v1/tokens/limit`, `POST /api/v1/tokens/reset`, `GET /api/v1/tokens/ledger`, `POST /api/v1/memory/chat`, `POST /api/v1/memory/recall`, `POST /api/v1/memory/fact`, `GET /api/v1/memory/threads`.
-- **REST Endpoints Without User Token:** `GET /health`, `GET /healthz`, `GET /readyz`, `GET /api/v1/metrics/observability`, and `POST /webhooks/github` (uses `X-Hub-Signature-256` + `GITHUB_WEBHOOK_SECRET` for remote requests; bypasses verification for `localhost`/`testclient`).
-- **FastMCP Gateway (`/mcp`):** Transport mount does not enforce HTTP `Authorization`; tool-level `auth_token` (Google OAuth ID token) is required by all role-scoped tools via `_resolve_tool_roles()`, while attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution.
+
+| Surface | Auth Requirement | Endpoints / Tools |
+| :--- | :--- | :--- |
+| **REST (Authenticated)** | `Depends(get_current_user)` | `POST /api/v1/query`, `POST /api/v1/query/stream`, `GET/POST /api/v1/documents`, `DELETE /api/v1/documents/{document_id}`, `GET /api/v1/tokens/usage`, `POST /api/v1/tokens/limit`, `POST /api/v1/tokens/reset`, `GET /api/v1/tokens/ledger`, `POST /api/v1/memory/chat`, `POST /api/v1/memory/recall`, `POST /api/v1/memory/fact`, `GET /api/v1/memory/threads` |
+| **REST (Public / Webhook)** | Unauthenticated or `X-Hub-Signature-256` | `GET /health`, `GET /healthz`, `GET /readyz`, `GET /api/v1/metrics/observability`, `POST /webhooks/github` (`GITHUB_WEBHOOK_SECRET` for remote; bypassed for `localhost`/`testclient`) |
+| **FastMCP Gateway (`/mcp`)** | Tool-level `auth_token` (Google OAuth ID token) | Required by all role-scoped tools via `_resolve_tool_roles()`; attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution |
 ## 6. Technical Terms and Abbreviations Glossary
 ### Auth & Identity
 | Term | Meaning |
