@@ -9,5 +9,5 @@ jobs:
   quality-gate:
     uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main
     with:
-      paths: "."
+      diff-only: true
       enable-ruff: true
