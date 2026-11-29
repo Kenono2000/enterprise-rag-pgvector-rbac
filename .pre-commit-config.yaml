@@ -1,10 +1,5 @@
 repos:
-  - repo: local
+  - repo: https://github.com/Kenono2000/quality-gate
+    rev: main
     hooks:
-      - id: agent-quality-gate
-        name: AI Code Agent & Manual Commit Quality Gate
-        entry: python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-commit]
+      - id: quality-gate
