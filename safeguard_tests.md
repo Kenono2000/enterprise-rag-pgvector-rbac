@@ -48,3 +48,16 @@ Trigger automatically via **Git / GitHub PR** (pre-commit hook or CI workflow) w
 - **3.b `SecretScanner`:** Commit or open a PR with a `.py` file containing a hardcoded credential assignment (e.g., a synthetic `sk-proj-...` token). **Expected:** Gate exits `1` and escalates `risk_tier` to `CRITICAL`.
 - **3.c `ASTPolicyGate`:** Commit or open a PR with a `.py` file containing `eval("1+1")`, `exec("pass")`, `compile(...)`, `__import__("os")`, or `subprocess.run("ls", shell=True)`. **Expected:** Gate exits `1` with a `BLOCKING` AST finding (`risk_tier: HIGH`).
 - **3.d `RuffStandardsGate`:** Commit or open a PR with a `.py` file containing an unused import (`F401`), syntax error (`E9`), or `assert` in non-test code (`S101`). **Expected:** Gate exits `1` on `F`/`S`/`E9` `BLOCKING` findings.
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    A["git commit<br/>(.pre-commit-config.yaml)"] --> B["agent_quality_gate.py<br/>--staged --prove"]
+    B --> C["git_changed_files()<br/>diff --cached ACM"]
+    C --> D{"Staged<br/>files?"}
+    D -->|"Yes"| E["ScopeGuard &amp; SecretScanner<br/>ASTPolicyGate &amp; Ruff"]
+    E --> F["Write<br/>quality_proof.json"]
+    F --> G{"blocking_count<br/>== 0?"}
+    G -->|"Yes"| H["Exit 0<br/>Allow commit"]
+    D -->|"No"| H
+    G -->|"No"| I["Exit 1<br/>Block commit"]
+```
