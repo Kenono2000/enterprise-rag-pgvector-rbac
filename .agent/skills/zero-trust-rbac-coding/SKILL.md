@@ -1,15 +1,12 @@
 ---
 name: zero-trust-rbac-coding
-description: Productivity and security skill for authoring in-database Zero-Trust pgvector RBAC queries and schema changes in PostgreSQL.
+description: Productivity and security skill for authoring in-database Zero-Trust pgvector RBAC queries and schema changes in PostgreSQL. Don't use for unrelated tasks.
 ---
-
 # In-Database Zero-Trust RBAC & Vector Engineering
-
 ## When to Use
 - Writing or modifying SQL queries involving `documents` or `document_chunks`.
 - Writing vector similarity search queries using pgvector (`<=>` cosine distance).
 - Modifying database schemas, GIN indices, or HNSW vector indices in `schema.sql` or `app/db/`.
-
 ## Anti-Pattern to Avoid (Recall Starvation & Memory Leaks)
 ❌ **NEVER post-filter permissions in Python memory:**
 ```python
@@ -17,11 +14,10 @@ description: Productivity and security skill for authoring in-database Zero-Trus
 results = await db.fetch("SELECT * FROM chunks ORDER BY embedding <=> $1 LIMIT 10", vec)
 authorized = [r for r in results if user_role in r["allowed_roles"]]
 ```
-
 ## Standard In-Database Zero-Trust Pattern
 ✅ **ALWAYS filter in PostgreSQL before distance calculation:**
 ```sql
-SELECT 
+SELECT
     c.id,
     c.content,
     c.metadata,
@@ -32,7 +28,6 @@ WHERE d.allowed_roles ?| $2::text[]   -- GIN index pre-filter via jsonb_path_ops
 ORDER BY c.embedding <=> $1            -- HNSW vector cosine search
 LIMIT $3;
 ```
-
 ## Checklist for New Database Operations
 1. **Roles Array**: Ensure user roles are passed as a PostgreSQL text array (`$2::text[]`) or JSONB string array.
 2. **Indexing**:

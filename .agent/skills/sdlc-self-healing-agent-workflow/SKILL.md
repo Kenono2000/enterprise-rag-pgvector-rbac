@@ -1,23 +1,19 @@
 ---
 name: sdlc-self-healing-agent-workflow
-description: Productivity skill for developing and extending the LangGraph autonomous SDLC agent, AST policy guardrails, and FastMCP tools.
+description: Productivity skill for developing and extending the LangGraph autonomous SDLC agent, AST policy guardrails, and FastMCP tools. Don't use for unrelated tasks.
 ---
-
 # Autonomous SDLC Agent & LangGraph Conventions
-
 ## When to Use
 - Modifying or extending the autonomous SDLC agent under `agent/`.
 - Adding new agent tools, LangGraph state machine nodes, or self-healing loops (`propose -> apply -> audit -> test -> repair`).
 - Developing or updating FastMCP tools under `app/mcp/`.
 - Configuring AST-based policy engines and secret scanners.
-
 ## LangGraph State Machine Architecture
 ```text
 [PROPOSE] ──► [APPLY] ──► [AUDIT (AST/Secrets)] ──► [TEST (pytest)] ──► [SUCCESS / REPAIR]
                                │                           │
                                └────── Failure ────────────┴──► [AUTO-REVERT / REPAIR]
 ```
-
 ## Core Agent Development Principles
 1. **Deterministic Guardrails**:
    - Every agent proposed change must pass AST validation (syntax checking, no banned imports, no dangerous `eval`/`exec`).
