@@ -42,9 +42,9 @@ flowchart LR
 | **PG16 `FORCE RLS` + GIN `jsonb_ops`** | Shift-left in-DB RBAC; `?|` operator uses GIN bitmap | `hnsw.iterative_scan = 'relaxed_order'` prevents ANN recall starvation on selective roles |
 | **MRL 1536-d + `halfvec(1536)`** | 75% RAM reduction; doubles HNSW max dims to 4,000 | `format_halfvec()` scrubs `NaN`/`±Inf` to `0.0` before SQL write |
 | **Stateless HMAC PKCE + Cookie** | Zero Redis dependency; survives F5 & multi-worker scale | 300s state TTL + 15m idle / 12h max bounds limit replay window |
-| **Adaptive Hybrid RRF + Triad** | Combines dense (`pgvector`) + sparse (BM25/FTS) + rerank | `PromptInjectionSanitizer` (Unicode Tags/Base64/HTML/NFKC) + `neutralize_exfiltration_markdown()` + `SecretScanner` |
-| **FastMCP + Manifest Pinning** | Standardized tool gateway (`/mcp` mounted *last* in FastAPI) | `check_tool_permission()` + RFC 8707 `validate_mcp_token_binding()` (`CVE-2026-27124`) + SHA-256 pinning (ASI04) |
-| **LangGraph + CrewAI + Hermes** | Autonomous `never_ask_approval` SDLC loop | `PostgresSaver` strict `JsonPlusSerializer` (`CVE-2026-28277`) + HMAC-SHA256 integrity + `PolicyEngine.verify_ast()` |
+| **Adaptive Hybrid RRF + Triad** | Combines dense (`pgvector`) + sparse (BM25/FTS) + rerank | `PromptInjectionSanitizer` (Unicode Tags/Base64/HTML/NFKC/fence breakout) + `neutralize_exfiltration_markdown()` + `SecretScanner` + `RAGTriadEvaluator.enforce_grounding_gate()` |
+| **FastMCP + Manifest Pinning** | Standardized tool gateway (`/mcp` mounted *last* in FastAPI) | `pre_mcp_call_guard()` / `post_mcp_call_guard()` + `check_tool_permission()` + RFC 8707 `validate_mcp_token_binding()` (`CVE-2026-27124`) + SSRF/traversal guard (`CVE-2026-32871`) + SHA-256 pinning (ASI04) |
+| **LangGraph + CrewAI + Hermes** | Autonomous `never_ask_approval` SDLC loop | `PostgresSaver` strict `JsonPlusSerializer` (`CVE-2026-28277`), identifier &amp; gadget validation (`CVE-2025-67644` / `CVE-2025-68664` / `CVE-2026-27794`) + HMAC-SHA256 + `initialize()` ASI01 guard + `PolicyEngine.verify_ast()` |
 ## 4. Architecture & Topic-by-Topic Deep Dive
 ### 4.a In-DB RBAC and Vector Storage
 ```mermaid
@@ -56,7 +56,7 @@ flowchart LR
     style HNSW fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style RLS fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-- **Zero Recall Starvation**: `GIN (jsonb_ops)` pre-filters `d.allowed_roles ?| $2::text[]` *before* HNSW traversal. `hnsw.iterative_scan = 'relaxed_order'` resumes discarded candidates in `ef_search` batches (**80** single role, **40** dual, **20** broad).
+- **Zero Recall Starvation**: `GIN (jsonb_ops)` pre-filters `d.allowed_roles ?| $2::text[]` *before* HNSW traversal. `recommended_iterative_scan_mode()` selects `strict_order` for `compliance_auditor` / `PGVECTOR_STRICT_ORDER=true` and `relaxed_order` by default, clamping `max_scan_tuples` (`100..100000`) and `ef_search` (`10..1000`, `80` single role, `40` dual, `20` broad).
 - **Unified Role Sanitization**: `sanitize_roles_for_query()` (`app/auth/role_mapper.py`) is the single source of truth across pgvector, Azure, GCP, Databricks, and REST headers—fails closed to `[]`.
 - **Kernel RLS & Pool Hygiene**: PG16 `FORCE ROW LEVEL SECURITY` (`app.current_user_roles`) with `INSERT`/`UPDATE`/`DELETE`-scoped write policies (no `FOR ALL` SELECT OR-bypass), `DatabaseManager.reset_rls_context()` pool cleanup on release, + `rag_access_audit_log` (caller, roles, SHA-256 query hash, doc IDs, Triad verdict).
 ### 4.b Stateless Identity and OAuth 2.0 PKCE
@@ -82,7 +82,7 @@ flowchart LR
     style Triad fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
 - **Ingest De-dup**: 64KB SHA-256 content hashing gives O(1) skip for unchanged files; contextual headers preserve document/section lineage.
-- **Defense-in-Depth**: `PromptInjectionSanitizer` (Unicode Tags `U+E0000..U+E007F`, Base64, HTML comments, NFKC, zero-width strip + `neutralize_exfiltration_markdown()`), explicit `<<<UNTRUSTED_DATA>>>` system-prompt boundary, `SecretScanner.redact_secrets()` across REST/MCP + `store_fact()` DLP blocking, and RAG Triad evaluation.
+- **Defense-in-Depth**: `PromptInjectionSanitizer` (Unicode Tags `U+E0000..U+E007F`, Base64, HTML comments, NFKC, zero-width strip, delimiter breakout escaping in `fence_untrusted_text()`, + `neutralize_exfiltration_markdown()` for Markdown/`<img>` links), explicit `<<<UNTRUSTED_DATA>>>` system-prompt boundary, `SecretScanner.redact_secrets()` across chunks/REST/MCP/SSE + `store_fact()` DLP blocking, and `RAGTriadEvaluator.enforce_grounding_gate()` (`RAG_STRICT_GROUNDING_GATE=true` + `RAG_MIN_CONTEXT_SIMILARITY`).
 ### 4.d Gateways, Observability and Autonomous SDLC
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -93,9 +93,9 @@ flowchart LR
     style SDLC fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
     style OTel fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
-1. **Gateway & Auth**: RFC 9728/8707 discovery (`get_gateway_metadata`) → `validate_mcp_token_binding()` (`CVE-2026-27124` confused deputy guard) → Fail-closed `check_tool_permission()` (zero claims = denied) → `extra="forbid"` schemas across all 11 input models → `verify_tool_manifest_integrity()` (SHA-256 pinning against ASI04 tool poisoning) → Co-hosted `/mcp` mount (registered *last* in FastAPI).
-2. **Blast Radius & Code Gates**: `SlidingWindowRateLimiter` (60/min) + `TokenCircuitBreaker` (8k/req, 50k/issue, `is_blocked` kill-switch) + `PolicyEngine.verify_ast()` (blocks `eval`/`exec`/`compile`/`__import__`/`shell=True`) + `SecretScanner` + `_extract_diff_target_paths()` unified-diff protected-path checks in `propose_patch`.
-3. **Tri-Paradigm SDLC**: **LangGraph** (`initialize` → `synthesize` → `audit` → `test` → `repair` with `PostgresSaver` strict `JsonPlusSerializer` allowlist [`CVE-2026-28277`] + HMAC-SHA256 checkpoint verification + resume re-audit) + **CrewAI** (tiered `inherit`/`pro`/`flash`) + **Hermes** (distills `.agent/skills/` + ShareGPT RL trajectories); `never_ask_approval` + `SDLC_PARALLEL_VERIFY=true`.
+1. **Gateway & Auth**: RFC 9728/8707 discovery (`get_gateway_metadata`) → `validate_mcp_token_binding()` (`CVE-2026-27124` confused deputy guard) → Fail-closed `check_tool_permission()` (zero claims = denied) → `extra="forbid"` schemas across all 11 input models → `pre_mcp_call_guard()` / `post_mcp_call_guard()` runtime interception (ASI01/ASI05/ASI06 + `CVE-2026-32871` SSRF/traversal) → `verify_tool_manifest_integrity()` (SHA-256 pinning against ASI04 tool poisoning) → Co-hosted `/mcp` mount (registered *last* in FastAPI).
+2. **Blast Radius & Code Gates**: `SlidingWindowRateLimiter` (60/min) + `TokenCircuitBreaker` (8k/req, 50k/issue, `is_blocked` kill-switch) + `PolicyEngine.verify_ast()` + `AST009` SSRF/metadata check (`169.254.169.254`, `localhost`, `file://`, `%2e%2e`) + `SecretScanner` + `_extract_diff_target_paths()` unified-diff protected-path checks in `propose_patch`.
+3. **Tri-Paradigm SDLC**: **LangGraph** (`initialize` ASI01 input guardrail → `synthesize` → `audit` → `test` → `repair` with `compact_agent_context()` ASI07 trace scrubbing; `PostgresSaver` strict `JsonPlusSerializer` allowlist [`CVE-2026-28277`], identifier validation [`CVE-2025-67644`], `"lc"` secret/dunder gadget rejection [`CVE-2025-68664` / `CVE-2026-27794`], HMAC-SHA256 verification, and resume re-audit) + **CrewAI** (tiered `inherit`/`pro`/`flash`) + **Hermes** (distills `.agent/skills/` + ShareGPT RL trajectories); `never_ask_approval` + `SDLC_PARALLEL_VERIFY=true`.
 4. **Observability & Invariants**: OTel → Jaeger Badger LSM (7-day, 1K ring buffer) + Azure App Insights; `tests/test_architectural_invariants.py` pins all rules.
 ### 4.e Multi-Cloud Vector Switching
 ```mermaid
@@ -108,8 +108,8 @@ flowchart LR
 ```
 - **Quad-Mode Adapter**: `get_vector_search_adapter()` switches between `pgvector`, Azure AI Search, GCP Vertex AI, and Databricks Vector Search via `.env` with native RBAC pre-filtering.
 ## 5. Safeguarding RAG and SDLC Quick-Drill Checklist
-- **RAG Threats**: Unauthorized access / pool GUC leak → `FORCE RLS` (scoped write policies) + `reset_rls_context()` + GIN `?|`; Recall starvation → `hnsw.iterative_scan`; Prompt/memory injection → `PromptInjectionSanitizer` (Unicode Tags/Base64/HTML/NFKC) + `<<<UNTRUSTED_DATA>>>` system boundary; Secret leakage / exfiltration → `SecretScanner` + `neutralize_exfiltration_markdown()` + RAG Triad + `rag_access_audit_log`.
-- **SDLC Threats**: Confused deputy → `check_tool_permission()` + `validate_mcp_token_binding()` (`CVE-2026-27124`); Checkpoint RCE / tampering (`CVE-2026-28277`) → strict `JsonPlusSerializer` + HMAC-SHA256 signing + resume re-audit; Tool poisoning (ASI04) → `verify_tool_manifest_integrity()` (SHA-256); Unsafe patches → `PolicyEngine.verify_ast()` + `_extract_diff_target_paths()` protected-path checks; Runaway loops/cost → `SlidingWindowRateLimiter` (60/m) + `TokenCircuitBreaker` (8k/50k) + `is_blocked`.
+- **RAG Threats**: Unauthorized access / pool GUC leak → `FORCE RLS` (scoped write policies) + `reset_rls_context()` + GIN `?|`; Recall starvation → `hnsw.iterative_scan` (`strict_order` for `compliance_auditor`); Prompt/memory injection → `PromptInjectionSanitizer` (Unicode Tags/Base64/HTML/NFKC/fence breakout) + `<<<UNTRUSTED_DATA>>>` system boundary; Secret leakage / hallucination → `SecretScanner` (chunks/REST/SSE/MCP) + `neutralize_exfiltration_markdown()` + `enforce_grounding_gate()` + `rag_access_audit_log`.
+- **SDLC Threats**: Confused deputy → `check_tool_permission()` + `validate_mcp_token_binding()` (`CVE-2026-27124`); SSRF &amp; OpenAPI traversal (`CVE-2026-32871`) → `verify_safe_url_and_traversal()` + `AST009` + `pre_mcp_call_guard()`; Checkpoint SQLi/RCE/tampering (`CVE-2025-67644` / `CVE-2025-68664` / `CVE-2026-27794` / `CVE-2026-28277`) → identifier regex + `"lc"`/dunder rejection + strict `JsonPlusSerializer` + HMAC-SHA256 + resume re-audit; Tool poisoning (ASI04) → `verify_tool_manifest_integrity()`; Inter-agent/webhook injection (ASI01/07) → `initialize()` fencing + `compact_agent_context()` scrubbing; Runaway loops/cost → `SlidingWindowRateLimiter` (60/m) + `TokenCircuitBreaker` (8k/50k) + `is_blocked`.
 ### 5.a UI App Safeguards (`Streamlit`)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -136,7 +136,7 @@ flowchart LR
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    M1["/mcp Call<br/>(Bearer JWT)"] --> M2["RS256 JWKS + UserClaims<br/>+ extra=forbid Schemas"] --> M3["check_tool_permission() (Fail-Closed [])<br/>+ verify_tool_manifest_integrity() (SHA-256)"] --> M4["Rate Limit (60/m) + TokenBreaker<br/>+ sanitize_roles_for_query() + FORCE RLS"] --> M5["PromptInjectionSanitizer + SecretScanner<br/>+ propose_patch (verify_ast + Protected Paths)"]
+    M1["/mcp Call<br/>(Bearer JWT)"] --> M2["RS256 JWKS + UserClaims<br/>+ extra=forbid Schemas"] --> M3["check_tool_permission() (Fail-Closed [])<br/>+ verify_tool_manifest_integrity() (SHA-256)"] --> M4["pre_mcp_call_guard() (ASI01/05 + SSRF)<br/>+ Rate Limit (60/m) + TokenBreaker + FORCE RLS"] --> M5["post_mcp_call_guard() (SecretScanner + Exfil)<br/>+ propose_patch (verify_ast + Protected Paths)"]
     style M1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style M2 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
     style M3 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
@@ -205,8 +205,11 @@ flowchart LR
 | **RAG** | Recall Starvation | `hnsw.iterative_scan` | `relaxed_order` iterative HNSW scanning prevents empty/low-recall results under strict RBAC filters. |
 | **RAG** | Prompt / Memory Injection (ASI01/06) | `PromptInjectionSanitizer` + `<<<UNTRUSTED_DATA>>>` | Unicode Tags (`U+E0000..U+E007F`), HTML comments, Base64, NFKC &amp; zero-width stripping + system-prompt data-only boundary. |
 | **RAG** | Secret Leakage / Exfiltration | `SecretScanner` + `neutralize_exfiltration_markdown()` + Triad | Redacts credentials in REST/MCP outputs, blocks secrets in `store_fact()`, neutralizes `![img](...?secret=)` links, and logs to `rag_access_audit_log`. |
+| **RAG** | Hallucination / Ungrounded Output | `RAGTriadEvaluator.enforce_grounding_gate()` | Application-layer Triad + `RAG_MIN_CONTEXT_SIMILARITY` gate (`RAG_STRICT_GROUNDING_GATE=true`) refuses ungrounded claims outside LLM prompts. |
 | **SDLC** | Confused Deputy (`CVE-2026-27124`) | `check_tool_permission()` + `validate_mcp_token_binding()` | Enforces least-privilege ACL (fails closed on `[]`) and RFC 8707 `resource`/`aud` binding on MCP tokens. |
-| **SDLC** | Checkpoint Tampering (`CVE-2026-28277`) | `PostgresSaver` strict serde + HMAC-SHA256 + Re-Audit | Disables pickle (`allowed_msgpack_modules` allowlist), signs checkpoints with HMAC-SHA256, and re-audits patches on `resume_from_checkpoint()`. |
+| **SDLC** | SSRF &amp; Path Traversal (`CVE-2026-32871`) | `verify_safe_url_and_traversal()` + `AST009` + `pre_mcp_call_guard()` | Blocks cloud IMDS (`169.254.169.254`), loopback/RFC 1918 URLs, `file://`, and `%2e%2e` traversal across MCP &amp; AST gates. |
+| **SDLC** | Checkpoint SQLi / RCE (`CVE-2025-67644`, `CVE-2025-68664`, `CVE-2026-27794`, `CVE-2026-28277`) | `PostgresSaver` strict serde + gadget &amp; ID guard + HMAC-SHA256 | Disables pickle, validates `thread_id`/`checkpoint_ns` regex, rejects `"lc"` secret/dunder gadgets, signs HMAC-SHA256, and re-audits on resume. |
+| **SDLC** | Webhook &amp; Inter-Agent Hijack (`ASI01` / `ASI07`) | `initialize()` input guard + `compact_agent_context()` | Strips invisible chars, fences untrusted issue bodies (`SDLC_STRICT_INPUT_GUARDRAIL`), and scrubs test traces before repair loops. |
 | **SDLC** | Tool Poisoning (ASI04) | `verify_tool_manifest_integrity()` | Verifies SHA-256 digests of MCP tool manifests against pinned hashes to block rug-pull metadata injection. |
 | **SDLC** | Unsafe Patches | `PolicyEngine.verify_ast()` + `_extract_diff_target_paths()` | Blocks dangerous Python AST nodes and inspects both `branch_name` and unified-diff headers for protected paths. |
 | **SDLC** | Runaway Loops / Cost | `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + `is_blocked` | Caps requests at `60/min` and tokens at `8k/req` / `50k/issue`, halting runaway loops via `is_blocked`. |
@@ -261,6 +264,8 @@ flowchart LR
 | **RFC 9728 / RFC 8707** | OAuth 2.0 Protected Resource Metadata / Resource Indicators: standards for machine-readable gateway discovery (`get_gateway_metadata`) and audience/scope-bound tokens. |
 | **ASI04** | OWASP Agentic Security Initiative #04: threat category covering Tool Poisoning and Rug-Pull metadata injection, mitigated by SHA-256 manifest pinning (`verify_tool_manifest_integrity()`). |
 | **CVE-2026-27124** | FastMCP OAuth proxy Confused Deputy (CWE-441) flaw mitigated via `validate_mcp_token_binding()` (RFC 8707 `resource`/`aud` binding) and fail-closed `check_tool_permission()`. |
+| **CVE-2026-32871** | FastMCP OpenAPI path-traversal &amp; SSRF vulnerability mitigated via `PolicyEngine.verify_safe_url_and_traversal()`, `AST009`, and `pre_mcp_call_guard()`. |
+| **CVE-2025-67644 / 68664 / 2026-27794** | LangChain/LangGraph checkpointer SQLi &amp; serialized secret/RCE chain ("LangDrained"/"LangGrinch") mitigated via regex ID validation and `"lc"`/dunder gadget rejection in `PostgresCheckpointSaver`. |
 | **CVE-2026-28277** | LangGraph `JsonPlusSerializer` unsafe checkpoint deserialization flaw mitigated via `pickle_fallback=False`, `allowed_msgpack_modules` allowlist, HMAC-SHA256 signing, and resume re-audits. |
 | **AST** | Abstract Syntax Tree: structural code representation inspected by `PolicyEngine.verify_ast()` to deterministically block `eval()`, `exec()`, `compile()`, `__import__()`, and `subprocess(shell=True)`. |
 | **SDLC** | Software Development Life Cycle: automated end-to-end engineering loop (triage → synthesize → audit → test → repair) orchestrated by LangGraph, CrewAI, and Hermes. |

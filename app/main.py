@@ -520,17 +520,21 @@ async def query_rag(
 
     gen_start = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
-    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-        SecretScanner.redact_secrets(raw_answer_text)
+    sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        PromptInjectionSanitizer.strip_invisible_chars(
+            SecretScanner.redact_secrets(raw_answer_text)
+        )
     )
     gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
-    p_tokens = len(prompt.split())
-    c_tokens = len(answer_text.split())
-    triad_score = RAGTriadEvaluator.evaluate_triad(
+    answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
         question=request.question,
-        answer=answer_text,
+        answer=sanitized_answer,
         context_chunks=rows,
     )
+    if gate_blocked:
+        logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
+    p_tokens = len(prompt.split())
+    c_tokens = len(answer_text.split())
     tracer.record_rag_triad(
         question=request.question,
         answer=answer_text,
@@ -548,7 +552,7 @@ async def query_rag(
         document_ids=doc_ids,
         chunk_indices=chunk_idxs,
         retrieval_backend=backend,
-        triad_status=triad_score.status,
+        triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
     tracer.record_generation(
         model="gpt-4o-mini",
@@ -726,15 +730,18 @@ async def query_rag_stream(
             yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
 
         gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
-        answer_text = SecretScanner.redact_secrets("".join(full_answer))
+        sanitized_stream_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(
+                SecretScanner.redact_secrets("".join(full_answer))
+            )
+        )
         p_tokens = len(prompt.split())
-        c_tokens = len(answer_text.split())
-
-        triad_score = RAGTriadEvaluator.evaluate_triad(
+        answer_text, triad_score, _gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
             question=request.question,
-            answer=answer_text,
+            answer=sanitized_stream_answer,
             context_chunks=rows,
         )
+        c_tokens = len(answer_text.split())
         tracer.record_rag_triad(
             question=request.question,
             answer=answer_text,

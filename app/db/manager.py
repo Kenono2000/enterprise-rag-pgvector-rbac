@@ -91,27 +91,50 @@ class DatabaseManager:
             return False
 
     @classmethod
+    def recommended_iterative_scan_mode(
+        cls,
+        roles: Optional[List[str]] = None,
+        compliance_mode: bool = False,
+    ) -> str:
+        """
+        Select pgvector 0.8+ HNSW iterative scan ordering mode:
+        - `strict_order` for compliance-auditor queries or when `PGVECTOR_STRICT_ORDER=true`
+          to guarantee exact cosine distance ordering under strict RBAC filters.
+        - `relaxed_order` (default) for low-latency enterprise retrieval.
+        """
+        if compliance_mode or os.getenv("PGVECTOR_STRICT_ORDER", "false").lower() == "true":
+            return "strict_order"
+        if roles and "compliance_auditor" in roles:
+            return "strict_order"
+        return cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order"
+
+    @classmethod
     async def configure_iterative_scan(
         cls,
         conn: Any,
         mode: Optional[str] = None,
         max_scan_tuples: Optional[int] = None,
         ef_search: Optional[int] = None,
+        strict_order: bool = False,
     ) -> bool:
         """
         Configure pgvector 0.8+ HNSW iterative index scans on a connection so selective
         RBAC WHERE clauses (`allowed_roles ?| $2::text[]`) never suffer from ANN overfiltering.
-        Optionally sets `hnsw.ef_search` when provided. Gracefully returns False on pgvector < 0.8.0.
+        Clamps `max_scan_tuples` to [100, 100000] and `ef_search` to [10, 1000].
+        Gracefully returns False on pgvector < 0.8.0.
         """
-        scan_mode = (mode or cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order").strip()
+        raw_mode = "strict_order" if strict_order else (mode or cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order")
+        scan_mode = raw_mode.strip()
         if scan_mode not in ("off", "strict_order", "relaxed_order"):
             scan_mode = "relaxed_order"
-        tuples_limit = int(max_scan_tuples or cls.HNSW_MAX_SCAN_TUPLES or 20000)
+        raw_tuples = int(max_scan_tuples or cls.HNSW_MAX_SCAN_TUPLES or 20000)
+        tuples_limit = max(100, min(100000, raw_tuples))
         try:
             await conn.execute(f"SET hnsw.iterative_scan = '{scan_mode}'")
             await conn.execute(f"SET hnsw.max_scan_tuples = {tuples_limit}")
             if ef_search is not None:
-                await conn.execute(f"SET hnsw.ef_search = {int(ef_search)}")
+                bounded_ef = max(10, min(1000, int(ef_search)))
+                await conn.execute(f"SET hnsw.ef_search = {bounded_ef}")
             return True
         except Exception:
             return False
@@ -260,6 +283,7 @@ class DatabaseManager:
             try:
                 await cls.configure_iterative_scan(
                     conn,
+                    mode=cls.recommended_iterative_scan_mode(sanitized_roles),
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )
@@ -433,6 +457,7 @@ class DatabaseManager:
                 try:
                     await cls.configure_iterative_scan(
                         conn,
+                        mode=cls.recommended_iterative_scan_mode(sanitized_roles),
                         max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                         ef_search=cls.scaled_ef_search(sanitized_roles),
                     )
@@ -466,6 +491,7 @@ class DatabaseManager:
             try:
                 await cls.configure_iterative_scan(
                     conn,
+                    mode=cls.recommended_iterative_scan_mode(sanitized_roles),
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )

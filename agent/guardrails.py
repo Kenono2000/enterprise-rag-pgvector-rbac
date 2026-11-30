@@ -193,6 +193,15 @@ class PolicyEngine:
         ".github/workflows/",
     )
 
+    SSRF_URL_PATTERNS = [
+        re.compile(r"(?i)\b(?:https?|ftp)://(?:169\.254\.169\.254|metadata\.google\.internal|metadata\.azure\.com|100\.100\.100\.200)(?::\d+)?(?:/|\b)"),
+        re.compile(r"(?i)\b(?:https?|ftp)://(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?:/|\b)"),
+        re.compile(r"(?i)\b(?:https?|ftp)://(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d+)?(?:/|\b)"),
+        re.compile(r"(?i)\b(?:file|gopher|dict|ldap|ldaps)://"),
+    ]
+
+    ENCODED_TRAVERSAL_PATTERN = re.compile(r"(?i)(?:%2e%2e|%252e%252e|\.\./|\.\.\\)")
+
     HIGH_RISK_PREFIXES = (
         "schema.sql",
         "app/auth/",
@@ -229,6 +238,22 @@ class PolicyEngine:
         for protected in cls.PROTECTED_PATHS:
             if norm == protected.rstrip("/") or norm.startswith(protected):
                 violations.append(f"Protected path modification blocked: '{file_path}'")
+        return violations
+
+    @classmethod
+    def verify_safe_url_and_traversal(cls, content: str) -> List[str]:
+        """
+        Block SSRF targets (cloud metadata, loopback, RFC 1918 private networks,
+        dangerous URI schemes) and URL-encoded path traversal sequences (CVE-2026-32871 / ASI02).
+        """
+        if not content:
+            return []
+        violations: List[str] = []
+        for pattern in cls.SSRF_URL_PATTERNS:
+            if pattern.search(content):
+                violations.append(f"Blocked SSRF/internal target or unsafe URI scheme: {pattern.pattern}")
+        if cls.ENCODED_TRAVERSAL_PATTERN.search(content):
+            violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
         return violations
 
     @classmethod
@@ -427,13 +452,19 @@ class PolicyEngine:
                     "description": v,
                 })
 
-        # 3. Information Disclosure
+        # 3. Information Disclosure & SSRF / Path Traversal (CVE-2026-32871)
         path_violations = cls.verify_protected_path(file_path)
         for pv in path_violations:
             threats.append({
                 "category": "Information Disclosure",
                 "severity": "HIGH",
                 "description": pv,
+            })
+        for ssrf_v in cls.verify_safe_url_and_traversal(content):
+            threats.append({
+                "category": "Information Disclosure",
+                "severity": "HIGH",
+                "description": ssrf_v,
             })
 
         # 4. Denial of Service (regex / unbounded constructs)
@@ -457,6 +488,7 @@ class PolicyEngine:
         """Runs deterministic static policy checks and STRIDE threat modeling before PR creation."""
         violations = []
         violations.extend(cls.verify_protected_path(file_path))
+        violations.extend(cls.verify_safe_url_and_traversal(content))
         violations.extend(cls.scan_for_secrets(content))
         violations.extend(cls.verify_ast(content))
 

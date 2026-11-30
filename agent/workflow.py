@@ -32,7 +32,7 @@ from app.db import chat_completion
 from app.observability import tracer
 from agent.guardrails import PolicyEngine, TokenCircuitBreaker
 from agent.parser import SDLCEvent, parse_github_webhook
-from agent.quality_control import PromptInjectionSanitizer
+from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
 logger = logging.getLogger("agent.workflow")
 
@@ -298,16 +298,25 @@ def compact_agent_context(
     """
     Deterministically compact noisy test logs into a high-signal context window
     for multi-turn repair loops, pairing the Flash `test-triager` summary with
-    deduplicated assertion/error lines and a bounded tail slice.
+    deduplicated assertion/error lines and a bounded tail slice, while scrubbing
+    secrets and injection payloads across inter-agent boundaries (ASI07).
     """
+    def _scrub(text: str) -> str:
+        cleaned = PromptInjectionSanitizer.strip_invisible_chars(text)
+        cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(cleaned)
+        return SecretScanner.redact_secrets(cleaned)
+
     header_parts: List[str] = []
     if triage_summary and triage_summary.get("concise_summary"):
-        header_parts.append(f"[Flash Test-Triager Summary]: {triage_summary['concise_summary']}")
+        safe_summary = _scrub(str(triage_summary["concise_summary"]))
+        header_parts.append(f"[Flash Test-Triager Summary]: {safe_summary}")
         targets = triage_summary.get("failing_targets") or []
         if targets:
             header_parts.append(f"[Failing Targets]: {', '.join(targets[:5])}")
 
-    tail = (raw_trace or "")[-max_chars:]
+    tail = _scrub((raw_trace or "")[-max_chars:])
+    if PromptInjectionSanitizer.detect(tail):
+        tail = PromptInjectionSanitizer.fence_untrusted_text(tail, source="test_trace")
     if header_parts:
         return "\n".join(header_parts) + "\n\n" + tail
     return tail
@@ -980,12 +989,24 @@ class PostgresCheckpointSaver(MemorySaver):
     Persists and restores workflow state checkpoints via `DatabaseManager.save_workflow_checkpoint`
     and `DatabaseManager.load_workflow_checkpoint` (`sdlc_workflow_checkpoints` table), with:
     - Strict `JsonPlusSerializer(pickle_fallback=False, allowed_msgpack_modules=...)` hardening (CVE-2026-28277)
+    - Strict identifier validation & LangChain constructor/secret marker rejection (CVE-2025-67644 / CVE-2025-68664 / CVE-2026-27794)
     - HMAC-SHA256 checkpoint payload integrity signing & fail-closed verification (ASI06)
     - Multi-worker shared fallback store for hermetic offline testing.
     """
 
     backend_name: str = "PostgresSaver"
     _shared_store: Dict[str, Dict[str, Any]] = {}
+    _CHECKPOINT_ID_RE = re.compile(r"^[A-Za-z0-9_.:/-]{1,255}$")
+    _CHECKPOINT_NS_RE = re.compile(r"^[A-Za-z0-9_.:/-]{0,255}$")
+    _FORBIDDEN_SERDE_KEYS = frozenset({
+        "__class__",
+        "__reduce__",
+        "__reduce_ex__",
+        "__globals__",
+        "__builtins__",
+        "__subclasses__",
+        "__import__",
+    })
 
     def __init__(self, db_url: Optional[str] = None, hmac_secret: Optional[str] = None):
         serde = JsonPlusSerializer(
@@ -1000,6 +1021,39 @@ class PostgresCheckpointSaver(MemorySaver):
             or os.getenv("SESSION_HMAC_SECRET")
             or _EPHEMERAL_CHECKPOINT_SECRET
         )
+
+    @classmethod
+    def validate_checkpoint_identifiers(
+        cls,
+        thread_id: str,
+        checkpoint_id: Optional[str] = None,
+        checkpoint_ns: str = "",
+    ) -> None:
+        """Validate checkpoint lookup/store identifiers against filter/SQL injection (CVE-2025-67644)."""
+        if not thread_id or not cls._CHECKPOINT_ID_RE.match(thread_id):
+            raise ValueError(f"Invalid checkpoint thread_id: {thread_id!r}")
+        if checkpoint_id is not None and not cls._CHECKPOINT_ID_RE.match(checkpoint_id):
+            raise ValueError(f"Invalid checkpoint_id: {checkpoint_id!r}")
+        if checkpoint_ns and not cls._CHECKPOINT_NS_RE.match(checkpoint_ns):
+            raise ValueError(f"Invalid checkpoint_ns: {checkpoint_ns!r}")
+
+    @classmethod
+    def validate_checkpoint_payload(cls, obj: Any) -> None:
+        """Reject unsafe LangChain/msgpack serialization gadgets and secret markers (CVE-2025-68664 / CVE-2026-27794)."""
+        if isinstance(obj, dict):
+            if "lc" in obj and obj.get("type") in {"secret", "constructor"}:
+                raise ValueError(
+                    "Forbidden LangChain serialized secret/constructor marker in checkpoint state (CVE-2025-68664)."
+                )
+            for k, v in obj.items():
+                if str(k) in cls._FORBIDDEN_SERDE_KEYS:
+                    raise ValueError(
+                        f"Unsafe deserialization gadget key '{k}' detected in checkpoint state (CVE-2026-27794)."
+                    )
+                cls.validate_checkpoint_payload(v)
+        elif isinstance(obj, (list, tuple)):
+            for item in obj:
+                cls.validate_checkpoint_payload(item)
 
     def _compute_checkpoint_hmac(
         self,
@@ -1062,7 +1116,9 @@ class PostgresCheckpointSaver(MemorySaver):
         parent_checkpoint_id: Optional[str] = None,
     ) -> bool:
         """Persist workflow checkpoint with HMAC-SHA256 integrity metadata to PostgreSQL and shared store."""
+        self.validate_checkpoint_identifiers(thread_id, checkpoint_id, checkpoint_ns)
         payload = self._serialize_state(state)
+        self.validate_checkpoint_payload(payload)
         sha, mac = self._compute_checkpoint_hmac(thread_id, checkpoint_id, payload)
         meta = dict(metadata or {})
         meta["checkpoint_sha256"] = sha
@@ -1099,6 +1155,7 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_id: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         """Restore workflow checkpoint from PostgreSQL or shared store, verifying HMAC integrity."""
+        self.validate_checkpoint_identifiers(thread_id, checkpoint_id, checkpoint_ns)
         if self.db_url:
             try:
                 from app.db.manager import DatabaseManager
@@ -1109,6 +1166,7 @@ class PostgresCheckpointSaver(MemorySaver):
                 )
                 if db_record is not None:
                     self._verify_checkpoint_integrity(db_record)
+                    self.validate_checkpoint_payload(db_record.get("checkpoint_payload"))
                     self._shared_store[thread_id] = db_record
                     return db_record
             except ValueError:
@@ -1118,6 +1176,7 @@ class PostgresCheckpointSaver(MemorySaver):
         cached = self._shared_store.get(thread_id)
         if cached is not None:
             self._verify_checkpoint_integrity(cached)
+            self.validate_checkpoint_payload(cached.get("checkpoint_payload"))
         return cached
 
     async def list_checkpoints(
@@ -1273,6 +1332,22 @@ class LangGraphSDLCWorkflow:
 
     async def initialize(self, state: AgentState) -> Dict[str, Any]:
         event = parse_github_webhook(state["payload"])
+        # LangGraph Input Guardrail (ASI01): strip invisible chars, detect prompt injection, and fence untrusted issue bodies
+        clean_title = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(event.title)
+        )
+        clean_desc = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(event.description)
+        )
+        inj_hits = PromptInjectionSanitizer.detect(clean_title) + PromptInjectionSanitizer.detect(clean_desc)
+        if inj_hits:
+            logger.warning("SDLC input guardrail flagged potential prompt injection in issue #%s: %s", event.issue_id, inj_hits)
+            if os.getenv("SDLC_STRICT_INPUT_GUARDRAIL", "false").lower() == "true":
+                raise ValueError(f"SDLC input guardrail blocked prompt injection in issue #{event.issue_id} (ASI01).")
+            clean_desc = PromptInjectionSanitizer.fence_untrusted_text(
+                clean_desc, source=f"github_issue_{event.issue_id}"
+            )
+        event = event.model_copy(update={"title": clean_title, "description": clean_desc})
         branch = self._branch_name(event)
         logger.info("Initializing SDLC workflow: issue=%s branch=%s", event.issue_id, branch)
 
@@ -1563,10 +1638,12 @@ class LangGraphSDLCWorkflow:
             status="pending_human_approval" if requires_hitl else "auto_approved",
             affected_files=affected,
             high_risk_files=high_risk_files,
-            reason=(
-                f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
-                if requires_hitl
-                else "All security gates, Judge rubric, and pytest checks passed."
+            reason=PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+                PromptInjectionSanitizer.strip_invisible_chars(
+                    f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
+                    if requires_hitl
+                    else "All security gates, Judge rubric, and pytest checks passed."
+                )
             ),
         )
 

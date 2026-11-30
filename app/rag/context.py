@@ -40,6 +40,8 @@ class ContextAssemblyResult(BaseModel):
     static_prefix_tokens: int
     prompt: str
     citations_required: bool
+    quarantined_chunks: int = 0
+    secrets_redacted: int = 0
 
 
 class ContextAssembler:
@@ -57,16 +59,19 @@ class ContextAssembler:
         title = str(chunk.get("title") or chunk.get("document_id") or "Document").strip()
         chunk_index = int(chunk.get("chunk_index") or 0)
         content = str(chunk.get("content") or chunk.get("text") or "").strip()
-        from agent.quality_control import PromptInjectionSanitizer
+        from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
-        if PromptInjectionSanitizer.detect(content):
+        redacted = SecretScanner.redact_secrets(content)
+        if PromptInjectionSanitizer.detect(redacted):
             logger.warning("Potential indirect prompt injection detected in RAG chunk title=%r chunk=%d", title, chunk_index)
             cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-                PromptInjectionSanitizer.strip_invisible_chars(content)
+                PromptInjectionSanitizer.strip_invisible_chars(redacted)
             )
             content = PromptInjectionSanitizer.fence_untrusted_text(cleaned, source=f"rag_{title}_c{chunk_index}")
         else:
-            content = PromptInjectionSanitizer.strip_invisible_chars(content)
+            content = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+                PromptInjectionSanitizer.strip_invisible_chars(redacted)
+            )
         return f"[Doc: {title}, Chunk {chunk_index}]:\n{content}"
 
     @classmethod
@@ -141,6 +146,19 @@ class ContextAssembler:
             context_text = cls.assemble_context_text(kept, optimize_attention=optimize_attention)
             compacted = True
         context_tokens = TokenCircuitBreaker.estimate_tokens(context_text)
+        from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+
+        quarantined_chunks = sum(
+            1
+            for c in kept
+            if PromptInjectionSanitizer.detect(str(c.get("content") or c.get("text") or ""))
+        )
+        secrets_redacted = sum(
+            1
+            for c in kept
+            if SecretScanner.redact_secrets(str(c.get("content") or c.get("text") or ""))
+            != str(c.get("content") or c.get("text") or "")
+        )
         bundle = GroundingGuardrail.build_prefix_cached_prompt(context_chunks_text=context_text, user_question=question)
         return ContextAssemblyResult(
             context_chunks=kept,
@@ -151,6 +169,8 @@ class ContextAssembler:
             static_prefix_tokens=bundle["static_prefix_tokens"],
             prompt=bundle["prompt"],
             citations_required=bool(kept),
+            quarantined_chunks=quarantined_chunks,
+            secrets_redacted=secrets_redacted,
         )
 
 

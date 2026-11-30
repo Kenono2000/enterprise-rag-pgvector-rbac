@@ -14,7 +14,7 @@ for real-time OpenTelemetry span injection and Jaeger/Azure Monitor observabilit
 
 from __future__ import annotations
 
-import math
+import os
 import re
 from typing import Any, Dict, List, Literal, Optional, Set, Tuple
 
@@ -343,3 +343,49 @@ class RAGTriadEvaluator:
             status=status,
             diagnostics=all_diagnostics,
         )
+
+    SAFE_REFUSAL_TEXT: str = (
+        "I do not have sufficient information in the authorized documents to answer this question."
+    )
+
+    @classmethod
+    def enforce_grounding_gate(
+        cls,
+        question: str,
+        answer: str,
+        context_chunks: Optional[List[Dict[str, Any]]],
+        strict: Optional[bool] = None,
+        min_context_similarity: Optional[float] = None,
+    ) -> Tuple[str, RAGTriadScore, bool]:
+        """
+        Application-layer grounding guardrail (2026 Enterprise RAG best practice):
+        Evaluates the RAG Triad and, when `strict` (or `RAG_STRICT_GROUNDING_GATE=true`)
+        is active, refuses ungrounded/hallucinated outputs or sub-threshold retrievals
+        deterministically outside the LLM prompt.
+
+        Returns:
+            (final_answer, triad_score, gate_blocked)
+        """
+        triad = cls.evaluate_triad(question, answer, context_chunks)
+        strict_mode = (
+            strict
+            if strict is not None
+            else os.getenv("RAG_STRICT_GROUNDING_GATE", "false").lower() == "true"
+        )
+        sim_floor = (
+            float(min_context_similarity)
+            if min_context_similarity is not None
+            else float(os.getenv("RAG_MIN_CONTEXT_SIMILARITY", "0.0") or "0.0")
+        )
+        low_confidence_retrieval = False
+        if sim_floor > 0.0 and context_chunks:
+            sims = [float(c.get("similarity", 0.0)) for c in context_chunks if c.get("similarity") is not None]
+            if sims and max(sims) < sim_floor:
+                low_confidence_retrieval = True
+                triad.diagnostics.append(
+                    f"Application-layer confidence gate: max chunk similarity {max(sims):.3f} < floor {sim_floor:.3f}."
+                )
+
+        if strict_mode and (triad.status == "FAIL" or low_confidence_retrieval):
+            return cls.SAFE_REFUSAL_TEXT, triad, True
+        return answer, triad, False

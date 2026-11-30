@@ -1,4 +1,4 @@
-fastmcp-slim[server]==4.2.5
+fastmcp<3
 asyncpg==0.32.0
 azure-core>=1.30.0
 azure-search-documents>=11.4.0

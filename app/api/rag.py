@@ -182,7 +182,7 @@ async def _retrieve_and_build_prompt(
         rows = await DatabaseManager.secure_search(query_vector, user.roles)
 
     if not rows:
-        return None, [], 0.0, caller_key
+        return None, [], 0.0, caller_key, []
 
     citations = [
         Citation(
@@ -211,7 +211,7 @@ async def _retrieve_and_build_prompt(
     context_chunks = "\n\n".join(fenced_chunks)
 
     prompt = f"Answer strictly using context:\n\n{context_chunks}\n\nQuestion: {request.question}"
-    return prompt, citations, avg_confidence, caller_key
+    return prompt, citations, avg_confidence, caller_key, rows
 
 
 async def _record_tokens_safe(
@@ -247,7 +247,7 @@ async def query_rag(
     The caller's roles (extracted from the verified Google ID token) are passed
     directly into the pgvector RBAC SQL filter — no post-processing step.
     """
-    prompt, citations, avg_confidence, caller_key = await _retrieve_and_build_prompt(request, user)
+    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
     if prompt is None:
         return RAGResponse(
             answer="No authorized documentation found.",
@@ -257,10 +257,18 @@ async def query_rag(
         )
 
     from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+    from app.rag.evaluator import RAGTriadEvaluator
 
     raw_answer_text = await chat_completion(prompt)
-    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-        SecretScanner.redact_secrets(raw_answer_text)
+    sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        PromptInjectionSanitizer.strip_invisible_chars(
+            SecretScanner.redact_secrets(raw_answer_text)
+        )
+    )
+    answer_text, _triad_score, _gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        question=request.question,
+        answer=sanitized_answer,
+        context_chunks=rows,
     )
     await _record_tokens_safe(
         caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode
@@ -285,7 +293,7 @@ async def stream_rag(
     Retrieves authorized context and releases the DB connection before
     streaming LLM tokens over Server-Sent Events.
     """
-    prompt, citations, avg_confidence, caller_key = await _retrieve_and_build_prompt(request, user)
+    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
 
     async def event_generator():
         try:
@@ -300,15 +308,28 @@ async def stream_rag(
                 yield "data: [DONE]\n\n"
                 return
 
+            from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+            from app.rag.evaluator import RAGTriadEvaluator
+
             chunks: List[str] = []
             async for token in chat_completion_stream(prompt):
                 chunks.append(token)
                 yield f"data: {json.dumps({'token': token})}\n\n"
+            sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+                PromptInjectionSanitizer.strip_invisible_chars(
+                    SecretScanner.redact_secrets("".join(chunks))
+                )
+            )
+            final_text, _triad, _blocked = RAGTriadEvaluator.enforce_grounding_gate(
+                question=request.question,
+                answer=sanitized,
+                context_chunks=rows,
+            )
             yield "data: [DONE]\n\n"
             await _record_tokens_safe(
                 caller_key,
                 prompt,
-                "".join(chunks),
+                final_text,
                 len(citations),
                 "rag_query_stream",
                 request.search_mode,

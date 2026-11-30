@@ -282,6 +282,69 @@ def _resolve_caller_attribution(auth_token: Optional[str] = None) -> Dict[str, s
     return {"caller_sub": "anonymous", "caller_email": "anonymous"}
 
 
+def pre_mcp_call_guard(
+    tool_name: str,
+    inputs: Dict[str, str],
+    *,
+    check_injection: bool = True,
+    check_ast: bool = True,
+    check_ssrf: bool = True,
+) -> List[str]:
+    """
+    Runtime MCP gateway pre-execution guardrail (`pre_mcp_call`) inspecting tool arguments
+    for indirect prompt injection (ASI01), dangerous AST execution (ASI05), and SSRF /
+    encoded path traversal (CVE-2026-32871 / ASI02) before the tool executes.
+    """
+    violations: List[str] = []
+    for field_name, value in inputs.items():
+        if not value:
+            continue
+        if check_injection and PromptInjectionSanitizer.detect(value):
+            violations.append(f"[{tool_name}.{field_name}] Prompt injection pattern detected (ASI01).")
+        if check_ssrf:
+            for v in PolicyEngine.verify_safe_url_and_traversal(value):
+                violations.append(f"[{tool_name}.{field_name}] {v}")
+        if check_ast:
+            for v in PolicyEngine.verify_ast(value):
+                if not v.startswith("Syntax error in code:"):
+                    violations.append(f"[{tool_name}.{field_name}] {v}")
+    return violations
+
+
+def post_mcp_call_guard(output_text: str) -> str:
+    """
+    Runtime MCP gateway post-execution guardrail (`post_mcp_call`) scrubbing invisible
+    smuggling characters, Markdown/HTML exfiltration links, and raw secrets (LLM02 / ASI06)
+    before tool outputs re-enter the LLM agent context window.
+    """
+    if not output_text:
+        return output_text
+    cleaned = PromptInjectionSanitizer.strip_invisible_chars(output_text)
+    cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(cleaned)
+    return SecretScanner.redact_secrets(cleaned)
+
+
+def _sanitize_memory_payload(recall: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply post-execution sanitization and untrusted fencing to recalled shared memories."""
+    for mem in recall.get("memories") or []:
+        raw_val = str(mem.get("value") or "")
+        safe_val = post_mcp_call_guard(raw_val)
+        if PromptInjectionSanitizer.detect(safe_val):
+            safe_val = PromptInjectionSanitizer.fence_untrusted_text(
+                safe_val, source=f"memory_{mem.get('key', 'fact')}"
+            )
+        mem["value"] = safe_val
+    for msg in recall.get("chat_messages") or []:
+        raw_content = str(msg.get("content") or "")
+        safe_content = post_mcp_call_guard(raw_content)
+        if PromptInjectionSanitizer.detect(safe_content):
+            safe_content = PromptInjectionSanitizer.fence_untrusted_text(
+                safe_content, source=f"chat_{msg.get('thread_id', 'msg')}"
+            )
+        msg["content"] = safe_content
+    return recall
+
+
 @mcp.tool()
 async def search_sdlc_context(
     question: str,
@@ -557,13 +620,14 @@ async def propose_patch(
         )
         return err_msg
 
-    # Deterministic patch security gate: block prompt injection, secrets, path traversal, and dangerous AST calls
+    # Deterministic patch security gate: block prompt injection, secrets, path traversal, SSRF, and dangerous AST calls
     patch_violations: List[str] = []
     if PromptInjectionSanitizer.detect(validated.patch_content):
         patch_violations.append("Indirect prompt injection pattern detected in patch_content.")
     patch_violations.extend(PolicyEngine.verify_protected_path(validated.branch_name))
     for diff_target in _extract_diff_target_paths(validated.patch_content):
         patch_violations.extend(PolicyEngine.verify_protected_path(diff_target))
+    patch_violations.extend(PolicyEngine.verify_safe_url_and_traversal(validated.patch_content))
     patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
     patch_violations.extend(
         v for v in PolicyEngine.verify_ast(validated.patch_content)
@@ -683,6 +747,24 @@ async def run_sdlc_crew(
         )
         return res
 
+    pre_violations = pre_mcp_call_guard(
+        "run_sdlc_crew",
+        {"issue_title": validated.issue_title, "issue_description": validated.issue_description},
+    )
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Pre-execution guardrail blocked run_sdlc_crew: {'; '.join(pre_violations)}"
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="run_sdlc_crew",
+            parameters={"issue_title": validated.issue_title, **attribution},
+            result=res,
+            roles=roles,
+            duration_ms=duration_ms,
+            error=err,
+        )
+        return res
+
     sandbox_root = Path(os.getenv("SDLC_SANDBOX_ROOT", os.getcwd())).resolve()
     recalled = HermesSkillSynthesizer.recall_relevant_skills(
         sandbox_root, f"{validated.issue_title} {validated.issue_description}"
@@ -690,11 +772,11 @@ async def run_sdlc_crew(
     crew_result = SDLCCrewOrchestrator.kickoff_crew(
         validated.issue_title, validated.issue_description
     )
-    payload_out = json.dumps({
+    payload_out = post_mcp_call_guard(json.dumps({
         "crew_execution": crew_result,
         "recalled_hermes_skills_count": len(recalled),
         "authorized_roles": roles,
-    })
+    }))
     duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_mcp_tool_execution(
         tool_name="run_sdlc_crew",
@@ -792,10 +874,28 @@ async def recall_hermes_skills(
         )
         return res
 
+    pre_violations = pre_mcp_call_guard("recall_hermes_skills", {"query": validated.query})
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Pre-execution guardrail blocked recall_hermes_skills: {'; '.join(pre_violations)}"
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="recall_hermes_skills",
+            parameters={"query": validated.query, **attribution},
+            result=res,
+            roles=roles,
+            duration_ms=duration_ms,
+            error=err,
+        )
+        return res
+
     sandbox_root = Path(os.getenv("SDLC_SANDBOX_ROOT", os.getcwd())).resolve()
-    skills = HermesSkillSynthesizer.recall_relevant_skills(
-        sandbox_root, validated.query, max_skills=validated.max_skills
-    )
+    skills = [
+        post_mcp_call_guard(s)
+        for s in HermesSkillSynthesizer.recall_relevant_skills(
+            sandbox_root, validated.query, max_skills=validated.max_skills
+        )
+    ]
     payload_out = json.dumps({
         "query": validated.query,
         "matched_count": len(skills),
@@ -981,18 +1081,19 @@ async def memory_chat(
     try:
         # Thread visibility is governed by allowed_roles; default to the caller's
         # own roles so a new thread is at least visible to its creator.
+        safe_message = post_mcp_call_guard(validated.message)
         thread_roles = validated.allowed_roles or list(roles or [])
         if validated.thread_id:
             tid = validated.thread_id
             msg_id = await SharedMemoryStore.append_message(
                 thread_id=tid,
-                message=validated.message,
+                message=safe_message,
                 role="user",
                 metadata={"caller_sub": caller_key},
             )
         else:
             tid = await SharedMemoryStore.create_thread(
-                title=validated.title or "Shared chat",
+                title=post_mcp_call_guard(validated.title or "Shared chat"),
                 allowed_roles=thread_roles,
                 created_by=caller_key,
             )
@@ -1000,7 +1101,7 @@ async def memory_chat(
                 raise RuntimeError("Failed to create shared chat thread (no valid allowed_roles).")
             msg_id = await SharedMemoryStore.append_message(
                 thread_id=tid,
-                message=validated.message,
+                message=safe_message,
                 role="user",
                 metadata={"caller_sub": caller_key},
             )
@@ -1108,6 +1209,18 @@ async def memory_recall(
         )
         return res
 
+    pre_violations = pre_mcp_call_guard("memory_recall", {"query": validated.query})
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Pre-execution guardrail blocked memory_recall: {'; '.join(pre_violations)}"
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="memory_recall",
+            parameters={"query": validated.query, **attribution},
+            result=res, roles=roles, duration_ms=duration_ms, error=err,
+        )
+        return res
+
     try:
         recall = await SharedMemoryStore.recall(
             query=validated.query,
@@ -1116,7 +1229,8 @@ async def memory_recall(
             scope=validated.scope,
             ef_search=ef_search,
         )
-        res = json.dumps(recall, indent=2, default=str)
+        sanitized_recall = _sanitize_memory_payload(recall)
+        res = json.dumps(sanitized_recall, indent=2, default=str)
         tracer.record_mcp_tool_execution(
             tool_name="memory_recall",
             parameters={"query": validated.query, "scope": validated.scope, "ef_search": ef_search, **attribution},
@@ -1617,6 +1731,12 @@ async def get_gateway_metadata(
             "type": "TokenCircuitBreaker",
             "max_tokens_per_request": mcp_token_breaker.max_tokens_per_request,
             "max_tokens_per_issue": mcp_token_breaker.max_tokens_per_issue,
+        },
+        "guardrails": {
+            "pre_mcp_call_guard": ["ASI01_prompt_injection", "ASI05_ast_policy", "CVE-2026-32871_ssrf_traversal"],
+            "post_mcp_call_guard": ["LLM02_secret_redaction", "ASI06_exfiltration_neutralization"],
+            "manifest_pinning": "SHA-256 (ASI04)",
+            "token_binding": "RFC 8707 (CVE-2026-27124)",
         },
         "manifest_integrity": verify_tool_manifest_integrity(),
         "caller_attribution": attribution,
