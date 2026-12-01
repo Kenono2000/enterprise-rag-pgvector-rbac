@@ -1,5 +1,25 @@
 # 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC — Interview Cheatsheet
-**TOC**: [1. Pitch](#1-30-second-elevator-pitch) | [2. Key Numbers](#2-key-numbers-and-performance-benchmarks) | [3. Trade-Offs](#3-component-selection-and-trade-offs) | [4.a In-DB RBAC](#4a-in-db-rbac-and-vector-storage) | [4.b Auth & PKCE](#4b-stateless-identity-and-oauth-20-pkce) | [4.c Hybrid RAG](#4c-ingestion-and-hybrid-rag) | [4.d FastMCP & SDLC](#4d-gateways-observability-and-autonomous-sdlc) | [4.e Multi-Cloud](#4e-multi-cloud-vector-switching) | [5. Safeguards](#5-safeguarding-rag-and-sdlc-quick-drill-checklist) | [6. Glossary](#6-technical-terms-and-abbreviations-glossary)
+**TOC**:
+- [1. 30-Second Elevator Pitch](#1-30-second-elevator-pitch)
+- [2. Key Numbers and Performance Benchmarks](#2-key-numbers-and-performance-benchmarks)
+- [3. Component Selection and Trade-Offs](#3-component-selection-and-trade-offs)
+- [4. Architecture & Topic-by-Topic Deep Dive](#4-architecture--topic-by-topic-deep-dive)
+  - [4.a In-DB RBAC and Vector Storage](#4a-in-db-rbac-and-vector-storage)
+  - [4.b Stateless Identity and OAuth 2.0 PKCE](#4b-stateless-identity-and-oauth-20-pkce)
+  - [4.c Ingestion and Hybrid RAG](#4c-ingestion-and-hybrid-rag)
+  - [4.d Gateways, Observability and Autonomous SDLC](#4d-gateways-observability-and-autonomous-sdlc)
+  - [4.e Multi-Cloud Vector Switching](#4e-multi-cloud-vector-switching)
+- [5. Safeguarding RAG and SDLC Quick-Drill Checklist](#5-safeguarding-rag-and-sdlc-quick-drill-checklist)
+  - [5.a UI App Safeguards (`Streamlit`)](#5a-ui-app-safeguards-streamlit)
+  - [5.b REST API Safeguards (`FastAPI`)](#5b-rest-api-safeguards-fastapi)
+  - [5.c MCP Gateway Safeguards (`FastMCP`)](#5c-mcp-gateway-safeguards-fastmcp)
+  - [5.d Autonomous SDLC Safeguards (`agent/`)](#5d-autonomous-sdlc-safeguards-agent)
+  - [5.e Safeguard & CI Gate Reference](#5e-safeguard--ci-gate-reference)
+- [6. Technical Terms and Abbreviations Glossary](#6-technical-terms-and-abbreviations-glossary)
+  - [Auth & Identity](#auth--identity)
+  - [Database & Vector Search](#database--vector-search)
+  - [RAG & Security](#rag--security)
+  - [Gateways, SDLC & Observability](#gateways-sdlc--observability)
 ## 1. 30-Second Elevator Pitch
 Production-grade **Zero-Trust Enterprise RAG & Autonomous SDLC** platform. Enforces **shift-left in-database RBAC** (`pgvector` + PostgreSQL 16 `FORCE RLS` + GIN pre-filtering), **stateless OAuth 2.0 PKCE**, **Hybrid RRF + RAG Triad** evaluation, and a **Fail-Closed FastMCP Gateway** with SHA-256 manifest pinning and LangGraph self-healing SDLC workflows.
 ```mermaid
@@ -61,16 +81,51 @@ flowchart LR
 - **Kernel RLS & Pool Hygiene**: PG16 `FORCE ROW LEVEL SECURITY` (`app.current_user_roles`) with `app.rls_mode='read_only'` write locks during retrieval, `INSERT`/`UPDATE`/`DELETE`-scoped write policies (no `FOR ALL` SELECT OR-bypass), `DatabaseManager.reset_rls_context()` pool cleanup on release, + `rag_access_audit_log` (caller, roles, SHA-256 query hash, doc IDs, Triad verdict).
 ### 4.b Stateless Identity and OAuth 2.0 PKCE
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
-    Req["Login + S256<br/>+ HMAC State"] --> IdP["IdP Consent<br/>(300s TTL)"] --> JWKS["RS256 JWKS<br/>+ UserClaims"] --> Cookie["zlib + HMAC Cookie<br/>(15m idle / 12h max)"]
-    style Req fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
-    style IdP fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
-    style JWKS fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
-    style Cookie fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+%%{init: {'sequence': {'messageMargin': 22, 'actorMargin': 30, 'boxMargin': 6}}}%%
+sequenceDiagram
+    autonumber
+    actor Browser as "Browser / Streamlit"
+    participant App as "App / PKCE Handler"
+    participant IdP as "IdP (Google / Azure / Okta)"
+    participant JWKS as "RS256 JWKS + UserClaims"
+    Browser->>App: Click Login
+    App->>App: encode_pkce_state() S256 + HMAC (300s TTL)
+    App-->>Browser: 302 Redirect + code_challenge + state
+    Browser->>IdP: Authenticate + Consent
+    IdP-->>Browser: Callback with auth code + state
+    Browser->>App: Submit code + state
+    App->>IdP: Exchange code + code_verifier
+    IdP-->>App: ID Token (RS256 JWT)
+    App->>JWKS: Verify RS256 JWKS (leeway=60s) + UserClaims
+    JWKS-->>Browser: Set enterprise_rag_session (zlib + HMAC, 15m/12h)
 ```
-- **PKCE & JWKS**: `encode_pkce_state()` signs `{b64_payload}.{sig}` (300s TTL, HMAC-SHA256). Verifies RS256 JWKS (`leeway=60s`) across Google, Azure AD, Okta, Cognito, and Keycloak.
-- **Strict Claims & Reloads**: `UserClaims` (Pydantic v2 `extra="forbid"`) rejects unknown fields; `enterprise_rag_session` cookie (`zlib` + HMAC) rehydrates `st.session_state` on F5.
+#### The Components
+- **Browser / Streamlit**: The frontend client where the user interacts.
+- **App / PKCE Handler**: The backend application logic that manages the OAuth flow and cryptographic state.
+- **IdP (Identity Provider)**: The external service (e.g., Google, Azure AD, Okta) that authenticates the user.
+- **RS256 JWKS + UserClaims**: The endpoint used to verify the cryptographic signature of the tokens returned by the IdP.
+#### Step-by-Step Workflow
+1. **Initiation**: The user clicks the "Login" button in the Browser/Streamlit app, sending a request to the App / PKCE Handler.
+2. **State Generation & Signing (`encode_pkce_state`)**: The App generates a secure, stateless state object.
+   - **Cryptography**: It uses `encode_pkce_state()` which signs a payload (`{b64_payload}.{sig}`) using HMAC-SHA256.
+   - **TTL**: This signed state has a Time-To-Live (TTL) of 300 seconds (5 minutes). This means the user has 5 minutes to complete the login process before the state expires.
+3. **Redirection**: The App sends a 302 Redirect back to the Browser. This redirect includes the `code_challenge` (a cryptographic hash of a secret verifier) and the signed `state` parameter, directing the browser to the Identity Provider (IdP).
+4. **User Authentication**: The Browser is redirected to the IdP where the user logs in and grants consent for the application to access their profile.
+5. **Callback**: After successful authentication, the IdP redirects the Browser back to the application with an Authorization `code` and the original `state` parameter.
+6. **Submission to Backend**: The Browser forwards the `code` and `state` to the App / PKCE Handler.
+7. **Token Exchange**: The App sends the Authorization `code` along with the `code_verifier` (the original secret generated in Step 2) directly to the IdP. This proves to the IdP that the application requesting the token is the same one that initiated the login, preventing authorization code interception attacks.
+8. **Token Issuance**: The IdP validates the `code_verifier` and returns an ID Token formatted as a RS256 JWT (JSON Web Token).
+9. **Verification**: Before trusting the token, the App verifies the JWT signature against the RS256 JWKS (JSON Web Key Set) endpoint.
+   - **Leeway**: The system allows a `leeway=60s` (60-second buffer) to account for minor clock skew between servers. It also extracts the `UserClaims` (user data) from the token.
+10. **Session Creation (Stateless)**: Once verified, the App creates an `enterprise_rag_session` cookie.
+   - **Security**: This cookie is `zlib` compressed and signed with an HMAC to prevent tampering.
+   - **Lifespan**: It is valid for 15 minutes, with a maximum of 12 hours.
+   - **Statelessness**: This cookie is sent back to the Browser. The backend does not store this session in a database; instead, it relies on the signed cookie to rehydrate the `st.session_state` (Streamlit session state) on subsequent requests.
+#### Key Security Features Highlighted in the Diagram
+- **Statelessness**: By using HMAC-signed cookies (`enterprise_rag_session`) and HMAC-signed state parameters, the server does not need to store login states in a database or Redis cache. This makes the app easier to scale.
+- **PKCE (Proof Key for Code Exchange)**: Even though this is a server-side app, PKCE is used to prevent authorization code interception.
+- **Strict Claims (`extra="forbid"`)**: The system uses Pydantic v2 to strictly validate the `UserClaims`. If the IdP returns any unexpected or unknown fields, the validation fails. This prevents injection attacks or unexpected data manipulation.
+- **Short-Lived State**: The 300-second TTL on the login state prevents replay attacks if a login URL is somehow leaked.
 ### 4.c Ingestion and Hybrid RAG
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%

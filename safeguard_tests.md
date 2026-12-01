@@ -1,4 +1,23 @@
 # Section 5 Safeguard & CI Gate Manual Failure Tests
+
+## Table of Contents
+
+- [1. RAG Threats](#1-raq-threats)
+  - [1.a FORCE RLS + GIN ?|](#1-a-force-rls--gin-)
+  - [1.b hnsw.iterative_scan](#1-b-hnsw-iterative_scan)
+  - [1.c PromptInjectionSanitizer](#1-c-promptinjectionsanitizer)
+  - [1.d SecretScanner + RAG Triad](#1-d-secret-scanner--rag-triad)
+- [2. SDLC Threats](#2-sdlc-threats)
+  - [2.a check_tool_permission()](#2-a-check_tool_permission)
+  - [2.b verify_tool_manifest_integrity()](#2-b-verify_tool_manifest_integrity)
+  - [2.c PolicyEngine.verify_ast()](#2-c-policyengine-verify-ast)
+  - [2.d SlidingWindowRateLimiter](#2-d-slidingwindowratelimiter)
+- [3. Pre-Commit / CI Quality Gate](#3-pre-commit--ci-quality-gate)
+  - [3.a ScopeGuard](#3-a-scopeguard)
+  - [3.b SecretScanner](#3-b-secret-scanner)
+  - [3.c ASTPolicyGate](#3-c-astpolicygate)
+  - [3.d RuffStandardsGate](#3-d-ruffstandardsgate)
+
 Manual instructions to trigger failed/blocked conditions using only **UI App (Streamlit)**, **API Swagger (`/docs`)**, **MCP Inspector**, or **Postman** (no Python CLI or DB commands).
 ## 1. RAG Threats
 - **1.a `FORCE RLS` + `GIN ?|`** (`app/db/manager.py`)
