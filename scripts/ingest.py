@@ -30,22 +30,21 @@ Examples:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import logging
 import sys
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, Optional
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except Exception:  # noqa: S110
         pass
 
 # Add project root and libs directory to sys.path so utilities can be resolved
@@ -113,8 +112,8 @@ def check_document_exists(target: Any, filename: str, file_hash: Optional[str] =
                     return True
                 # If file_hash was provided but does not match, file is new or modified
                 return False
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("file_hash lookup fallback: %s", exc)
 
         # 2. Check by filename/prefix/stem in documents (when file_hash is None)
         cur.execute(query_filename, params_filename)
@@ -184,10 +183,23 @@ def ingest_data(
         print("No chunks to ingest.")
         return
 
+    from agent.quality_control import IngestionSecurityScanner
+
     roles = default_roles or ["engineer"]
     roles_json = json.dumps(roles)
 
-    chunk_texts = [chunk.page_content.replace("\x00", "") for chunk in chunks]
+    chunk_texts: list[str] = []
+    for idx, chunk in enumerate(chunks):
+        doc_id_hint = str(chunk.metadata.get("document_id") or f"chunk_{idx}")
+        scan_res = IngestionSecurityScanner.scan_and_sanitize(
+            chunk.page_content,
+            document_id=doc_id_hint,
+            source="cli_ingest",
+            ingested_by="scripts/ingest.py",
+        )
+        if scan_res.blocked:
+            raise ValueError(f"Ingestion blocked for {doc_id_hint}: {'; '.join(scan_res.block_reasons)}")
+        chunk_texts.append(scan_res.sanitized_content)
     print(f"🚀 Generating embeddings for {len(chunk_texts)} chunks in batches of {batch_size}...")
 
     # Batch embedding generation with exponential backoff on rate limits
@@ -354,8 +366,8 @@ def main():
         if src and Path(src).is_file():
             try:
                 doc.metadata["file_hash"] = compute_file_hash(src)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Could not compute file_hash for %s: %s", src, exc)
 
     chunks = split_chunks(documents)
     embeddings_model = get_embedding_model(openai_api_key)

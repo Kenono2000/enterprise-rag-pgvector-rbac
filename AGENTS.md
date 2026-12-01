@@ -29,7 +29,7 @@
 
 ### Behavioral Enforcement
 - **Single-File Documentation Policy (CRITICAL)**: All project, architectural, runbook, and migration markdown documentation MUST reside exclusively in [`README.md`](file:///D:/src/enterprise-rag-pgvector-rbac/README.md). Never create separate documentation `.md` files in `docs/` or root directories—always consolidate and maintain all documentation directly inside `README.md`.
-- **Pre-Commit Ruff Gate (CRITICAL)**: After modifying any `.py` file, always run `python -m ruff check --select E,W,F,I,B,S <modified_files>` (fixing any `F401` unused imports, `F841` unused variables, or other blocking findings) before completing the task so pre-commit quality gates never fail.
+- **Pre-Commit Ruff Gate (CRITICAL)**: After modifying any `.py` file, always run the full `python -m ruff check --select E,W,F,I,B,S <modified_files>` (never narrow `--select` to omit `S` rules such as `S110` `try`-`except`-`pass`), fix all `F`/`S`/`E9` blocking findings (including pre-existing ones in touched files), and verify with `python -m scripts.agent_quality_gate --staged` before completing the task so `git commit` never fails.
 - **Global Rules & Skills Synced**:
   - **Website Sync**: Whenever `README.md` or its Mermaid diagrams are updated, synchronize `c:\src\abyssium-studio\src\components\MermaidBlueprints.tsx` and run `npm run lint` + `npm run build`.
   - **Minimal Markdown Whitespace**: Keep vertical whitespace to a minimum across all `.md` files (`markdown-minimal-whitespace` / `minimal-markdown`).

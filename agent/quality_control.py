@@ -21,15 +21,17 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import posixpath
 import re
 import subprocess
 import sys
 import time
 import unicodedata
+from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Literal, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -106,12 +108,22 @@ class ASTPolicyGate:
     FORBIDDEN_ATTR_CALLS: Set[Tuple[str, str]] = {
         ("os", "system"),
         ("os", "popen"),
+        ("os", "execl"),
+        ("os", "execvp"),
         ("pickle", "loads"),
         ("pickle", "load"),
+        ("dill", "loads"),
+        ("dill", "load"),
+        ("cloudpickle", "loads"),
+        ("cloudpickle", "load"),
+        ("shelve", "open"),
+        ("jsonpickle", "decode"),
         ("yaml", "load"),
         ("yaml", "unsafe_load"),
         ("marshal", "loads"),
         ("marshal", "load"),
+        ("pty", "spawn"),
+        ("ctypes", "CDLL"),
         ("importlib", "import_module"),
     }
 
@@ -235,9 +247,26 @@ class ASTPolicyGate:
                 self._check_ssrf_url_arg(node, pair, file_path, findings)
             if pair == ("request", "urlopen") or pair == ("urllib", "urlopen"):
                 self._check_ssrf_url_arg(node, pair, file_path, findings)
+            if pair == ("torch", "load"):
+                weights_only_safe = any(
+                    kw.arg == "weights_only" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    for kw in node.keywords
+                )
+                if not weights_only_safe:
+                    findings.append(
+                        QualityFinding(
+                            rule_id="AST010",
+                            gate="ast_policy",
+                            severity=Severity.BLOCKING,
+                            message="Unsafe `torch.load()` without `weights_only=True` (pickle RCE risk).",
+                            file_path=file_path,
+                            line=node.lineno,
+                            remediation_hint="Pass `weights_only=True` or load safetensors.",
+                        )
+                    )
 
     _SSRF_LITERAL_RE: re.Pattern[str] = re.compile(
-        r"(?i)(?:169\.254\.169\.254|metadata\.google\.internal|metadata\.azure\.com|127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|^(?:file|gopher|dict)://)"
+        r"(?i)(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|metadata\.azure\.com|127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|\[::ffff:127\.|0x7f[0-9a-f.]+|2130706433|^(?:file|gopher|dict)://)"
     )
 
     def _check_ssrf_url_arg(
@@ -704,4 +733,95 @@ class QualityProofAttestation(BaseModel):
     warning_count: int
     standards: List[str] = Field(default_factory=lambda: ["OWASP-ASI-Top10", "PEP8-Ruff", "AST-Policy", "Secret-Scan"])
     timestamp_utc: str
+
+
+class IngestionScanResult(BaseModel):
+    """Structured security outcome for ingestion-time corpus poisoning & DLP checks."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sanitized_content: str
+    blocked: bool = False
+    block_reasons: List[str] = Field(default_factory=list)
+    trust_tier: Literal["verified", "quarantined", "blocked"] = "verified"
+    injection_signals: List[str] = Field(default_factory=list)
+    secrets_redacted: int = 0
+    provenance: Dict[str, Any] = Field(default_factory=dict)
+
+
+class IngestionSecurityScanner:
+    """
+    Ingestion-time Enterprise RAG security gate mitigating Corpus Poisoning (ASI01/ASI06),
+    Embedding Inversion of raw credentials (LLM02/DLP), and unverified provenance.
+    """
+
+    @classmethod
+    def scan_and_sanitize(
+        cls,
+        content: str,
+        *,
+        document_id: str = "",
+        source: str = "api",
+        ingested_by: str = "system",
+        strict: Optional[bool] = None,
+    ) -> IngestionScanResult:
+        strict_mode = (
+            strict
+            if strict is not None
+            else os.getenv("RAG_STRICT_INGEST_GUARD", "false").lower() == "true"
+        )
+        raw = (content or "").replace("\x00", "")
+        raw_sha256 = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        stripped = PromptInjectionSanitizer.strip_invisible_chars(raw)
+        neutralized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(stripped)
+        injection_signals = PromptInjectionSanitizer.detect(raw)
+
+        secret_findings = SecretScanner().scan(neutralized, file_path=f"ingest:{document_id or source}")
+        redacted = SecretScanner.redact_secrets(neutralized)
+        secrets_redacted = len(secret_findings) if secret_findings else (1 if redacted != neutralized else 0)
+
+        block_reasons: List[str] = []
+        if strict_mode and injection_signals:
+            block_reasons.append(
+                f"Ingestion blocked by corpus poisoning guard (ASI06): {', '.join(injection_signals[:3])}"
+            )
+        if strict_mode and secrets_redacted > 0:
+            block_reasons.append(
+                "Ingestion blocked by DLP secret guard (LLM02 / embedding inversion risk)."
+            )
+
+        blocked = len(block_reasons) > 0
+        if blocked:
+            trust_tier: Literal["verified", "quarantined", "blocked"] = "blocked"
+            final_text = redacted
+        elif injection_signals:
+            trust_tier = "quarantined"
+            final_text = PromptInjectionSanitizer.fence_untrusted_text(
+                redacted,
+                source=f"ingest_{document_id or source}",
+            )
+        else:
+            trust_tier = "verified"
+            final_text = redacted
+
+        provenance: Dict[str, Any] = {
+            "source": source,
+            "ingested_by": ingested_by,
+            "trust_tier": trust_tier,
+            "content_sha256": raw_sha256,
+            "sanitized": final_text != raw,
+            "secrets_redacted": secrets_redacted,
+            "injection_signals": injection_signals[:5],
+            "ingested_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+
+        return IngestionScanResult(
+            sanitized_content=final_text,
+            blocked=blocked,
+            block_reasons=block_reasons,
+            trust_tier=trust_tier,
+            injection_signals=injection_signals,
+            secrets_redacted=secrets_redacted,
+            provenance=provenance,
+        )
 

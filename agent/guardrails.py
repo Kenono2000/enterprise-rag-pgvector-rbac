@@ -194,8 +194,8 @@ class PolicyEngine:
     )
 
     SSRF_URL_PATTERNS = [
-        re.compile(r"(?i)\b(?:https?|ftp)://(?:169\.254\.169\.254|metadata\.google\.internal|metadata\.azure\.com|100\.100\.100\.200)(?::\d+)?(?:/|\b)"),
-        re.compile(r"(?i)\b(?:https?|ftp)://(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1\])(?::\d+)?(?:/|\b)"),
+        re.compile(r"(?i)\b(?:https?|ftp)://(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|metadata\.azure\.com|100\.100\.100\.200)(?::\d+)?(?:/|\b)"),
+        re.compile(r"(?i)\b(?:https?|ftp)://(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|0\.0\.0\.0|\[::1\]|\[::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3}\]|0x7f[0-9a-f.]+|2130706433|0177(?:\.0+)*\.1)(?::\d+)?(?:/|\b)"),
         re.compile(r"(?i)\b(?:https?|ftp)://(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})(?::\d+)?(?:/|\b)"),
         re.compile(r"(?i)\b(?:file|gopher|dict|ldap|ldaps)://"),
     ]
@@ -213,10 +213,32 @@ class PolicyEngine:
     FORBIDDEN_ATTR_CALLS = {
         ("os", "system"),
         ("os", "popen"),
+        ("os", "execl"),
+        ("os", "execvp"),
         ("pickle", "loads"),
         ("pickle", "load"),
+        ("dill", "loads"),
+        ("dill", "load"),
+        ("cloudpickle", "loads"),
+        ("cloudpickle", "load"),
+        ("shelve", "open"),
+        ("jsonpickle", "decode"),
         ("marshal", "loads"),
         ("marshal", "load"),
+        ("pty", "spawn"),
+        ("ctypes", "CDLL"),
+    }
+
+    NODE_ALLOWED_TOOLS: Dict[str, Set[str]] = {
+        "initialize": {"git_checkout", "hermes_recall"},
+        "propose_patches": {"llm_propose", "token_budget"},
+        "apply_patches": {"workspace_write"},
+        "audit_patches": {"ast_audit", "secret_scan", "judge_review"},
+        "run_tests": {"pytest_exec", "test_triage"},
+        "repair_patches": {"llm_repair", "token_budget"},
+        "rollback_patches": {"workspace_restore"},
+        "synthesize_hermes_skill": {"hermes_write", "trajectory_export"},
+        "finalize": {"git_commit", "git_push", "github_pr"},
     }
 
     SUBPROCESS_FUNCS = {"run", "Popen", "call", "check_call", "check_output"}
@@ -255,6 +277,21 @@ class PolicyEngine:
         if cls.ENCODED_TRAVERSAL_PATTERN.search(content):
             violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
         return violations
+
+    @classmethod
+    def verify_node_tool_privilege(cls, node_name: str, tool_name: str) -> List[str]:
+        """
+        Enforce OWASP ASI03 least-privilege tool scoping per LangGraph workflow node
+        so read/audit nodes cannot invoke workspace-mutation or external-PR tools.
+        """
+        allowed = cls.NODE_ALLOWED_TOOLS.get(node_name)
+        if allowed is None:
+            return [f"ASI03 privilege violation: unknown LangGraph node '{node_name}'."]
+        if tool_name not in allowed:
+            return [
+                f"ASI03 privilege violation: node '{node_name}' is not authorized to invoke tool '{tool_name}'."
+            ]
+        return []
 
     @classmethod
     def classify_autonomy_risk(cls, file_paths: Iterable[str]) -> Tuple[str, List[str]]:

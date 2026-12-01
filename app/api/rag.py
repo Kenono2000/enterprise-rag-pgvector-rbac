@@ -24,9 +24,11 @@ by setting the ``REQUIRE_GOOGLE_AUTH=true`` environment variable.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import time
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Security, status
@@ -38,6 +40,8 @@ from app.auth.jwks import verify_google_token
 from app.auth.role_mapper import extract_roles
 from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
 from app.db.manager import DatabaseManager
+from app.observability import tracer
+from app.rag import ContextAssembler
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +148,7 @@ async def _retrieve_and_build_prompt(
     """Validate input, enforce token limits, retrieve authorized chunks, and build a fenced prompt."""
     caller_key = user.email or user.sub or "anonymous"
     from agent.guardrails import PolicyEngine
+    from agent.quality_control import PromptInjectionSanitizer
 
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
@@ -153,6 +158,12 @@ async def _retrieve_and_build_prompt(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AST security violation: {'; '.join(ast_violations)}",
+        )
+    injection_hits = PromptInjectionSanitizer.detect(request.question)
+    if injection_hits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
         )
     est_tokens = max(len(request.question.split()), (len(request.question) + 3) // 4)
     try:
@@ -196,22 +207,8 @@ async def _retrieve_and_build_prompt(
         sum(c.similarity_score for c in citations) / len(citations), 3
     )
 
-    from agent.quality_control import PromptInjectionSanitizer
-
-    fenced_chunks = []
-    for r in rows:
-        raw_content = str(r.get("content") or "")
-        if PromptInjectionSanitizer.detect(raw_content):
-            logger.warning("Potential indirect prompt injection detected in RAG doc_id=%s", r.get("document_id"))
-        cleaned_content = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-            PromptInjectionSanitizer.strip_invisible_chars(raw_content)
-        )
-        fenced = PromptInjectionSanitizer.fence_untrusted_text(cleaned_content, source=f"rag_{r.get('document_id', 'doc')}")
-        fenced_chunks.append(f"[{r['title']}]:\n{fenced}")
-    context_chunks = "\n\n".join(fenced_chunks)
-
-    prompt = f"Answer strictly using context:\n\n{context_chunks}\n\nQuestion: {request.question}"
-    return prompt, citations, avg_confidence, caller_key, rows
+    assembly = ContextAssembler.assemble(rows, request.question)
+    return assembly.prompt, citations, avg_confidence, caller_key, rows
 
 
 async def _record_tokens_safe(
@@ -259,16 +256,34 @@ async def query_rag(
     from agent.quality_control import PromptInjectionSanitizer, SecretScanner
     from app.rag.evaluator import RAGTriadEvaluator
 
+    t_gen = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
     sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
         PromptInjectionSanitizer.strip_invisible_chars(
             SecretScanner.redact_secrets(raw_answer_text)
         )
     )
-    answer_text, _triad_score, _gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+    gen_ms = round((time.perf_counter() - t_gen) * 1000, 2)
+    answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
         question=request.question,
         answer=sanitized_answer,
         context_chunks=rows,
+    )
+    tracer.record_rag_triad(
+        question=request.question,
+        answer=answer_text,
+        triad_score=triad_score,
+        roles=user.roles,
+        duration_ms=gen_ms,
+    )
+    tracer.record_retrieval_audit(
+        caller_id=caller_key,
+        roles=user.roles,
+        query_sha256=hashlib.sha256(request.question.encode("utf-8")).hexdigest(),
+        document_ids=[str(c.document_id) for c in citations],
+        chunk_indices=[int(r.get("chunk_index", 0)) for r in rows],
+        retrieval_backend=os.getenv("RETRIEVAL_BACKEND", "pgvector").lower(),
+        triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
     await _record_tokens_safe(
         caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode

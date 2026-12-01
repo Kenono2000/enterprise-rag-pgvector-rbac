@@ -33,6 +33,7 @@ class DatabaseManager:
     HNSW_ITERATIVE_SCAN_MODE: str = os.getenv("PGVECTOR_ITERATIVE_SCAN", "relaxed_order")
     HNSW_MAX_SCAN_TUPLES: int = int(os.getenv("PGVECTOR_MAX_SCAN_TUPLES", "20000"))
     HNSW_EF_SEARCH: int = int(os.getenv("PGVECTOR_EF_SEARCH", "40"))
+    HNSW_SCAN_MEM_MULTIPLIER: int = int(os.getenv("PGVECTOR_SCAN_MEM_MULTIPLIER", "2"))
     USE_HALFVEC_INDEX: bool = os.getenv("PGVECTOR_USE_HALFVEC", "true").lower() == "true"
 
     @classmethod
@@ -64,10 +65,12 @@ class DatabaseManager:
         conn: Any,
         roles: List[str],
         local: bool = False,
+        read_only: bool = False,
     ) -> bool:
         """
         Bind sanitized caller roles into PostgreSQL session/transaction GUC
-        `app.current_user_roles` for kernel-level Row-Level Security (FORCE RLS).
+        `app.current_user_roles` (and optional `app.rls_mode='read_only'` write lock)
+        for kernel-level Row-Level Security (FORCE RLS).
         """
         sanitized = cls.sanitize_roles_for_query(roles)
         roles_csv = ",".join(sanitized)
@@ -77,15 +80,21 @@ class DatabaseManager:
                 roles_csv,
                 bool(local),
             )
+            if read_only:
+                await conn.execute(
+                    "SELECT set_config('app.rls_mode', 'read_only', $1)",
+                    bool(local),
+                )
             return True
         except Exception:
             return False
 
     @classmethod
     async def reset_rls_context(cls, conn: Any) -> bool:
-        """Clear `app.current_user_roles` before returning a pooled connection to prevent cross-tenant GUC leakage."""
+        """Clear `app.current_user_roles` and `app.rls_mode` before returning a pooled connection."""
         try:
             await conn.execute("SELECT set_config('app.current_user_roles', '', false)")
+            await conn.execute("SELECT set_config('app.rls_mode', '', false)")
             return True
         except Exception:
             return False
@@ -116,12 +125,13 @@ class DatabaseManager:
         max_scan_tuples: Optional[int] = None,
         ef_search: Optional[int] = None,
         strict_order: bool = False,
+        scan_mem_multiplier: Optional[int] = None,
     ) -> bool:
         """
         Configure pgvector 0.8+ HNSW iterative index scans on a connection so selective
         RBAC WHERE clauses (`allowed_roles ?| $2::text[]`) never suffer from ANN overfiltering.
-        Clamps `max_scan_tuples` to [100, 100000] and `ef_search` to [10, 1000].
-        Gracefully returns False on pgvector < 0.8.0.
+        Clamps `max_scan_tuples` to [100, 100000], `ef_search` to [10, 1000], and
+        `scan_mem_multiplier` to [1, 16]. Gracefully returns False on pgvector < 0.8.0.
         """
         raw_mode = "strict_order" if strict_order else (mode or cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order")
         scan_mode = raw_mode.strip()
@@ -129,9 +139,14 @@ class DatabaseManager:
             scan_mode = "relaxed_order"
         raw_tuples = int(max_scan_tuples or cls.HNSW_MAX_SCAN_TUPLES or 20000)
         tuples_limit = max(100, min(100000, raw_tuples))
+        raw_mem_mult = int(
+            scan_mem_multiplier if scan_mem_multiplier is not None else cls.HNSW_SCAN_MEM_MULTIPLIER
+        )
+        bounded_mem_mult = max(1, min(16, raw_mem_mult))
         try:
             await conn.execute(f"SET hnsw.iterative_scan = '{scan_mode}'")
             await conn.execute(f"SET hnsw.max_scan_tuples = {tuples_limit}")
+            await conn.execute(f"SET hnsw.scan_mem_multiplier = {bounded_mem_mult}")
             if ef_search is not None:
                 bounded_ef = max(10, min(1000, int(ef_search)))
                 await conn.execute(f"SET hnsw.ef_search = {bounded_ef}")
@@ -279,7 +294,7 @@ class DatabaseManager:
                 LIMIT $3
             """
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles)
+            await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -453,7 +468,7 @@ class DatabaseManager:
         fetch_limit = limit * 2
         try:
             async with pool.acquire() as conn:
-                await cls.configure_rls_context(conn, sanitized_roles)
+                await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
                 try:
                     await cls.configure_iterative_scan(
                         conn,
@@ -487,7 +502,7 @@ class DatabaseManager:
             pass  # Fall back to dual-query Python RRF (e.g. missing tsv column or older Postgres)
 
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles)
+            await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -591,49 +606,72 @@ class DatabaseManager:
         cls,
         document_id: str,
         title: str,
-        chunks: List[dict],
+        chunks: List[Any],
         allowed_roles: List[str],
         file_hash: Optional[str] = None,
         source_path: Optional[str] = None,
         file_type: str = "markdown",
+        metadata: Optional[Dict[str, Any]] = None,
+        sanitize_chunks: bool = True,
     ) -> str:
         """
         Ingest a document and its chunks into normalized documents and document_chunks tables
-        with 16-bit `halfvec(1536)` quantization (`embedding_halfvec` generated column).
+        with 16-bit `halfvec(1536)` quantization (`embedding_halfvec` generated column) and
+        ingestion-time corpus-poisoning / DLP sanitization.
         Atomic transaction ensures all chunks or none are persisted.
         """
+        from agent.quality_control import IngestionSecurityScanner
+
         pool = await cls.get_pool()
         roles_json = json.dumps(allowed_roles)
+        meta_json = json.dumps(metadata or {}, default=str)
 
         async with pool.acquire() as conn:
             async with conn.transaction():
                 # 1. Upsert master document
                 doc_row = await conn.fetchrow(
                     """
-                    INSERT INTO documents (document_id, title, source_path, file_hash, file_type, allowed_roles, updated_at)
-                    VALUES ($1, $2, $3, $4, $5, $6::jsonb, CURRENT_TIMESTAMP)
+                    INSERT INTO documents (document_id, title, source_path, file_hash, file_type, allowed_roles, metadata, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, CURRENT_TIMESTAMP)
                     ON CONFLICT (document_id) DO UPDATE
                     SET title = EXCLUDED.title,
                         source_path = EXCLUDED.source_path,
                         file_hash = EXCLUDED.file_hash,
                         file_type = EXCLUDED.file_type,
                         allowed_roles = EXCLUDED.allowed_roles,
+                        metadata = EXCLUDED.metadata,
                         updated_at = CURRENT_TIMESTAMP
                     RETURNING id
                     """,
-                    document_id, title, source_path, file_hash, file_type, roles_json
+                    document_id, title, source_path, file_hash, file_type, roles_json, meta_json
                 )
                 doc_uuid = doc_row["id"]
 
                 # 2. Insert/replace chunks with 16-bit halfvec quantization
                 await conn.execute("DELETE FROM document_chunks WHERE document_id = $1", doc_uuid)
                 for idx, chunk in enumerate(chunks):
-                    chunk_id = chunk.get("chunk_id", f"{document_id}_chunk_{idx+1}")
-                    content = chunk.get("content", "")
-                    embedding = chunk.get("embedding", [])
+                    if isinstance(chunk, dict):
+                        chunk_id = chunk.get("chunk_id", f"{document_id}_chunk_{idx+1}")
+                        raw_content = chunk.get("content", "")
+                        embedding = chunk.get("embedding", [])
+                        model = chunk.get("embedding_model", "text-embedding-3-small")
+                        tokens = chunk.get("token_count", len(str(raw_content).split()))
+                        chunk_idx = int(chunk.get("chunk_index", idx))
+                    else:
+                        chunk_id, chunk_idx, raw_content, tokens, embedding, model = chunk
+
+                    content = str(raw_content or "")
+                    if sanitize_chunks and content:
+                        scan_res = IngestionSecurityScanner.scan_and_sanitize(
+                            content,
+                            document_id=document_id,
+                            source="db_ingest",
+                        )
+                        if scan_res.blocked:
+                            raise ValueError(f"Blocked poisoned/secret chunk in '{document_id}': {'; '.join(scan_res.block_reasons)}")
+                        content = scan_res.sanitized_content
+
                     vector_str = cls.format_halfvec(embedding)
-                    model = chunk.get("embedding_model", "text-embedding-3-small")
-                    tokens = chunk.get("token_count", len(content.split()))
 
                     await conn.execute(
                         """
@@ -645,7 +683,7 @@ class DatabaseManager:
                             embedding = EXCLUDED.embedding,
                             embedding_model = EXCLUDED.embedding_model
                         """,
-                        doc_uuid, chunk_id, idx, content, tokens, vector_str, model
+                        doc_uuid, chunk_id, chunk_idx, content, tokens, vector_str, model
                     )
 
                 return str(doc_uuid)
@@ -692,7 +730,7 @@ class DatabaseManager:
 
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, clean_roles)
+            await cls.configure_rls_context(conn, clean_roles, read_only=True)
             try:
                 query = """
                     SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at,

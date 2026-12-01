@@ -298,8 +298,19 @@ app = FastAPI(
 
 @app.middleware("http")
 async def trace_http_requests(request: Request, call_next):
-    """Trace inbound FastAPI requests and status codes into Jaeger spans."""
+    """Trace inbound FastAPI requests and enforce MCP Origin DNS-rebinding protection."""
     start_time = time.perf_counter()
+    if request.url.path.startswith("/mcp"):
+        from fastapi.responses import JSONResponse
+        from app.mcp.gateway import validate_mcp_origin
+
+        origin_ok, origin_err = validate_mcp_origin(
+            request.headers.get("origin"),
+            host=request.headers.get("host"),
+        )
+        if not origin_ok:
+            logger.warning("Blocked /mcp request (%s): %s", request.url.path, origin_err)
+            return JSONResponse(status_code=403, content={"detail": origin_err})
     with tracer.trace_span(
         f"HTTP {request.method} {request.url.path}",
         {
@@ -736,11 +747,13 @@ async def query_rag_stream(
             )
         )
         p_tokens = len(prompt.split())
-        answer_text, triad_score, _gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
             question=request.question,
             answer=sanitized_stream_answer,
             context_chunks=rows,
         )
+        if gate_blocked:
+            yield f"data: {json.dumps({'event': 'guardrail', 'blocked': True, 'safe_answer': answer_text, 'triad_status': triad_score.status})}\n\n"
         c_tokens = len(answer_text.split())
         tracer.record_rag_triad(
             question=request.question,
@@ -864,8 +877,21 @@ async def ingest_document(
             detail="Forbidden: caller lacks necessary role clearance to ingest document with requested allowed_roles.",
         )
 
-    import hashlib
-    content_bytes = doc.content.encode("utf-8")
+    from agent.quality_control import IngestionSecurityScanner
+
+    scan_res = IngestionSecurityScanner.scan_and_sanitize(
+        doc.content,
+        document_id=doc.document_id,
+        source="rest_api",
+        ingested_by=user.email or user.sub or "anonymous",
+    )
+    if scan_res.blocked:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="; ".join(scan_res.block_reasons),
+        )
+
+    content_bytes = scan_res.sanitized_content.encode("utf-8")
     hasher = hashlib.sha256()
     for i in range(0, len(content_bytes), 65536):
         hasher.update(content_bytes[i:i+65536])
@@ -885,34 +911,36 @@ async def ingest_document(
     from langchain_core.documents import Document as LCDocument
     from libs.utilities import split_chunks
 
-    raw_docs = [LCDocument(page_content=doc.content, metadata={"document_id": doc.document_id, "title": doc.title})]
+    raw_docs = [LCDocument(page_content=scan_res.sanitized_content, metadata={"document_id": doc.document_id, "title": doc.title})]
     chunks = split_chunks(raw_docs, chunk_size=800, chunk_overlap=100)
 
-    chunk_tuples = []
+    chunk_dicts = []
     for idx, c in enumerate(chunks):
         c_emb = await generate_embedding(c.page_content)
-        chunk_tuples.append((
-            f"{doc.document_id}-chunk-{idx}",
-            idx,
-            c.page_content,
-            len(c.page_content.split()),
-            c_emb,
-            "text-embedding-3-small",
-        ))
+        chunk_dicts.append({
+            "chunk_id": f"{doc.document_id}-chunk-{idx}",
+            "chunk_index": idx,
+            "content": c.page_content,
+            "token_count": len(c.page_content.split()),
+            "embedding": c_emb,
+            "embedding_model": "text-embedding-3-small",
+        })
 
     await DatabaseManager.ingest_normalized_document(
         document_id=doc.document_id,
         title=doc.title,
         allowed_roles=doc.allowed_roles,
-        chunks=chunk_tuples,
+        chunks=chunk_dicts,
         file_hash=file_hash,
+        metadata={"provenance": scan_res.provenance},
+        sanitize_chunks=False,
     )
 
     return DocumentIngestResponse(
         document_id=doc.document_id,
         title=doc.title,
         file_hash=file_hash,
-        chunks_ingested=len(chunk_tuples),
+        chunks_ingested=len(chunk_dicts),
         skipped=False,
         status="Document ingested and indexed successfully with halfvec(1536) and GIN roles.",
     )

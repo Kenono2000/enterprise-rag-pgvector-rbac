@@ -1,11 +1,12 @@
 import hashlib
-import os
-import sys
 import json
 import logging
+import os
+import sys
 import time
 from pathlib import Path
-from typing import Any, Optional, List, Tuple, Dict
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 # Add the project root to sys.path to allow absolute imports of the 'app' package
 # when this file is run as a standalone script (e.g., by fastmcp inspect).
@@ -55,6 +56,23 @@ TOOL_REQUIRED_ROLES: Dict[str, List[str]] = {
     "memory_list_threads": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
     "memory_cleanup": ["engineer", "admin"],
     "memory_store_summary": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
+}
+
+# Standardized MCP ToolAnnotations (MCP 2025-03-26 / 2026 spec)
+# Note: Hints help MCP hosts render consent UIs; server-side RBAC + pre_mcp_call_guard remain authoritative.
+TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
+    "search_sdlc_context": {"title": "Search SDLC Context", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "list_documents": {"title": "List Authorized Documents", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "propose_patch": {"title": "Propose Code Patch", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    "run_sdlc_crew": {"title": "Run SDLC Agent Crew", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    "recall_hermes_skills": {"title": "Recall Hermes Skills", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "get_gateway_metadata": {"title": "Get Gateway Metadata", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "memory_chat": {"title": "Append Shared Chat Memory", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    "memory_recall": {"title": "Recall Shared Memory", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "memory_store_fact": {"title": "Store Agent Fact", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "memory_list_threads": {"title": "List Shared Threads", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "memory_cleanup": {"title": "Purge Expired Chat Memory", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
+    "memory_store_summary": {"title": "Store Thread Summary", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
 }
 
 
@@ -151,6 +169,94 @@ class MCPMemorySummaryRequest(BaseModel):
     message_count: Optional[int] = Field(default=None, ge=0, description="Number of raw messages covered.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
     user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+
+
+def validate_mcp_origin(
+    origin: Optional[str],
+    *,
+    host: Optional[str] = None,
+    allowed_origins: Optional[List[str]] = None,
+    require_origin: Optional[bool] = None,
+) -> Tuple[bool, Optional[str]]:
+    """
+    Validate the HTTP ``Origin`` header on Streamable HTTP ``/mcp`` requests to prevent
+    DNS rebinding and cross-origin browser hijacking (MCP 2025/2026 Transport Security).
+    """
+    must_require = (
+        require_origin
+        if require_origin is not None
+        else os.getenv("MCP_REQUIRE_ORIGIN", "false").lower() == "true"
+    )
+    if not origin:
+        if must_require:
+            return False, "Missing required Origin header on /mcp request."
+        return True, None
+
+    norm_origin = origin.strip().rstrip("/")
+    if norm_origin.lower() == "null":
+        return False, "Rejected opaque 'null' Origin header on /mcp request (DNS rebinding guard)."
+
+    parsed = urlparse(norm_origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False, f"Invalid Origin scheme or authority on /mcp request: '{origin}'."
+
+    configured = allowed_origins
+    if configured is None:
+        raw_env = os.getenv("MCP_ALLOWED_ORIGINS", "")
+        configured = [item.strip().rstrip("/") for item in raw_env.split(",") if item.strip()]
+    if norm_origin in configured:
+        return True, None
+
+    req_host = (host or "").strip().lower()
+    origin_netloc = parsed.netloc.lower()
+    origin_hostname = (parsed.hostname or "").lower()
+    loopback_hosts = {"localhost", "127.0.0.1", "::1"}
+    if origin_hostname in loopback_hosts and (
+        not req_host or req_host.split(":", 1)[0].strip("[]") in loopback_hosts
+    ):
+        return True, None
+    if req_host and origin_netloc == req_host:
+        return True, None
+
+    return False, f"Blocked untrusted cross-origin /mcp request from Origin '{origin}' (DNS rebinding guard)."
+
+
+def guard_mcp_sampling_request(
+    messages: List[Dict[str, Any]],
+    *,
+    system_prompt: str = "",
+    max_tokens: int = 1024,
+    max_allowed_tokens: int = 4096,
+) -> List[str]:
+    """
+    Validate MCP server-initiated sampling / elicitation requests against inverted-trust
+    prompt injection (ASI01), secret harvesting, SSRF probes (CVE-2026-32871), and
+    runaway token budgets.
+    """
+    violations: List[str] = []
+    if max_tokens <= 0 or max_tokens > max_allowed_tokens:
+        violations.append(
+            f"Sampling max_tokens={max_tokens} outside safe bounds [1, {max_allowed_tokens}]."
+        )
+
+    texts: List[Tuple[str, str]] = []
+    if system_prompt:
+        texts.append(("system_prompt", str(system_prompt)))
+    for idx, msg in enumerate(messages or []):
+        content = msg.get("content") if isinstance(msg, dict) else str(msg)
+        if isinstance(content, dict):
+            content = content.get("text") or json.dumps(content)
+        if content:
+            texts.append((f"message[{idx}]", str(content)))
+
+    for label, text in texts:
+        if PromptInjectionSanitizer.detect(text):
+            violations.append(f"[sampling.{label}] Prompt injection detected in MCP sampling request (ASI01).")
+        for ssrf_v in PolicyEngine.verify_safe_url_and_traversal(text):
+            violations.append(f"[sampling.{label}] {ssrf_v}")
+        if SecretScanner().scan(text, file_path=f"mcp_sampling:{label}"):
+            violations.append(f"[sampling.{label}] Sensitive credential material detected in sampling payload.")
+    return violations
 
 
 def validate_mcp_token_binding(payload: Dict[str, Any]) -> Optional[str]:
@@ -345,7 +451,7 @@ def _sanitize_memory_payload(recall: Dict[str, Any]) -> Dict[str, Any]:
     return recall
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["search_sdlc_context"])
 async def search_sdlc_context(
     question: str,
     auth_token: Optional[str] = None,
@@ -512,7 +618,7 @@ async def search_sdlc_context(
     return result_text
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["propose_patch"])
 async def propose_patch(
     branch_name: str,
     patch_content: str,
@@ -664,7 +770,7 @@ async def propose_patch(
     return res
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["run_sdlc_crew"])
 async def run_sdlc_crew(
     issue_title: str,
     issue_description: str = "",
@@ -793,7 +899,7 @@ async def run_sdlc_crew(
     return payload_out
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["recall_hermes_skills"])
 async def recall_hermes_skills(
     query: str,
     max_skills: int = 2,
@@ -917,7 +1023,7 @@ async def recall_hermes_skills(
     return payload_out
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["list_documents"])
 async def list_documents(
     limit: int = 20,
     auth_token: Optional[str] = None,
@@ -999,7 +1105,7 @@ async def list_documents(
 # ---------------------------------------------------------------------------
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_chat"])
 async def memory_chat(
     message: str,
     thread_id: Optional[str] = None,
@@ -1133,7 +1239,7 @@ async def memory_chat(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_recall"])
 async def memory_recall(
     query: str,
     top_k: int = 5,
@@ -1251,7 +1357,7 @@ async def memory_recall(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_store_fact"])
 async def memory_store_fact(
     key: str,
     value: str,
@@ -1357,7 +1463,7 @@ async def memory_store_fact(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_list_threads"])
 async def memory_list_threads(
     limit: int = 50,
     auth_token: Optional[str] = None,
@@ -1437,7 +1543,7 @@ async def memory_list_threads(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_cleanup"])
 async def memory_cleanup(
     older_than_days: int = 30,
     auth_token: Optional[str] = None,
@@ -1518,7 +1624,7 @@ async def memory_cleanup(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["memory_store_summary"])
 async def memory_store_summary(
     thread_id: str,
     summary: str,
@@ -1629,7 +1735,7 @@ async def memory_store_summary(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool()
+@mcp.tool(annotations=TOOL_ANNOTATIONS["get_gateway_metadata"])
 async def get_gateway_metadata(
     auth_token: Optional[str] = None,
 ) -> str:
@@ -1735,9 +1841,12 @@ async def get_gateway_metadata(
         "guardrails": {
             "pre_mcp_call_guard": ["ASI01_prompt_injection", "ASI05_ast_policy", "CVE-2026-32871_ssrf_traversal"],
             "post_mcp_call_guard": ["LLM02_secret_redaction", "ASI06_exfiltration_neutralization"],
+            "sampling_guard": "guard_mcp_sampling_request (ASI01/ASI02/LLM02)",
+            "dns_rebinding_protection": "validate_mcp_origin (MCP 2026 Origin)",
             "manifest_pinning": "SHA-256 (ASI04)",
             "token_binding": "RFC 8707 (CVE-2026-27124)",
         },
+        "tool_annotations": TOOL_ANNOTATIONS,
         "manifest_integrity": verify_tool_manifest_integrity(),
         "caller_attribution": attribution,
     }
@@ -1822,6 +1931,7 @@ def compute_tool_manifest(
         manifest.append({
             "name": name,
             "required_roles": sorted(TOOL_REQUIRED_ROLES[name]),
+            "annotations": TOOL_ANNOTATIONS.get(name),
             "description": desc,
             "schema": model_cls.model_json_schema() if model_cls else None,
         })

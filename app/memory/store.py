@@ -234,15 +234,20 @@ class SharedMemoryStore:
         """
         if not thread_id or not message:
             return None
-        from agent.quality_control import PromptInjectionSanitizer
+        from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
-        stored_message = message
+        cleaned_message = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(
+                SecretScanner.redact_secrets(message)
+            )
+        )
+        stored_message = cleaned_message
         msg_metadata = dict(metadata or {})
         if PromptInjectionSanitizer.detect(message):
             logger.warning("Potential indirect prompt injection detected in shared chat message thread=%s", thread_id)
             msg_metadata["injection_detected"] = True
             stored_message = PromptInjectionSanitizer.fence_untrusted_text(
-                message, source=f"shared_chat_{thread_id}"
+                cleaned_message, source=f"shared_chat_{thread_id}"
             )
         try:
             vec = embedding if embedding is not None else await _embed(stored_message)
@@ -295,7 +300,7 @@ class SharedMemoryStore:
         try:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
-                await DatabaseManager.configure_rls_context(conn, roles)
+                await DatabaseManager.configure_rls_context(conn, roles, read_only=True)
                 try:
                     rows = await conn.fetch(
                         """
@@ -344,7 +349,7 @@ class SharedMemoryStore:
         try:
             pool = await DatabaseManager.get_pool()
             async with pool.acquire() as conn:
-                await DatabaseManager.configure_rls_context(conn, roles)
+                await DatabaseManager.configure_rls_context(conn, roles, read_only=True)
                 try:
                     rows = await conn.fetch(
                         """
@@ -660,7 +665,7 @@ class SharedMemoryStore:
         try:
             if ef_search is None:
                 ef_search = DatabaseManager.scaled_ef_search(roles)
-            await DatabaseManager.configure_rls_context(conn, roles)
+            await DatabaseManager.configure_rls_context(conn, roles, read_only=True)
             await DatabaseManager.configure_iterative_scan(
                 conn,
                 max_scan_tuples=DatabaseManager.scaled_scan_tuples(roles),

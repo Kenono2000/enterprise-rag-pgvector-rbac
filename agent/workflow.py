@@ -60,6 +60,7 @@ class ApprovalCard(BaseModel):
     status: Literal["auto_approved", "pending_human_approval", "rejected"] = "auto_approved"
     affected_files: List[str] = Field(default_factory=list)
     high_risk_files: List[str] = Field(default_factory=list)
+    patch_sha256: Optional[str] = None
     reason: str = Field(min_length=1)
 
 
@@ -958,6 +959,8 @@ class AgentState(TypedDict):
     crew_trace: List[Dict[str, Any]]
     hermes_skill: Optional[Dict[str, Any]]
     hermes_trajectory: Optional[Dict[str, Any]]
+    patch_history_hashes: List[str]
+    stagnation_tripped: bool
     attempt: int
     max_attempts: int
     error: Optional[str]
@@ -1378,6 +1381,8 @@ class LangGraphSDLCWorkflow:
             "crew_trace": [],
             "hermes_skill": None,
             "hermes_trajectory": None,
+            "patch_history_hashes": [],
+            "stagnation_tripped": False,
             "attempt": 0,
             "max_attempts": self.max_repairs,
             "error": None,
@@ -1385,6 +1390,9 @@ class LangGraphSDLCWorkflow:
         }
 
     async def propose_patches(self, state: AgentState) -> Dict[str, Any]:
+        priv_err = PolicyEngine.verify_node_tool_privilege("propose_patches", "llm_propose")
+        if priv_err:
+            raise PermissionError("; ".join(priv_err))
         event = state["event"]
         caller_key = f"issue-{event.issue_id}"
         recalled = state.get("recalled_skills") or []
@@ -1413,21 +1421,30 @@ class LangGraphSDLCWorkflow:
             trace.append(task_out.model_dump())
             return {"error": "Agent produced no patch proposals", "crew_trace": trace}
 
+        patch_hash = self._compute_patches_sha256(patches)
+        history = list(state.get("patch_history_hashes") or [])
+        history.append(patch_hash)
         task_out = self.crew.record_task(
             self.crew.ARCHITECT,
             "propose_patches",
             f"Proposed {len(patches)} file patch(es): {', '.join(p.file_path for p in patches)}",
         )
         trace.append(task_out.model_dump())
-        return {"patches": patches, "crew_trace": trace}
+        return {"patches": patches, "patch_history_hashes": history, "crew_trace": trace}
 
     async def apply_patches(self, state: AgentState) -> Dict[str, Any]:
+        priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
+        if priv_err:
+            raise PermissionError("; ".join(priv_err))
         snapshots = dict(state.get("file_snapshots") or {})
         with tracer.trace_span("sdlc.apply_patches", {"patch_count": len(state["patches"])}):
             self._apply_patches_logic(state["patches"], snapshots)
         return {"file_snapshots": snapshots}
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
+        priv_err = PolicyEngine.verify_node_tool_privilege("audit_patches", "ast_audit")
+        if priv_err:
+            raise PermissionError("; ".join(priv_err))
         violations: List[str] = []
         with tracer.trace_span("sdlc.audit_patches", {"attempt": state.get("attempt", 0)}):
             for patch in state["patches"]:
@@ -1492,6 +1509,8 @@ class LangGraphSDLCWorkflow:
         return self.check_test_results(state)
 
     def check_audit_results(self, state: AgentState) -> Literal["passed", "repair", "rollback"]:
+        if state.get("stagnation_tripped"):
+            return "rollback"
         violations = state.get("violations") or []
         verdict = state.get("judge_verdict") or {}
         if not violations and verdict.get("passed", True):
@@ -1511,6 +1530,9 @@ class LangGraphSDLCWorkflow:
         return "repair" if can_repair else "rollback"
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
+        priv_err = PolicyEngine.verify_node_tool_privilege("run_tests", "pytest_exec")
+        if priv_err:
+            raise PermissionError("; ".join(priv_err))
         import asyncio
         with tracer.trace_span("sdlc.run_tests", {"attempt": state.get("attempt", 0)}):
             result = await asyncio.to_thread(self._run_tests_logic)
@@ -1530,6 +1552,8 @@ class LangGraphSDLCWorkflow:
         }
 
     def check_test_results(self, state: AgentState) -> Literal["passed", "failed", "max_attempts_reached"]:
+        if state.get("stagnation_tripped"):
+            return "max_attempts_reached"
         test_result = state["test_result"]
         if test_result and test_result["returncode"] == 0:
             return "passed"
@@ -1579,6 +1603,28 @@ class LangGraphSDLCWorkflow:
                 "attempt": state["attempt"] + 1,
                 "crew_trace": trace,
             }
+        patch_hash = self._compute_patches_sha256(patches)
+        history = list(state.get("patch_history_hashes") or [])
+        if patch_hash in history:
+            stagnation_err = (
+                f"ASI08/ASI10 stagnation circuit breaker tripped: identical failing patch "
+                f"digest ({patch_hash[:12]}) repeated on repair attempt {state['attempt'] + 1}."
+            )
+            logger.warning(stagnation_err)
+            task_out = self.crew.record_task(
+                self.crew.ARCHITECT,
+                "repair_patches",
+                stagnation_err,
+                status="failed",
+            )
+            trace.append(task_out.model_dump())
+            return {
+                "error": stagnation_err,
+                "stagnation_tripped": True,
+                "attempt": state["attempt"] + 1,
+                "crew_trace": trace,
+            }
+        history.append(patch_hash)
         task_out = self.crew.record_task(
             self.crew.ARCHITECT,
             "repair_patches",
@@ -1587,6 +1633,7 @@ class LangGraphSDLCWorkflow:
         trace.append(task_out.model_dump())
         return {
             "patches": patches,
+            "patch_history_hashes": history,
             "violations": [],
             "attempt": state["attempt"] + 1,
             "crew_trace": trace,
@@ -1624,11 +1671,37 @@ class LangGraphSDLCWorkflow:
             "hermes_trajectory": trajectory.model_dump(),
         }
 
+    @staticmethod
+    def _compute_patches_sha256(patches: List[Any]) -> str:
+        """Compute deterministic SHA-256 digest across proposed patches for ASI08/ASI09 pinning."""
+        canonical_items: List[Dict[str, Any]] = []
+        for p in patches or []:
+            if isinstance(p, dict):
+                canonical_items.append({
+                    "file_path": p.get("file_path", ""),
+                    "content": p.get("content", ""),
+                    "search": p.get("search"),
+                    "replace": p.get("replace"),
+                })
+            else:
+                canonical_items.append({
+                    "file_path": getattr(p, "file_path", ""),
+                    "content": getattr(p, "content", ""),
+                    "search": getattr(p, "search", None),
+                    "replace": getattr(p, "replace", None),
+                })
+        canonical = json.dumps(canonical_items, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
     async def finalize(self, state: AgentState) -> Dict[str, Any]:
+        priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
+        if priv_err:
+            raise PermissionError("; ".join(priv_err))
         event = state["event"]
         branch = state["branch"]
         patches = state["patches"]
         affected = [p.file_path for p in patches]
+        patch_sha256 = self._compute_patches_sha256(patches)
         risk_tier, high_risk_files = PolicyEngine.classify_autonomy_risk(affected)
         requires_hitl = risk_tier == "high_risk" and self.require_hitl_for_high_risk
 
@@ -1638,6 +1711,7 @@ class LangGraphSDLCWorkflow:
             status="pending_human_approval" if requires_hitl else "auto_approved",
             affected_files=affected,
             high_risk_files=high_risk_files,
+            patch_sha256=patch_sha256,
             reason=PromptInjectionSanitizer.neutralize_exfiltration_markdown(
                 PromptInjectionSanitizer.strip_invisible_chars(
                     f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
@@ -1655,6 +1729,7 @@ class LangGraphSDLCWorkflow:
                 "approval_card": card.model_dump(),
                 "affected_files": affected,
                 "high_risk_files": high_risk_files,
+                "patch_sha256": patch_sha256,
                 "issue_id": str(event.issue_id),
                 "branch": branch,
             }
@@ -1850,7 +1925,8 @@ class LangGraphSDLCWorkflow:
     async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
         event = parse_github_webhook(payload)
         thread_id = f"sdlc-{event.repository}-{event.issue_id}"
-        config = {"configurable": {"thread_id": thread_id}}
+        recursion_limit = max(5, int(os.getenv("SDLC_RECURSION_LIMIT", "25")))
+        config = {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit}
 
         initial_state: AgentState = {
             "payload": payload,
@@ -1868,6 +1944,8 @@ class LangGraphSDLCWorkflow:
             "crew_trace": [],
             "hermes_skill": None,
             "hermes_trajectory": None,
+            "patch_history_hashes": [],
+            "stagnation_tripped": False,
             "attempt": 0,
             "max_attempts": self.max_repairs,
             "error": None,
@@ -1954,6 +2032,15 @@ class LangGraphSDLCWorkflow:
 
         saved_state = dict(record.get("checkpoint_payload") or {})
         raw_patches = saved_state.get("patches") or []
+        approval_meta = saved_state.get("approval_card") or {}
+        expected_patch_sha = approval_meta.get("patch_sha256")
+        if expected_patch_sha:
+            actual_patch_sha = self._compute_patches_sha256(raw_patches)
+            if not hmac.compare_digest(str(expected_patch_sha), actual_patch_sha):
+                raise ValueError(
+                    "Checkpoint resume blocked by ASI09/ASI06 patch-digest mismatch: "
+                    "checkpointed patches differ from human-approved digest."
+                )
         for raw_patch in raw_patches:
             if isinstance(raw_patch, dict):
                 fpath = str(raw_patch.get("file_path") or "")
