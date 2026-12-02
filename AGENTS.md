@@ -80,6 +80,8 @@ In `sequenceDiagram`:
 - Mixed `direction` declarations: give **each** subgraph exactly one `direction TB` (or `LR`) at the top; don't repeat it.
 - Semicolons as statement terminators — omit them; one statement per line.
 - Tabs — use spaces only.
+- Stray trailing backticks (`` ` ``) on any line inside a ```` ```mermaid ```` block.
+- Placing content on the same line as an opening ```` ``` ```` fence (e.g. ```` ```text_here ````), which creates an empty code block.
 
 ### 7. Structural Rules
 - Declare subgraphs **before** the cross-subgraph edges that reference them.

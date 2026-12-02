@@ -49,6 +49,39 @@ def git_changed_files(staged: bool = False, commit: str | None = None) -> List[s
     return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
+def check_markdown_mermaid(files: Dict[str, str]) -> List[str]:
+    """Validate Mermaid blocks and code fences in Markdown files."""
+    errors: List[str] = []
+    for path, content in files.items():
+        if not path.lower().endswith(".md"):
+            continue
+        in_mermaid = False
+        in_fence = False
+        for lineno, line in enumerate(content.splitlines(), 1):
+            stripped = line.strip()
+            if not in_fence and stripped.startswith("```"):
+                info = stripped[3:].strip()
+                if info == "mermaid":
+                    in_mermaid = True
+                elif " " in info or "──" in info or "->" in info:
+                    errors.append(
+                        f"{path}:{lineno}: Suspicious code fence info string '{info}' "
+                        "(text on opening ``` line creates an empty code block)"
+                    )
+                in_fence = True
+                continue
+            if in_fence and stripped == "```":
+                in_fence = False
+                in_mermaid = False
+                continue
+            if in_mermaid:
+                if line.rstrip().endswith("`"):
+                    errors.append(f"{path}:{lineno}: Stray trailing backtick in Mermaid block")
+                if "-->|" in line and '-->|"' not in line:
+                    errors.append(f"{path}:{lineno}: Unquoted Mermaid edge label (use -->|\"Label\"|)")
+    return errors
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run AI Code Agent & Manual Commit Quality Control Gate.")
     parser.add_argument("paths", nargs="*", help="Files or directories to inspect.")
@@ -101,6 +134,12 @@ def main(argv: List[str] | None = None) -> int:
         print(report.model_dump_json(indent=2))
     else:
         print(report.to_agent_feedback())
+
+    md_errors = check_markdown_mermaid(files)
+    if md_errors:
+        for err in md_errors:
+            print(f"[BLOCKING] {err}", file=sys.stderr)
+        return 1
 
     return 0 if report.passed else 1
 
