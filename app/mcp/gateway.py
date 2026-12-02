@@ -433,6 +433,31 @@ def _extract_diff_target_paths(patch_content: str) -> List[str]:
     return paths
 
 
+def _extract_bearer_token_from_headers() -> Optional[str]:
+    """Extract a Bearer token from the active FastMCP HTTP request headers, if any."""
+    try:
+        from fastmcp.server.dependencies import get_http_headers
+
+        try:
+            headers = get_http_headers(include_all=True)
+        except TypeError:
+            headers = get_http_headers()
+    except Exception:
+        return None
+
+    if not headers:
+        return None
+
+    auth_header = next(
+        (v for k, v in headers.items() if k.lower() == "authorization" and isinstance(v, str)),
+        None,
+    )
+    if auth_header and auth_header[:7].lower() == "bearer ":
+        token = auth_header[7:].strip()
+        return token or None
+    return None
+
+
 def _resolve_tool_roles(
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,
@@ -444,10 +469,11 @@ def _resolve_tool_roles(
         (roles, error_message)
     """
     require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
+    token = auth_token or _extract_bearer_token_from_headers()
 
-    if auth_token:
+    if token:
         try:
-            payload = verify_google_token(auth_token)
+            payload = verify_google_token(token)
             binding_err = validate_mcp_token_binding(payload)
             if binding_err:
                 logger.warning("MCP RFC 8707 binding failed: %s", binding_err)
@@ -499,9 +525,10 @@ def check_tool_permission(tool_name: str, roles: Optional[List[str]]) -> Tuple[b
 
 def _resolve_caller_attribution(auth_token: Optional[str] = None) -> Dict[str, str]:
     """Extract deterministic caller attribution metadata (`sub`, `email`) for audit spans."""
-    if auth_token:
+    token = auth_token or _extract_bearer_token_from_headers()
+    if token:
         try:
-            payload = verify_google_token(auth_token)
+            payload = verify_google_token(token)
             return {
                 "caller_sub": str(payload.get("sub") or payload.get("email") or "authenticated-user"),
                 "caller_email": str(payload.get("email") or "unknown"),

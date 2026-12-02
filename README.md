@@ -280,6 +280,7 @@ flowchart LR
 | **Pass/Fail** | Exits `0` (`passed: true`) only when `blocking_count == 0`; any `BLOCKING` finding exits `1`. |
 | **Checks (`agent/quality_control.py`)** | `ScopeGuard` (allowed prefixes & protected paths), `SecretScanner` (hardcoded secrets → `CRITICAL`), `ASTPolicyGate` (blocks `eval()`, `exec()`, `compile()`, `__import__()`, `subprocess(..., shell=True)`), `RuffStandardsGate` (`E,W,F,I,B,S` + `ruff format --check`; `F`/`S`/`E9` blocking, `S101` exempted in `tests/`/`test_*.py`). |
 | **Risk Tiers & Proof** | `CRITICAL` (secret), `HIGH` (non-secret blocking), `MEDIUM` (warnings), `LOW` (clean); `--prove` writes `.pytest_cache/quality_proof.json` (`audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `timestamp_utc`). |
+
 **Centralized Multi-Repo CI Gate (`Kenono2000/quality-gate`):**
 | Aspect | Specification |
 | :--- | :--- |
@@ -327,6 +328,7 @@ flowchart LR
 | **SDLC** | Cascading Loops &amp; Rogue Agents (`ASI08` / `ASI10`) | `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + Stagnation Breaker | Caps `60/min`, `8k/req`, `50k/issue`, `SDLC_RECURSION_LIMIT=25`, and trips rollback immediately on repeated identical failing patch hashes. |
 | **CI / Pre-Commit** | Out-of-Scope / Protected Edits | `ScopeGuard` (`agent_quality_gate.py`) | Enforces allowed path prefixes and blocks writes to protected paths before commit. |
 | **CI / Pre-Commit** | Unsafe Code / Style / Secrets | `ASTPolicyGate` + `RuffStandardsGate` + `SecretScanner` | Blocks `eval()`/`exec()`/`shell=True`, `F`/`S`/`E9` lints, and hardcoded secrets (`CRITICAL` tier, exits `1`). |
+
 **Manual &amp; CI Safeguard Verification Drills ([tests/test_safeguards_2026_daily.py](tests/test_safeguards_2026_daily.py)):**
 | Drill | Verification Command / Probe | Expected Pass Condition |
 | :--- | :--- | :--- |
@@ -338,7 +340,7 @@ flowchart LR
 | :--- | :--- | :--- |
 | **REST (Authenticated)** | `Depends(get_current_user)` | `POST /api/v1/query`, `POST /api/v1/query/stream`, `GET/POST /api/v1/documents`, `DELETE /api/v1/documents/{document_id}`, `GET /api/v1/tokens/usage`, `POST /api/v1/tokens/limit`, `POST /api/v1/tokens/reset`, `GET /api/v1/tokens/ledger`, `POST /api/v1/memory/chat`, `POST /api/v1/memory/recall`, `POST /api/v1/memory/fact`, `GET /api/v1/memory/threads` |
 | **REST (Public / Webhook)** | Unauthenticated or `X-Hub-Signature-256` | `GET /health`, `GET /healthz`, `GET /readyz`, `GET /api/v1/metrics/observability`, `POST /webhooks/github` (`GITHUB_WEBHOOK_SECRET` for remote; bypassed for `localhost`/`testclient`) |
-| **FastMCP Gateway (`/mcp`)** | Tool-level `auth_token` (Google OAuth ID token) | Required by all role-scoped tools via `_resolve_tool_roles()`; attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution |
+| **FastMCP Gateway (`/mcp`)** | Tool-level `auth_token` or HTTP `Authorization: Bearer <token>` header (Google OAuth ID token) | Required by all role-scoped tools via `_resolve_tool_roles()` (falls back to `_extract_bearer_token_from_headers()` when `auth_token` is omitted); attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution |
 ## 6. MCP Access, Integration and Automated Google Auth
 ### 6.a Server Overview
 - **Server:** `SDLC-Harness-Gateway` ([app/mcp/gateway.py](app/mcp/gateway.py)), co-hosted at `/mcp` (`streamable-http`, `http`, `stdio`, `sse`).
@@ -396,10 +398,20 @@ headers = {"Authorization": f"Bearer {token}", "Origin": "https://enterprise-rag
     },
     "enterprise-rag-http": {
       "url": "http://127.0.0.1:8001/mcp"
+    },
+    "enterprise-rag-remote": {
+      "serverUrl": "https://your-mcp-host.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR_TOKEN"
+      }
     }
   }
 }
 ```
+- **Verify Running MCP Service (PowerShell):**
+  - `stdio` processes: `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "app\.mcp" } | Select-Object ProcessId, Name, CommandLine`
+  - HTTP/SSE listening ports: `Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess`
+  - After editing `mcp_config.json`, click **Refresh** in **Manage MCP Servers** (Antigravity spawns its own `stdio` instance).
 ## 7. Technical Terms and Abbreviations Glossary
 ### Auth & Identity
 | Term | Meaning |
