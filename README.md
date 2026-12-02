@@ -185,12 +185,30 @@ flowchart LR
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
-    Env[".env RETRIEVAL_BACKEND"] --> Adapter["get_vector_search_adapter()"] --> Eng["pgvector / Azure AI Search /<br/>GCP Vertex AI / Databricks"]
+    Env[".env RETRIEVAL_BACKEND"] --> Adapter["get_vector_search_adapter()"] --> Eng["pgvector / Azure AI Search /<br/>GCP Vertex AI / Databricks / Microsoft Foundry"]
     style Env fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style Adapter fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
     style Eng fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
-- **Quad-Mode Adapter**: `get_vector_search_adapter()` switches between `pgvector`, Azure AI Search, GCP Vertex AI, and Databricks Vector Search via `.env` with native RBAC pre-filtering.
+- **Quad-Mode Adapter**: `get_vector_search_adapter()` switches between `pgvector`, Azure AI Search, GCP Vertex AI, Databricks Mosaic AI, and Microsoft Foundry (via OneLake connector) with native RBAC pre-filtering.
+- **Foundry Vector Search**: When `RETRIEVAL_BACKEND="foundry"`, queries are routed through the Foundry OneLake connector using KQL vector similarity or Fabric endpoint, enabling unified vector search across multi-cloud estates.
+
+## 4.f Microsoft Foundry Integration
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    Foundry["Microsoft Foundry<br/>(now Microsoft Fabric)"] --> OneLake["OneLake Unified Lake"] --> Adapter["get_vector_search_adapter()"] --> Eng["pgvector / Azure AI Search /<br/>GCP Vertex AI / Databricks / Foundry"]
+    style Foundry fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style OneLake fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
+    style Adapter fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+    style Eng fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+```
+- **Foundry OneLake Connector**: When `RETRIEVAL_BACKEND="foundry"`, the adapter routes vector search through Microsoft Foundry's OneLake platform, which provides a unified, multi-cloud lake format as the default storage layer.
+- **Foundry AI Services**: LLM inference can be routed through Foundry's AI service endpoints instead of Azure OpenAI, supporting the same `get_azure_llm()`/`get_azure_embedding()` interface with different endpoint configuration.
+- **Foundry Real-Time Analytics**: Query results from RAG can be piped into Foundry's real-time analytics pipelines for dashboards, alerting, and operational monitoring via SSE events.
+- **Cross-Platform AgBOM**: Agent Bill of Materials (`policy://agbom`) can be synchronized with Foundry's governance catalog, enabling machine-readable policy receipts (`NODE_ALLOWED_TOOLS`, `allow_subagent_delegation=False`, model tier boundaries) within the Foundry ecosystem.
+- **Hybrid Retrieval**: Supports hybrid `RRF + RAG Triad` evaluation when source vectors originate from Foundry OneLake, with provenance tiering (`verified`/`quarantined`) preserved across the cloud boundary.
+
 ## 5. Safeguarding RAG and SDLC Quick-Drill Checklist
 This checklist documents **13 safeguard restrictions** organized across **RAG Threats**, **SDLC Threats**, **Pre-Commit / CI Quality Gates**, and **Governance & Regulatory Alignment**:
 ### 5.a RAG Threats (Data & Retrieval Layer)
@@ -335,6 +353,7 @@ flowchart LR
 | **Pre-Commit / CI Gate** | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | Exits `0` (`QUALITY_GATE_PASSED`, `blocking_count == 0`). |
 | **2026 Daily Safeguards** | `pytest -q tests/test_safeguards_2026_daily.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_rag_context_fencing.py tests/test_context_assembly.py` | Rejects `../` `thread_id` (`ValidationError`/`ValueError`), enforces `MCP_ALLOWED_HOSTS` + `MCPSessionGuard` (`400`/`429`), verifies `agbom_sha256`, and down-ranks `quarantined` chunks. |
 | **AgBOM &amp; Metadata Check** | `get_gateway_metadata()` / MCP resource `policy://agbom` | Returns `manifest_integrity.verified == true`, `agbom_sha256` (64 hex chars), and `allow_subagent_delegation: false`. |
+
 **API &amp; MCP Authentication Breakdown (`app/main.py` &amp; `app/mcp/gateway.py`):**
 | Surface | Auth Requirement | Endpoints / Tools |
 | :--- | :--- | :--- |
