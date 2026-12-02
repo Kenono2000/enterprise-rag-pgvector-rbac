@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
+import os
 import re
 import time
 from collections import deque
@@ -201,6 +203,7 @@ class PolicyEngine:
     ]
 
     ENCODED_TRAVERSAL_PATTERN = re.compile(r"(?i)(?:%2e%2e|%252e%252e|\.\./|\.\.\\)")
+    SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 
     HIGH_RISK_PREFIXES = (
         "schema.sql",
@@ -277,6 +280,76 @@ class PolicyEngine:
         if cls.ENCODED_TRAVERSAL_PATTERN.search(content):
             violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
         return violations
+
+    @classmethod
+    def validate_safe_identifier(cls, value: str, label: str = "identifier") -> List[str]:
+        """
+        Validate thread, assistant, or session IDs against unquoted path traversal
+        and route-normalization segments (CVE-2026-118667 / CWE-22).
+        """
+        raw = str(value or "")
+        if not raw:
+            return [f"Empty {label} is not allowed."]
+        if ".." in raw or "/" in raw or "\\" in raw or cls.ENCODED_TRAVERSAL_PATTERN.search(raw):
+            return [f"Blocked path traversal sequence in {label}: {raw!r} (CVE-2026-118667)."]
+        if not cls.SAFE_IDENTIFIER_RE.match(raw):
+            return [f"Invalid {label} format: {raw!r} (must match {cls.SAFE_IDENTIFIER_RE.pattern})."]
+        return []
+
+    @classmethod
+    def build_agbom(
+        cls,
+        *,
+        mcp_tools: Optional[List[Dict[str, Any]]] = None,
+        manifest_sha256: Optional[str] = None,
+        retrieval_backend: Optional[str] = None,
+        owner: str = "platform-security",
+    ) -> Dict[str, Any]:
+        """
+        Build a machine-readable Agent Bill of Materials (AgBOM) cataloging runtime
+        nodes, delegation boundaries, model tiers, data/RLS boundaries, HITL gates,
+        and pinned MCP tool manifests (OWASP ASI04 / NIST AASI / EU AI Act EN 18286).
+        """
+        backend = retrieval_backend or os.getenv("RETRIEVAL_BACKEND", "pgvector")
+        payload: Dict[str, Any] = {
+            "schema_version": "agbom-1.0",
+            "system_name": "enterprise-rag-pgvector-rbac",
+            "owner": owner,
+            "standards": [
+                "OWASP-ASI-2026",
+                "OWASP-LLM08",
+                "NIST-AASI-2026",
+                "EU-AI-ACT-EN-18286:2026",
+                "ISO/IEC-42001",
+            ],
+            "delegation_policy": {
+                "allow_subagent_delegation": False,
+                "node_tool_isolation": True,
+                "node_allowed_tools": {k: sorted(v) for k, v in sorted(cls.NODE_ALLOWED_TOOLS.items())},
+            },
+            "model_tiers": {
+                "architect": "inherit",
+                "auditor": "pro",
+                "triager": "flash",
+            },
+            "data_boundaries": {
+                "retrieval_backend": backend,
+                "rls_enforced": True,
+                "embedding_dim": 1536,
+                "vector_type": "halfvec",
+                "provenance_tiering": ["verified", "quarantined", "blocked"],
+            },
+            "hitl_gates": [
+                "patch_sha256_pinning",
+                "high_risk_approval_card",
+                "post_resume_policy_reaudit",
+            ],
+            "mcp_manifest_sha256": manifest_sha256 or "",
+            "mcp_tools": mcp_tools or [],
+        }
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        payload["agbom_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        return payload
 
     @classmethod
     def verify_node_tool_privilege(cls, node_name: str, tool_name: str) -> List[str]:

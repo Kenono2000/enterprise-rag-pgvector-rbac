@@ -45,8 +45,9 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from agent.guardrails import PolicyEngine
 from app.auth.role_mapper import sanitize_roles_for_query
 from app.db.llm import generate_embedding
 from app.db.manager import DatabaseManager
@@ -76,6 +77,15 @@ class MemoryChatRequest(BaseModel):
     role: str = Field(default="user", description="Message author role label (user / assistant / agent).")
     allowed_roles: List[str] = Field(default_factory=lambda: ["engineer"], description="Roles authorized to read this thread.")
     metadata: Optional[Dict[str, Any]] = Field(default=None, description="Optional structured context attached to the message.")
+
+    @field_validator("thread_id")
+    @classmethod
+    def _validate_thread_id(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            violations = PolicyEngine.validate_safe_identifier(value, label="thread_id")
+            if violations:
+                raise ValueError("; ".join(violations))
+        return value
 
 
 class MemoryChatResponse(BaseModel):

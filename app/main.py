@@ -26,7 +26,7 @@ from unittest.mock import AsyncMock, MagicMock
 from fastapi import FastAPI, Depends, Header, HTTPException, Security, Request, status
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.db import DatabaseManager, generate_embedding, chat_completion, chat_completion_stream, get_vector_search_adapter
 from app.rag import ContextAssembler, RAGTriadEvaluator
@@ -187,6 +187,15 @@ class MemoryChatRequest(BaseModel):
     allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read a new thread (defaults to caller roles).")
     role: str = Field(default="user", description="The role of the sender (e.g., 'user', 'assistant').")
 
+    @field_validator("thread_id")
+    @classmethod
+    def _validate_thread_id(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            violations = PolicyEngine.validate_safe_identifier(value, label="thread_id")
+            if violations:
+                raise ValueError("; ".join(violations))
+        return value
+
 
 class MemoryRecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -302,7 +311,7 @@ async def trace_http_requests(request: Request, call_next):
     start_time = time.perf_counter()
     if request.url.path.startswith("/mcp"):
         from fastapi.responses import JSONResponse
-        from app.mcp.gateway import validate_mcp_origin
+        from app.mcp.gateway import validate_mcp_origin, validate_mcp_session_request
 
         origin_ok, origin_err = validate_mcp_origin(
             request.headers.get("origin"),
@@ -311,6 +320,14 @@ async def trace_http_requests(request: Request, call_next):
         if not origin_ok:
             logger.warning("Blocked /mcp request (%s): %s", request.url.path, origin_err)
             return JSONResponse(status_code=403, content={"detail": origin_err})
+
+        session_ok, session_err, session_status = validate_mcp_session_request(
+            request.headers.get("mcp-session-id"),
+            method=request.method,
+        )
+        if not session_ok:
+            logger.warning("Blocked /mcp session (%s): %s", request.url.path, session_err)
+            return JSONResponse(status_code=session_status, content={"detail": session_err})
     with tracer.trace_span(
         f"HTTP {request.method} {request.url.path}",
         {

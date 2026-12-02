@@ -1025,6 +1025,16 @@ class PostgresCheckpointSaver(MemorySaver):
             or _EPHEMERAL_CHECKPOINT_SECRET
         )
 
+    @staticmethod
+    def _has_traversal_segment(value: str) -> bool:
+        return (
+            ".." in value
+            or value.startswith("/")
+            or "//" in value
+            or "\\" in value
+            or bool(PolicyEngine.ENCODED_TRAVERSAL_PATTERN.search(value))
+        )
+
     @classmethod
     def validate_checkpoint_identifiers(
         cls,
@@ -1032,12 +1042,15 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_id: Optional[str] = None,
         checkpoint_ns: str = "",
     ) -> None:
-        """Validate checkpoint lookup/store identifiers against filter/SQL injection (CVE-2025-67644)."""
-        if not thread_id or not cls._CHECKPOINT_ID_RE.match(thread_id):
+        """Validate checkpoint identifiers against SQLi and path traversal (CVE-2025-67644 / CVE-2026-118667)."""
+        if not thread_id or not cls._CHECKPOINT_ID_RE.match(thread_id) or cls._has_traversal_segment(thread_id):
             raise ValueError(f"Invalid checkpoint thread_id: {thread_id!r}")
-        if checkpoint_id is not None and not cls._CHECKPOINT_ID_RE.match(checkpoint_id):
+        if (
+            checkpoint_id is not None
+            and (not cls._CHECKPOINT_ID_RE.match(checkpoint_id) or cls._has_traversal_segment(checkpoint_id))
+        ):
             raise ValueError(f"Invalid checkpoint_id: {checkpoint_id!r}")
-        if checkpoint_ns and not cls._CHECKPOINT_NS_RE.match(checkpoint_ns):
+        if checkpoint_ns and (not cls._CHECKPOINT_NS_RE.match(checkpoint_ns) or cls._has_traversal_segment(checkpoint_ns)):
             raise ValueError(f"Invalid checkpoint_ns: {checkpoint_ns!r}")
 
     @classmethod
@@ -1189,6 +1202,7 @@ class PostgresCheckpointSaver(MemorySaver):
         limit: int = 20,
     ) -> List[Dict[str, Any]]:
         """Retrieve chronological checkpoint chain for time-travel auditing."""
+        self.validate_checkpoint_identifiers(thread_id, checkpoint_ns=checkpoint_ns)
         if self.db_url:
             try:
                 from app.db.manager import DatabaseManager

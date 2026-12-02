@@ -52,6 +52,16 @@ class ContextAssembler:
     # ------------------------------------------------------------------
     # Step 1 — Assemble & Attention Optimization
     # ------------------------------------------------------------------
+    @staticmethod
+    def _chunk_trust_tier(chunk: Optional[Dict[str, Any]]) -> str:
+        """Extract ingestion provenance trust tier ('verified', 'quarantined', or 'blocked')."""
+        if not chunk:
+            return "verified"
+        meta = chunk.get("metadata") or {}
+        prov = meta.get("provenance") if isinstance(meta, dict) else None
+        tier = (prov.get("trust_tier") if isinstance(prov, dict) else None) or chunk.get("trust_tier")
+        return str(tier or "verified").lower()
+
     @classmethod
     def chunk_to_line(cls, chunk: Optional[Dict[str, Any]]) -> str:
         if not chunk:
@@ -59,19 +69,23 @@ class ContextAssembler:
         title = str(chunk.get("title") or chunk.get("document_id") or "Document").strip()
         chunk_index = int(chunk.get("chunk_index") or 0)
         content = str(chunk.get("content") or chunk.get("text") or "").strip()
+        trust_tier = cls._chunk_trust_tier(chunk)
         from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
         redacted = SecretScanner.redact_secrets(content)
-        if PromptInjectionSanitizer.detect(redacted):
-            logger.warning("Potential indirect prompt injection detected in RAG chunk title=%r chunk=%d", title, chunk_index)
-            cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-                PromptInjectionSanitizer.strip_invisible_chars(redacted)
+        cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(redacted)
+        )
+        if trust_tier == "quarantined" or PromptInjectionSanitizer.detect(redacted):
+            logger.warning(
+                "Quarantined or injection-flagged RAG chunk title=%r chunk=%d tier=%s",
+                title,
+                chunk_index,
+                trust_tier,
             )
             content = PromptInjectionSanitizer.fence_untrusted_text(cleaned, source=f"rag_{title}_c{chunk_index}")
         else:
-            content = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-                PromptInjectionSanitizer.strip_invisible_chars(redacted)
-            )
+            content = cleaned
         return f"[Doc: {title}, Chunk {chunk_index}]:\n{content}"
 
     @classmethod
@@ -114,8 +128,7 @@ class ContextAssembler:
         budget = max(1, int(max_context_tokens))
         ordered = sorted(
             (c for c in context_chunks if c),
-            key=lambda c: float(c.get("similarity") or 0.0),
-            reverse=True,
+            key=lambda c: (0 if cls._chunk_trust_tier(c) != "quarantined" else 1, -float(c.get("similarity") or 0.0)),
         )
         for chunk in ordered:
             line = cls.chunk_to_line(chunk)
@@ -151,7 +164,8 @@ class ContextAssembler:
         quarantined_chunks = sum(
             1
             for c in kept
-            if PromptInjectionSanitizer.detect(str(c.get("content") or c.get("text") or ""))
+            if cls._chunk_trust_tier(c) == "quarantined"
+            or PromptInjectionSanitizer.detect(str(c.get("content") or c.get("text") or ""))
         )
         secrets_redacted = sum(
             1

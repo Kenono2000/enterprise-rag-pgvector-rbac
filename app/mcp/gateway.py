@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from dotenv import load_dotenv, find_dotenv
 load_dotenv(find_dotenv(), override=False)
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp import FastMCP
 from app.db.manager import DatabaseManager
 from app.db.llm import generate_embedding, chat_completion
@@ -130,6 +130,15 @@ class MCPMemoryChatRequest(BaseModel):
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
     user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
+    @field_validator("thread_id")
+    @classmethod
+    def _validate_thread_id(cls, value: Optional[str]) -> Optional[str]:
+        if value is not None:
+            violations = PolicyEngine.validate_safe_identifier(value, label="thread_id")
+            if violations:
+                raise ValueError("; ".join(violations))
+        return value
+
 
 class MCPMemoryRecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -170,18 +179,50 @@ class MCPMemorySummaryRequest(BaseModel):
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
     user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
+    @field_validator("thread_id")
+    @classmethod
+    def _validate_thread_id(cls, value: str) -> str:
+        violations = PolicyEngine.validate_safe_identifier(value, label="thread_id")
+        if violations:
+            raise ValueError("; ".join(violations))
+        return value
+
+
+def _extract_host_without_port(host: str) -> str:
+    cleaned = host.strip().lower()
+    if cleaned.startswith("["):
+        end = cleaned.find("]")
+        return cleaned[1:end] if end != -1 else cleaned
+    return cleaned.split(":", 1)[0]
+
 
 def validate_mcp_origin(
     origin: Optional[str],
     *,
     host: Optional[str] = None,
     allowed_origins: Optional[List[str]] = None,
+    allowed_hosts: Optional[List[str]] = None,
     require_origin: Optional[bool] = None,
 ) -> Tuple[bool, Optional[str]]:
     """
-    Validate the HTTP ``Origin`` header on Streamable HTTP ``/mcp`` requests to prevent
-    DNS rebinding and cross-origin browser hijacking (MCP 2025/2026 Transport Security).
+    Validate HTTP ``Host`` and ``Origin`` headers on Streamable HTTP ``/mcp`` requests
+    to prevent DNS rebinding, host-header spoofing, and cross-origin browser hijacking
+    (MCP 2025/2026 Transport Security, CVE-2026-59950 / CVE-2026-116684).
     """
+    req_host = (host or "").strip().lower()
+    if req_host:
+        if any(ch in req_host for ch in ("/", "\\", "@", " ", "\r", "\n")):
+            return False, f"Malformed Host header on /mcp request: '{host}'."
+        configured_hosts = allowed_hosts
+        if configured_hosts is None:
+            raw_hosts = os.getenv("MCP_ALLOWED_HOSTS", "")
+            configured_hosts = [h.strip().lower() for h in raw_hosts.split(",") if h.strip()]
+        if configured_hosts:
+            req_hostname = _extract_host_without_port(req_host)
+            allowed_host_set = set(configured_hosts)
+            if req_host not in allowed_host_set and req_hostname not in allowed_host_set:
+                return False, f"Blocked untrusted Host header '{host}' on /mcp request (DNS rebinding guard)."
+
     must_require = (
         require_origin
         if require_origin is not None
@@ -207,18 +248,100 @@ def validate_mcp_origin(
     if norm_origin in configured:
         return True, None
 
-    req_host = (host or "").strip().lower()
     origin_netloc = parsed.netloc.lower()
     origin_hostname = (parsed.hostname or "").lower()
     loopback_hosts = {"localhost", "127.0.0.1", "::1"}
     if origin_hostname in loopback_hosts and (
-        not req_host or req_host.split(":", 1)[0].strip("[]") in loopback_hosts
+        not req_host or _extract_host_without_port(req_host) in loopback_hosts
     ):
         return True, None
     if req_host and origin_netloc == req_host:
         return True, None
 
     return False, f"Blocked untrusted cross-origin /mcp request from Origin '{origin}' (DNS rebinding guard)."
+
+
+class MCPSessionGuard:
+    """
+    Bounded-TTL Streamable HTTP session registry mitigating CVE-2026-59951
+    (unbounded Mcp-Session-Id memory exhaustion DoS).
+    """
+
+    def __init__(
+        self,
+        max_sessions: Optional[int] = None,
+        ttl_seconds: Optional[float] = None,
+    ) -> None:
+        self.max_sessions = (
+            max_sessions
+            if max_sessions is not None
+            else int(os.getenv("MCP_MAX_ACTIVE_SESSIONS", "1000"))
+        )
+        self.ttl_seconds = (
+            ttl_seconds
+            if ttl_seconds is not None
+            else float(os.getenv("MCP_SESSION_TTL_SECONDS", "1800"))
+        )
+        self._sessions: Dict[str, float] = {}
+
+    def _evict_expired(self, now: float) -> None:
+        expired = [sid for sid, exp in self._sessions.items() if exp <= now]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+
+    def check_and_track(
+        self,
+        session_id: Optional[str],
+        *,
+        method: str = "POST",
+        now: Optional[float] = None,
+    ) -> Tuple[bool, Optional[str], int]:
+        """Validate ``Mcp-Session-Id`` format and enforce bounded active session capacity."""
+        ts = now if now is not None else time.monotonic()
+        self._evict_expired(ts)
+
+        if session_id is None or session_id == "":
+            return True, None, 200
+
+        violations = PolicyEngine.validate_safe_identifier(session_id, label="Mcp-Session-Id")
+        if violations:
+            return False, "; ".join(violations), 400
+
+        if method.upper() == "DELETE":
+            self._sessions.pop(session_id, None)
+            return True, None, 200
+
+        if session_id in self._sessions:
+            self._sessions[session_id] = ts + self.ttl_seconds
+            return True, None, 200
+
+        if len(self._sessions) >= self.max_sessions:
+            return (
+                False,
+                f"Active MCP session limit reached ({self.max_sessions}); retry later (CVE-2026-59951 guard).",
+                429,
+            )
+        self._sessions[session_id] = ts + self.ttl_seconds
+        return True, None, 200
+
+    def active_count(self, now: Optional[float] = None) -> int:
+        self._evict_expired(now if now is not None else time.monotonic())
+        return len(self._sessions)
+
+    def reset(self) -> None:
+        self._sessions.clear()
+
+
+mcp_session_guard = MCPSessionGuard()
+
+
+def validate_mcp_session_request(
+    session_id: Optional[str],
+    *,
+    method: str = "POST",
+) -> Tuple[bool, Optional[str], int]:
+    """Validate and track an inbound Streamable HTTP ``Mcp-Session-Id`` header."""
+    return mcp_session_guard.check_and_track(session_id, method=method)
 
 
 def guard_mcp_sampling_request(
@@ -1842,12 +1965,15 @@ async def get_gateway_metadata(
             "pre_mcp_call_guard": ["ASI01_prompt_injection", "ASI05_ast_policy", "CVE-2026-32871_ssrf_traversal"],
             "post_mcp_call_guard": ["LLM02_secret_redaction", "ASI06_exfiltration_neutralization"],
             "sampling_guard": "guard_mcp_sampling_request (ASI01/ASI02/LLM02)",
-            "dns_rebinding_protection": "validate_mcp_origin (MCP 2026 Origin)",
+            "dns_rebinding_protection": "validate_mcp_origin (MCP 2026 Origin + Host, CVE-2026-59950)",
+            "session_guard": f"MCPSessionGuard (max={mcp_session_guard.max_sessions}, ttl={mcp_session_guard.ttl_seconds}s, CVE-2026-59951)",
+            "identifier_traversal_guard": "PolicyEngine.validate_safe_identifier (CVE-2026-118667)",
             "manifest_pinning": "SHA-256 (ASI04)",
             "token_binding": "RFC 8707 (CVE-2026-27124)",
         },
         "tool_annotations": TOOL_ANNOTATIONS,
         "manifest_integrity": verify_tool_manifest_integrity(),
+        "agbom_sha256": generate_agbom()["agbom_sha256"],
         "caller_attribution": attribution,
     }
     duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -1859,6 +1985,29 @@ async def get_gateway_metadata(
         duration_ms=duration_ms,
     )
     return json.dumps(metadata, indent=2)
+
+
+def generate_agbom() -> Dict[str, Any]:
+    """Generate the runtime Agent Bill of Materials (AgBOM) for this gateway."""
+    manifest, manifest_sha = compute_tool_manifest()
+    compact_tools = [
+        {
+            "name": entry["name"],
+            "required_roles": entry["required_roles"],
+            "annotations": entry["annotations"],
+        }
+        for entry in manifest
+    ]
+    return PolicyEngine.build_agbom(
+        mcp_tools=compact_tools,
+        manifest_sha256=manifest_sha,
+    )
+
+
+@mcp.resource("policy://agbom")
+def get_agbom_resource() -> str:
+    """Expose the machine-readable Agent Bill of Materials (AgBOM) as an MCP resource."""
+    return json.dumps(generate_agbom(), indent=2)
 
 
 @mcp.resource("policy://sdlc-budget")
