@@ -62,6 +62,17 @@ flowchart LR
 | **Adaptive Hybrid RRF + Triad** | Combines dense (`pgvector`) + sparse (BM25/FTS) + rerank | `IngestionSecurityScanner` (ingest DLP/poisoning + provenance), `PromptInjectionSanitizer`, `neutralize_exfiltration_markdown()`, `SecretScanner`, `enforce_grounding_gate()` + SSE `guardrail` event |
 | **FastMCP + Manifest Pinning** | Standardized tool gateway (`/mcp` mounted *last* in FastAPI) | `validate_mcp_origin()` (DNS rebinding), `TOOL_ANNOTATIONS` (`readOnlyHint`/`destructiveHint`), `guard_mcp_sampling_request()`, `pre_mcp_call_guard()` / `post_mcp_call_guard()`, RFC 8707 `validate_mcp_token_binding()` (`CVE-2026-27124`), SSRF guard (`CVE-2026-32871`), SHA-256 pinning (ASI04) |
 | **LangGraph + CrewAI + Hermes** | Autonomous `never_ask_approval` SDLC loop | `PostgresSaver` strict `JsonPlusSerializer` (`CVE-2026-28277`), gadget/ID validation (`CVE-2025-67644`/`68664`/`2026-27794`), `verify_node_tool_privilege()` (ASI03), `recursion_limit` + stagnation breaker (ASI08/10), `patch_sha256` HITL pinning (ASI09), `PolicyEngine.verify_ast()` + `AST010` |
+### 3.a LLM, Embedding and Reranker Models
+| Category | Model / Provider | Role & Primary Locations |
+| :--- | :--- | :--- |
+| **Chat / Generation** | `gpt-4o-mini` | Primary RAG generation, observability, token accounting, and UI (`app/api/rag.py`, `app/main.py`, `app/db/manager.py`, `app/observability.py`, `libs/utilities.py`, `streamlit_app.py`) |
+| **Chat / Generation** | `gpt-4o` | SDLC coding agent (`SDLC_CODING_MODEL` in `agent/workflow.py`) and Azure OpenAI chat default (`AZURE_OPENAI_CHAT_DEPLOYMENT` in `app/config.py`) |
+| **Embeddings** | `text-embedding-3-small` | Primary 1536-dim `halfvec(1536)` pgvector embeddings (`libs/utilities.py`, `scripts/ingest.py`, `app/main.py`, `app/memory/store.py`) |
+| **Embeddings** | `text-embedding-3-large` | Azure OpenAI embedding default (`AZURE_OPENAI_EMBEDDING_DEPLOYMENT` in `app/config.py`) |
+| **Reranking** | Cross-Encoder (optional) | `rerank_candidates()` in `libs/utilities.py` with deterministic similarity + term-overlap + RRF fallback |
+| **Reranking** | Azure AI Search Semantic Reranker | `@search.reranker_score` in `app/db/azure_search.py` |
+| **Local / Verifier** | Ollama | Local model execution via `OLLAMA_HOST` (`libs/utilities.py`) |
+| **Local / Verifier** | Gemini Pro | Independent LLM-as-a-judge verifier (`model: pro` in `agent/workflow.py`) |
 ## 4. Architecture & Topic-by-Topic Deep Dive
 ### 4.a In-DB RBAC and Vector Storage
 ```mermaid
