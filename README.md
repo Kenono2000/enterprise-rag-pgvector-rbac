@@ -1,18 +1,5 @@
-# 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC — Interview Cheatsheet
-**TOC**:
-- [1. 30-Second Elevator Pitch](#1-30-second-elevator-pitch)
-- [2. Key Numbers and Performance Benchmarks](#2-key-numbers-and-performance-benchmarks)
-- [3. Component Selection and Trade-Offs](#3-component-selection-and-trade-offs)
-- [4. Architecture & Topic-by-Topic Deep Dive](#4-architecture--topic-by-topic-deep-dive)
-- [4.a In-DB RBAC and Vector Storage](#4a-in-db-rbac-and-vector-storage)
-- [4.b Stateless Identity and OAuth 2.0 PKCE](#4b-stateless-identity-and-oauth-20-pkce)
-- [4.c Ingestion and Hybrid RAG](#4c-ingestion-and-hybrid-rag)
-- [4.d Gateways, Observability and Autonomous SDLC](#4d-gateways-observability-and-autonomous-sdlc)
-- [4.e Multi-Cloud Vector Switching](#4e-multi-cloud-vector-switching)
-- [5. Safeguarding RAG and SDLC Quick-Drill Checklist](#5-safeguarding-rag-and-sdlc-quick-drill-checklist)
-  - [5.a RAG Threats: Data and Retrieval Layer](#5a-rag-threats-data-and-retrieval-layer) | [5.b SDLC Threats: MCP Gateway, API and Runtime Layer](#5b-sdlc-threats-mcp-gateway-api-and-runtime-layer) | [5.c Pre-Commit and CI Quality Gate](#5c-pre-commit-and-ci-quality-gate) | [5.d Governance, Runtime Isolation and Regulatory Alignment](#5d-governance-runtime-isolation-and-regulatory-alignment) | [5.e UI App Safeguards: Streamlit](#5e-ui-app-safeguards-streamlit) | [5.f REST API Safeguards: FastAPI](#5f-rest-api-safeguards-fastapi) | [5.g MCP Gateway Safeguards: FastMCP](#5g-mcp-gateway-safeguards-fastmcp) | [5.h Autonomous SDLC Safeguards: agent](#5h-autonomous-sdlc-safeguards-agent) | [5.i Safeguard and CI Gate Reference](#5i-safeguard-and-ci-gate-reference)
-- [6. MCP Access, Integration and Automated Google Auth](#6-mcp-access-integration-and-automated-google-auth)
-- [7. Technical Terms and Abbreviations Glossary](#7-technical-terms-and-abbreviations-glossary)
+# 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC
+**TOC**: [1. 30-Second Elevator Pitch](#1-30-second-elevator-pitch) | [2. Key Numbers and Performance Benchmarks](#2-key-numbers-and-performance-benchmarks) | [3. Component Selection and Trade-Offs](#3-component-selection-and-trade-offs) | [4. Architecture & Topic-by-Topic Deep Dive](#4-architecture--topic-by-topic-deep-dive) ([4.a](#4a-in-db-rbac-and-vector-storage), [4.b](#4b-stateless-identity-and-oauth-20-pkce), [4.c](#4c-ingestion-and-hybrid-rag), [4.d](#4d-gateways-observability-and-autonomous-sdlc), [4.e](#4e-multi-cloud-vector-switching)) | [5. Safeguarding RAG and SDLC Quick-Drill Checklist](#5-safeguarding-rag-and-sdlc-quick-drill-checklist) ([5.a](#5a-rag-threats-data-and-retrieval-layer), [5.b](#5b-sdlc-threats-mcp-gateway-api-and-runtime-layer), [5.c](#5c-pre-commit-and-ci-quality-gate), [5.d](#5d-governance-runtime-isolation-and-regulatory-alignment), [5.e](#5e-ui-app-safeguards-streamlit), [5.f](#5f-rest-api-safeguards-fastapi), [5.g](#5g-mcp-gateway-safeguards-fastmcp), [5.h](#5h-autonomous-sdlc-safeguards-agent), [5.i](#5i-safeguard-and-ci-gate-reference)) | [6. MCP Access, Integration and Automated Google Auth](#6-mcp-access-integration-and-automated-google-auth) | [7. Technical Terms and Abbreviations Glossary](#7-technical-terms-and-abbreviations-glossary)
 ## 1. 30-Second Elevator Pitch
 Production-grade **Zero-Trust Enterprise RAG & Autonomous SDLC** platform. Enforces **shift-left in-database RBAC** (`pgvector` + PostgreSQL 16 `FORCE RLS` + GIN pre-filtering), **stateless OAuth 2.0 PKCE**, **Hybrid RRF + RAG Triad** evaluation, and a **Fail-Closed FastMCP Gateway** with SHA-256 manifest pinning and LangGraph self-healing SDLC workflows.
 ```mermaid
@@ -84,6 +71,7 @@ flowchart LR
 - **Unified Role Sanitization**: `sanitize_roles_for_query()` (`app/auth/role_mapper.py`) is the single source of truth across pgvector, Azure, GCP, Databricks, and REST headers—fails closed to `[]`.
 - **Kernel RLS & Pool Hygiene**: PG16 `FORCE ROW LEVEL SECURITY` (`app.current_user_roles`) with `app.rls_mode='read_only'` write locks during retrieval, `INSERT`/`UPDATE`/`DELETE`-scoped write policies (no `FOR ALL` SELECT OR-bypass), `DatabaseManager.reset_rls_context()` pool cleanup on release, + `rag_access_audit_log` (caller, roles, SHA-256 query hash, doc IDs, Triad verdict).
 ### 4.b Stateless Identity and OAuth 2.0 PKCE
+> `code_verifier` = your secret; `code_challenge` = a hash of that secret sent to the IdP up front; `code` = the IdP's one-time receipt you trade in (along with the verifier) for tokens.
 ## The three terms
 | Term | What it is | Who sees it | When |
 |------|-----------|-------------|------|
@@ -114,8 +102,6 @@ code_verifier  ──(SHA-256 + base64url)──►  code_challenge
 ## Why this prevents attacks
 If an attacker intercepts the **`code`** (it travels through the browser, so it's exposed), they **still can't redeem it**, because they don't have the **`code_verifier`**. The IdP will reject the exchange — the attacker can't produce a verifier that hashes to the stored `code_challenge`.
 That's the whole point of PKCE: **the `code` is public, the `code_verifier` is private, and the `code_challenge` is the public proof that links them without revealing the secret.**
-## One-sentence summary
-> `code_verifier` = your secret; `code_challenge` = a hash of that secret sent to the IdP up front; `code` = the IdP's one-time receipt you trade in (along with the verifier) for tokens.
 ```mermaid
 %%{init: {'sequence': {'messageMargin': 22, 'actorMargin': 30, 'boxMargin': 6}}}%%
 sequenceDiagram
@@ -298,7 +284,7 @@ flowchart LR
     style S6 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
 ### 5.i Safeguard and CI Gate Reference
-**Local Pre-Commit & CI Gate (`scripts/agent_quality_gate.py`):**
+**Local Pre-Commit & CI Gate (`scripts/agent_quality_gate.py`):** `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` (exits `0` only when `blocking_count == 0`). Consumes `Kenono2000/quality-gate` (`reusable-quality-gate.yml@main`, `diff-only: true`).
 | Aspect | Specification |
 | :--- | :--- |
 | **Command** | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
