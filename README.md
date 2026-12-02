@@ -10,11 +10,7 @@
 - [4.d Gateways, Observability and Autonomous SDLC](#4d-gateways-observability-and-autonomous-sdlc)
 - [4.e Multi-Cloud Vector Switching](#4e-multi-cloud-vector-switching)
 - [5. Safeguarding RAG and SDLC Quick-Drill Checklist](#5-safeguarding-rag-and-sdlc-quick-drill-checklist)
-- [5.a UI App Safeguards (`Streamlit`)](#5a-ui-app-safeguards-streamlit)
-- [5.b REST API Safeguards (`FastAPI`)](#5b-rest-api-safeguards-fastapi)
-- [5.c MCP Gateway Safeguards (`FastMCP`)](#5c-mcp-gateway-safeguards-fastmcp)
-- [5.d Autonomous SDLC Safeguards (`agent/`)](#5d-autonomous-sdlc-safeguards-agent)
-- [5.e Safeguard & CI Gate Reference](#5e-safeguard--ci-gate-reference)
+  - [5.a RAG Threats: Data and Retrieval Layer](#5a-rag-threats-data-and-retrieval-layer) | [5.b SDLC Threats: MCP Gateway, API and Runtime Layer](#5b-sdlc-threats-mcp-gateway-api-and-runtime-layer) | [5.c Pre-Commit and CI Quality Gate](#5c-pre-commit-and-ci-quality-gate) | [5.d Governance, Runtime Isolation and Regulatory Alignment](#5d-governance-runtime-isolation-and-regulatory-alignment) | [5.e UI App Safeguards: Streamlit](#5e-ui-app-safeguards-streamlit) | [5.f REST API Safeguards: FastAPI](#5f-rest-api-safeguards-fastapi) | [5.g MCP Gateway Safeguards: FastMCP](#5g-mcp-gateway-safeguards-fastmcp) | [5.h Autonomous SDLC Safeguards: agent](#5h-autonomous-sdlc-safeguards-agent) | [5.i Safeguard and CI Gate Reference](#5i-safeguard-and-ci-gate-reference)
 - [6. MCP Access, Integration and Automated Google Auth](#6-mcp-access-integration-and-automated-google-auth)
 - [7. Technical Terms and Abbreviations Glossary](#7-technical-terms-and-abbreviations-glossary)
 ## 1. 30-Second Elevator Pitch
@@ -222,23 +218,23 @@ flowchart LR
 
 ## 5. Safeguarding RAG and SDLC Quick-Drill Checklist
 This checklist documents **13 safeguard restrictions** organized across **RAG Threats**, **SDLC Threats**, **Pre-Commit / CI Quality Gates**, and **Governance & Regulatory Alignment**:
-### 5.a RAG Threats (Data & Retrieval Layer)
+### 5.a RAG Threats: Data and Retrieval Layer
 * **1.a `FORCE RLS` + `GIN ?|` ([app/db/manager.py](app/db/manager.py)):** Enforces fail-closed row-level security and role-array filtering. Missing/invalid Bearer tokens (when `REQUIRE_GOOGLE_AUTH=true`) return `401 Unauthorized`; mismatched roles return `0` restricted rows.
 * **1.b `hnsw.iterative_scan` ([app/db/manager.py](app/db/manager.py)):** Uses `relaxed_order` iterative HNSW scanning with safe fallback handling for sparse datasets or invalid/unsupported query parameters, ensuring queries do not crash while still returning only authorized rows.
 * **1.c `PromptInjectionSanitizer` + Provenance Tiering ([app/rag/context.py](app/rag/context.py), [app/memory/store.py](app/memory/store.py)):** `detect()` flags injection payloads (e.g., `<|im_start|>system`, `[INST]...[/INST]`). `ContextAssembler` always wraps `quarantined` provenance chunks (`trust_tier="quarantined"`) in `<<<UNTRUSTED_DATA>>>` tags and prioritizes `verified` chunks ahead of `quarantined` chunks during token-bounded compaction (OWASP LLM08 / ASI06); `propose_patch` rejects injection payloads outright.
 * **1.d `SecretScanner` + RAG Triad + `rag_access_audit_log` ([app/main.py](app/main.py), [app/db/manager.py](app/db/manager.py)):** Scans payloads for synthetic/real tokens (e.g., `sk-proj-...`, `ghp_...`), replaces them with `[REDACTED]` in responses and logs, and records the retrieval event in `rag_access_audit_log`.
-### 5.b SDLC Threats (MCP Gateway, API & Runtime Layer)
+### 5.b SDLC Threats: MCP Gateway, API and Runtime Layer
 * **2.a `check_tool_permission()` ([app/mcp/gateway.py](app/mcp/gateway.py)):** MCP-only RBAC guard. Blocks privileged tool calls (e.g., `propose_patch`) unless the caller holds `admin` or `engineer` roles, returning a `Tool authorization error`.
 * **2.b `verify_tool_manifest_integrity()` + `generate_agbom()` — ASI04 ([app/mcp/gateway.py](app/mcp/gateway.py), [agent/guardrails.py](agent/guardrails.py)):** Checks `MCP_PINNED_MANIFEST_SHA256`, scans tool descriptions for poisoned metadata, and exposes a SHA-256-pinned Agent Bill of Materials (`policy://agbom` & `get_gateway_metadata`) cataloging delegation policy, `NODE_ALLOWED_TOOLS`, model tiers, and RLS boundaries.
 * **2.c `PolicyEngine.verify_ast()` + Protected Paths ([app/main.py](app/main.py), [app/mcp/gateway.py](app/mcp/gateway.py)):** Blocks unsafe AST calls (`eval`, `os.system`, `subprocess.run(..., shell=True)`, `pickle.loads`) and writes to protected paths (`.env`, `sql/schema.sql`). Returns `400 Bad Request` on `POST /api/v1/query` and blocks `propose_patch` on MCP.
 * **2.d `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + `is_blocked`:** Enforces a `> 60` requests/minute rate limit and an `8k` tokens/request budget. Exceeding either returns `429 Too Many Requests` (or sets `is_blocked = True` to halt agent loops).
 * **2.e Host/Origin, Session Cap & Identifier Traversal Guards (`CVE-2026-59950`, `CVE-2026-59951`, `CVE-2026-118667`):** `validate_mcp_origin()` validates `MCP_ALLOWED_HOSTS` and `Origin` on `/mcp`, `MCPSessionGuard` enforces `Mcp-Session-Id` format and bounded session TTL/capacity (`400`/`429`), and `PolicyEngine.validate_safe_identifier()` + `PostgresCheckpointSaver._has_traversal_segment()` reject `../` and `%2e%2e` segments in `thread_id`/`Mcp-Session-Id`.
-### 5.c Pre-Commit / CI Quality Gate ([scripts/agent_quality_gate.py](scripts/agent_quality_gate.py))
+### 5.c Pre-Commit and CI Quality Gate
 * **3.a `ScopeGuard`:** Exits `1` (`blocking_count > 0`) if a commit/PR modifies protected paths (`.env`, `sql/schema.sql`) or files outside allowed prefixes.
 * **3.b `SecretScanner`:** Exits `1` and escalates `risk_tier` to `CRITICAL` if hardcoded credentials are detected in `.py` files.
 * **3.c `ASTPolicyGate`:** Exits `1` with a `BLOCKING` finding (`risk_tier: HIGH`) on unsafe AST calls (`eval`, `exec`, `compile`, `__import__`, `subprocess.run(..., shell=True)`).
 * **3.d `RuffStandardsGate`:** Exits `1` on `BLOCKING` Ruff findings (`F401` unused imports, `E9` syntax errors, `S101` `assert` in non-test code).
-### 5.d Governance, Runtime Isolation & Regulatory Alignment (OWASP ASI / NIST AI RMF / EU AI Act)
+### 5.d Governance, Runtime Isolation and Regulatory Alignment
 * **4.a Human-in-the-Loop (HITL) Approval Gates (ASI08 / ASI09):** Require explicit human confirmation before irreversible or high-impact actions (e.g., merging PRs, altering production schemas, or dispatching external webhooks) to prevent cascading failures and satisfy EU AI Act human-oversight mandates.
 * **4.b Immutable Agent Action Audit Trail (EU AI Act / NIST Evidentiary):** Extend `rag_access_audit_log` with append-only logging of every tool invocation, input/output hash, caller role context, and approval status.
 * **4.c Ephemeral Sandboxing & Least-Privilege Egress (ASI02 / ASI05):** Execute generated code, patch verification, and tests inside isolated non-root containers with read-only root filesystems, no host-network access, and strict egress allowlists.
@@ -254,7 +250,7 @@ This checklist documents **13 safeguard restrictions** organized across **RAG Th
   | `TokenCircuitBreaker` + `MCPSessionGuard` + Kill Switch | ASI08 / ASI10 (Cascading / Rogue / DoS) | Measure / Manage | Detective / Preventive |
   | `rag_access_audit_log` + HITL (`EN 18286` QMS / Art. 50) | ASI09 (Trust Exploitation) | Govern / Measure | Evidentiary |
 * **4.g 2026 Regulatory Cadence (NIST AASI & EU AI Act EN 18286:2026):** Aligns non-human delegation tracking (`allow_subagent_delegation=False`, `NODE_ALLOWED_TOOLS`) and machine-readable `AgBOM` receipts (`policy://agbom`) with the **NIST AI Agent Standards Initiative (AASI)** and EU AI Act harmonized QMS standard **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Art. 17 presumption of conformity; active Art. 50 AI transparency & AI literacy obligations ahead of Dec 2027 Annex III enforcement).
-### 5.e UI App Safeguards (`Streamlit`)
+### 5.e UI App Safeguards: Streamlit
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -265,7 +261,7 @@ flowchart LR
     style U4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
     style U5 fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
 ```
-### 5.f REST API Safeguards (`FastAPI`)
+### 5.f REST API Safeguards: FastAPI
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -276,7 +272,7 @@ flowchart LR
     style A4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
     style A5 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
-### 5.g MCP Gateway Safeguards (`FastMCP`)
+### 5.g MCP Gateway Safeguards: FastMCP
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -287,7 +283,7 @@ flowchart LR
     style M4 fill:#e0e7ff,stroke:#4f46e5,stroke-width:1.5px
     style M5 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-### 5.h Autonomous SDLC Safeguards (`agent/`)
+### 5.h Autonomous SDLC Safeguards: agent
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -301,7 +297,7 @@ flowchart LR
     style S5 fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
     style S6 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-### 5.i Safeguard & CI Gate Reference
+### 5.i Safeguard and CI Gate Reference
 **Local Pre-Commit & CI Gate (`scripts/agent_quality_gate.py`):**
 | Aspect | Specification |
 | :--- | :--- |
@@ -310,34 +306,7 @@ flowchart LR
 | **Checks (`agent/quality_control.py`)** | `ScopeGuard` (allowed prefixes & protected paths), `SecretScanner` (hardcoded secrets → `CRITICAL`), `ASTPolicyGate` (blocks `eval()`, `exec()`, `compile()`, `__import__()`, `subprocess(..., shell=True)`), `RuffStandardsGate` (`E,W,F,I,B,S` + `ruff format --check`; `F`/`S`/`E9` blocking, `S101` exempted in `tests/`/`test_*.py`). |
 | **Risk Tiers & Proof** | `CRITICAL` (secret), `HIGH` (non-secret blocking), `MEDIUM` (warnings), `LOW` (clean); `--prove` writes `.pytest_cache/quality_proof.json` (`audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `timestamp_utc`). |
 
-**Centralized Multi-Repo CI Gate (`Kenono2000/quality-gate`):**
-| Aspect | Specification |
-| :--- | :--- |
-| **Architecture** | Standalone pip-installable package, `.pre-commit-hooks.yaml` (`id: quality-gate`), and reusable workflow (`Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main`) consumed by `enterprise-rag-pgvector-rbac`, `poc`, and `abyssium-studio`. |
-| **Multi-Language** | Universal secret/token & merge-conflict detection (`SEC-001..003`, `GIT-001`), Python `ast.parse()` + Ruff (repo `pyproject.toml`/`ruff.toml` or `E,W,F,I,B,S`), JS/TS `eval()` guard, and Dart `dart analyze`. |
-| **Diff-Only CI Mode** | `diff-only: true` with `actions/checkout@v5` + `actions/setup-python@v6` (Node 24); runs `--diff-base origin/<base>` on PRs or `--commit HEAD` on pushes so legacy debt does not block new changes. |
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
-    subgraph Repos ["1. Consumer Repositories"]
-        direction TB
-        R1["enterprise-rag-pgvector-rbac<br/>(Python)"]
-        R2["poc<br/>(Python / Flutter)"]
-        R3["abyssium-studio<br/>(React / TS)"]
-    end
-    R1 --> B{"diff-only<br/>mode?"}
-    R2 --> B
-    R3 --> B
-    B -->|"PR"| C["quality-gate<br/>--diff-base origin/base"]
-    B -->|"Push"| D["quality-gate<br/>--commit HEAD"]
-    B -->|"Pre-Commit"| E["quality-gate<br/>--staged"]
-    C --> F["Universal + Lang Checks<br/>(Python / JS-TS / Dart)"]
-    D --> F
-    E --> F
-    F --> G{"blocking == 0?"}
-    G -->|"Yes"| H["Exit 0 +<br/>quality_proof.json"]
-    G -->|"No"| I["Exit 1<br/>(Gate Blocked)"]
-```
+**Centralized Multi-Repo CI Gate:** Consumes `Kenono2000/quality-gate` (`.pre-commit-hooks.yaml` and `reusable-quality-gate.yml@main` with `diff-only: true`); see `Kenono2000/quality-gate` `README.md` for full multi-repo architecture and rules.
 **RAG & SDLC Threat-to-Safeguard Matrix:**
 | Domain | Threat | Safeguard / Check | Mechanism |
 | :--- | :--- | :--- | :--- |
@@ -496,3 +465,23 @@ headers = {"Authorization": f"Bearer {token}", "Origin": "https://enterprise-rag
 | **OTel** | OpenTelemetry: vendor-neutral observability SDK capturing distributed traces and spans across FastAPI, FastMCP, and SDLC agents. |
 | **LSM** | Log-Structured Merge-tree: high-throughput append-only storage engine used by Jaeger Badger for 7-day local trace persistence. |
 | **SLA** | Service Level Agreement: measurable reliability, latency, and security bounds (e.g., 60 req/min rate limit, 60s webhook timeout, >0.90 Context Precision). |
+## LLM Model Evaluation and A/B Comparison
+### Model Configuration
+Both RAG and SDLC models are configurable via environment variables without code changes:
+| Component | Env Var | Default | Source |
+| :--- | :--- | :--- | :--- |
+| **Azure OpenAI Chat / Embedding** | `AZURE_OPENAI_CHAT_DEPLOYMENT`, `AZURE_OPENAI_EMBEDDING_DEPLOYMENT` | `gpt-4o-mini`, `text-embedding-3-small` | `app/db/llm.py` |
+| **Databricks Chat / Embedding** | `DATABRICKS_CHAT_ENDPOINT`, `DATABRICKS_EMBEDDING_ENDPOINT` | `databricks-meta-llama-3-1-8b-instruct`, `databricks-bge-large-en` | `app/db/llm.py` |
+| **GCP Chat / Embedding** | `GCP_CHAT_MODEL`, `GCP_EMBEDDING_MODEL` | `gemini-3.8-flash`, `text-embedding-3-small` | `app/db/llm.py` |
+| **OpenAI (Default)** | `model` arg | `gpt-4o-mini`, `text-embedding-3-small` | `app/db/llm.py` |
+| **SDLC Coding Agent** | `SDLC_CODING_MODEL` | `gpt-4o` | `agent/workflow.py` |
+### Live Telemetry and Score Storage
+- **Per-Model & Variant Tracking**: `app/db/llm.py` exposes `get_active_chat_model()` and `chat_completion_with_usage()`, wired into `app/api/rag.py` so `ObservabilityTracer.record_rag_triad()` and `DatabaseManager.record_token_consumption()` log the resolved `model` and `variant`.
+- **In-Memory Ring Buffer**: `ObservabilityTracer._metrics` in `app/observability.py` stores `rag_triad_evaluation` events; `tracer.get_summary()["rag_triad_by_model"]` aggregates `count`, `pass_rate`, `avg_composite`, `avg_faithfulness`, and `avg_duration_ms` per model.
+- **OpenTelemetry Spans**: When OTel is active, `rag_triad_evaluation` spans are exported to Jaeger / Azure Monitor with `rag.model`, `rag.variant`, `rag.triad.status`, `rag.triad.composite`, `rag.triad.faithfulness`, `rag.triad.context_relevance`, and `rag.triad.answer_relevance`.
+### Offline A/B Comparison CLI
+Run `scripts/compare_models.py` to evaluate two candidate models on identical RBAC-filtered context chunks (`RAGTriadEvaluator.enforce_grounding_gate()`, latency, and token usage), print a Markdown table, and save per-case scores to JSON:
+```powershell
+uv run python -m scripts.compare_models --model-a gpt-4o-mini --model-b gpt-4o --output-json report.json
+```
+Note: `--model-a` and `--model-b` must be available on your active backend (e.g., `gpt-4o-mini` vs `gpt-4o` for `OPENAI_API_KEY`; use `RETRIEVAL_BACKEND=gcp` for `gemini-3.8-flash`).

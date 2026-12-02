@@ -128,15 +128,25 @@ async def generate_embedding(text: str, dimensions: int = 1536) -> list[float]:
     return [0.01 * (i % 5) for i in range(dimensions)]
 
 
+def get_active_chat_model(default_model: str = "gpt-4o-mini") -> str:
+    """Return the resolved chat model or deployment name for the active backend."""
+    return _get_chat_model_or_deployment(default_model)
+
+
 def _supports_sampling_params(model: str) -> bool:
     """Return False for Anthropic Claude models (API 2026-10-21 rejects temperature/top_p/top_k with HTTP 400)."""
     return "claude" not in (model or "").lower()
 
 
-async def chat_completion(prompt: str, model: str = "gpt-4o-mini", temperature: float = 0.0) -> str:
+async def chat_completion_with_usage(
+    prompt: str,
+    model: str = "gpt-4o-mini",
+    temperature: float = 0.0,
+) -> tuple[str, dict]:
+    """Execute a chat completion and return ``(text, usage_metadata)``."""
+    target_model = _get_chat_model_or_deployment(model)
     client = get_openai_client()
     if client:
-        target_model = _get_chat_model_or_deployment(model)
         kwargs: dict = {
             "model": target_model,
             "messages": [{"role": "user", "content": prompt}],
@@ -144,8 +154,26 @@ async def chat_completion(prompt: str, model: str = "gpt-4o-mini", temperature: 
         if _supports_sampling_params(target_model):
             kwargs["temperature"] = temperature
         completion = await client.chat.completions.create(**kwargs)
-        return completion.choices[0].message.content
-    return f"[Local Mock Response for]: {prompt[:50]}..."
+        text = completion.choices[0].message.content or ""
+        usage = getattr(completion, "usage", None)
+        usage_meta = {
+            "model": target_model,
+            "prompt_tokens": getattr(usage, "prompt_tokens", None) or len(prompt.split()),
+            "completion_tokens": getattr(usage, "completion_tokens", None) or len(text.split()),
+        }
+        return text, usage_meta
+
+    mock_text = f"[Local Mock Response for]: {prompt[:50]}..."
+    return mock_text, {
+        "model": target_model,
+        "prompt_tokens": len(prompt.split()),
+        "completion_tokens": len(mock_text.split()),
+    }
+
+
+async def chat_completion(prompt: str, model: str = "gpt-4o-mini", temperature: float = 0.0) -> str:
+    text, _ = await chat_completion_with_usage(prompt, model=model, temperature=temperature)
+    return text
 
 
 async def chat_completion_stream(prompt: str, model: str = "gpt-4o-mini", temperature: float = 0.0):

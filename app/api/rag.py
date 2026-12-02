@@ -218,14 +218,18 @@ async def _record_tokens_safe(
     citations_count: int,
     operation_type: str,
     search_mode: str,
+    model: Optional[str] = None,
 ) -> None:
     """Record token consumption without failing the response on DB errors."""
     try:
+        from app.db.llm import get_active_chat_model
+
+        resolved_model = model or get_active_chat_model()
         await DatabaseManager.record_token_consumption(
             caller_id=caller_key,
             prompt_tokens=len(prompt.split()),
             completion_tokens=len(answer_text.split()),
-            model="gpt-4o-mini",
+            model=resolved_model,
             operation_type=operation_type,
             metadata={"citations_count": citations_count, "search_mode": search_mode},
         )
@@ -254,8 +258,10 @@ async def query_rag(
         )
 
     from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+    from app.db.llm import get_active_chat_model
     from app.rag.evaluator import RAGTriadEvaluator
 
+    active_model = get_active_chat_model()
     t_gen = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
     sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -275,6 +281,7 @@ async def query_rag(
         triad_score=triad_score,
         roles=user.roles,
         duration_ms=gen_ms,
+        model=active_model,
     )
     tracer.record_retrieval_audit(
         caller_id=caller_key,
@@ -286,7 +293,7 @@ async def query_rag(
         triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
     await _record_tokens_safe(
-        caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode
+        caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode, model=active_model
     )
 
     return RAGResponse(

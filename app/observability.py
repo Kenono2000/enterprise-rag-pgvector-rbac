@@ -315,6 +315,8 @@ class ObservabilityTracer:
         triad_score: Any,
         roles: Optional[List[str]] = None,
         duration_ms: float = 0.0,
+        model: Optional[str] = None,
+        variant: Optional[str] = None,
     ) -> None:
         """Capture quantitative RAG Triad evaluation metrics in telemetry ring buffer and OTel spans."""
         if hasattr(triad_score, "model_dump"):
@@ -335,6 +337,8 @@ class ObservabilityTracer:
             "diagnostics": score_dict.get("diagnostics", []),
             "roles": roles or [],
             "duration_ms": duration_ms,
+            "model": model or "unknown",
+            "variant": variant or "default",
             "timestamp": time.time(),
         }
         self._metrics.append(data)
@@ -356,6 +360,8 @@ class ObservabilityTracer:
                     span.set_attribute("rag.triad.faithfulness", data["faithfulness"])
                     span.set_attribute("rag.triad.answer_relevance", data["answer_relevance"])
                     span.set_attribute("rag.roles", ",".join(roles) if roles else "none")
+                    span.set_attribute("rag.model", data["model"])
+                    span.set_attribute("rag.variant", data["variant"])
                     span.add_event(
                         "triad_scorecard",
                         {
@@ -434,6 +440,31 @@ class ObservabilityTracer:
             else 0.0
         )
 
+        triad_by_model: Dict[str, Dict[str, Any]] = {}
+        for m in triad_evals:
+            model_key = m.get("model") or "unknown"
+            bucket = triad_by_model.setdefault(
+                model_key,
+                {"count": 0, "pass_count": 0, "composite_sum": 0.0, "faithfulness_sum": 0.0, "duration_sum": 0.0},
+            )
+            bucket["count"] += 1
+            if m.get("status") == "PASS":
+                bucket["pass_count"] += 1
+            bucket["composite_sum"] += float(m.get("composite_score", 0.0))
+            bucket["faithfulness_sum"] += float(m.get("faithfulness", 0.0))
+            bucket["duration_sum"] += float(m.get("duration_ms", 0.0))
+
+        rag_triad_by_model = {
+            model_key: {
+                "count": b["count"],
+                "pass_rate": round(b["pass_count"] / b["count"], 3),
+                "avg_composite": round(b["composite_sum"] / b["count"], 3),
+                "avg_faithfulness": round(b["faithfulness_sum"] / b["count"], 3),
+                "avg_duration_ms": round(b["duration_sum"] / b["count"], 2),
+            }
+            for model_key, b in triad_by_model.items()
+        }
+
         return {
             "service_name": self.service_name,
             "otel_active": self._otel_tracer is not None,
@@ -445,6 +476,7 @@ class ObservabilityTracer:
             "rag_triad_evaluations": len(triad_evals),
             "avg_triad_composite": avg_composite,
             "avg_triad_faithfulness": avg_faithfulness,
+            "rag_triad_by_model": rag_triad_by_model,
             "error_spans": len(error_spans),
         }
 
