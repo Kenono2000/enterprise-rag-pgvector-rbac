@@ -351,76 +351,49 @@ flowchart LR
 | **REST (Public / Webhook)** | Unauthenticated or `X-Hub-Signature-256` | `GET /health`, `GET /healthz`, `GET /readyz`, `GET /api/v1/metrics/observability`, `POST /webhooks/github` (`GITHUB_WEBHOOK_SECRET` for remote; bypassed for `localhost`/`testclient`) |
 | **FastMCP Gateway (`/mcp`)** | Tool-level `auth_token` or HTTP `Authorization: Bearer <token>` header (Google OAuth ID token) | Required by all role-scoped tools via `_resolve_tool_roles()` (falls back to `_extract_bearer_token_from_headers()` when `auth_token` is omitted); attribution-only helpers (`_resolve_caller_attribution()`) fall back to anonymous attribution |
 ## 6. MCP Access, Integration and Automated Google Auth
-### 6.a Server Overview
-- **Server:** `SDLC-Harness-Gateway` ([app/mcp/gateway.py](app/mcp/gateway.py)), co-hosted at `/mcp` (`streamable-http`, `http`, `stdio`, `sse`).
-- **MCP Inspector Note:** `http://127.0.0.1:6274/?MCP_INSPECTOR_API_TOKEN=...` is the human debugging UI, not the MCP endpoint itself; point agent clients to `/mcp` or `stdio`.
-- **Security Controls:** `get_gateway_metadata` (RFC 9728/8707), `validate_mcp_origin()` (`Origin` check), `validate_mcp_token_binding()` (audience/resource binding), fail-closed `check_tool_permission()` (RBAC), and `extra="forbid"` schemas.
-### 6.b Agent Prompt: MCP Discovery and Tool Usage
-```text
-You have access to the "SDLC-Harness-Gateway" MCP server.
-1. Discover available tools & policies first:
-   - Use standard MCP tool discovery (`tools/list`) to inspect all 12 tools and their input schemas.
-   - Call `get_gateway_metadata` first (no required arguments) to retrieve the RFC 9728 / RFC 8707 gateway metadata, `tool_catalog` (`risk_tier`, `required_roles`, `rate_limit`), and `policy://agbom` integrity details.
-2. Respect RBAC & Auth:
-   - All tools enforce fail-closed RBAC (`check_tool_permission()`). Include a valid bearer token/JWT with the required role(s) (`engineer`, `compliance_auditor`, `finance_executive`, `admin`, or `executive`).
-3. Invoke tools safely:
-   - Tool schemas use `extra="forbid"` — pass only documented parameters.
-   - Prefer read-only tools (`search_sdlc_context`, `list_documents`, `memory_recall`, `memory_list_threads`, `recall_hermes_skills`) before mutation/orchestration tools (`propose_patch`, `run_sdlc_crew`, `memory_chat`, `memory_store_fact`, `memory_store_summary`, `memory_cleanup`).
-```
-### 6.c Private Agent Prompt: Automated Google Auth
-```text
-PRIVATE AUTOMATED AUTHENTICATION INSTRUCTIONS:
-1. Use Non-Interactive Google Credentials (No Human Sign-In):
-   - Obtain credentials from `GOOGLE_APPLICATION_CREDENTIALS` (Service Account JSON key) or Workload Identity / ADC. Do NOT attempt interactive browser OAuth flows.
-2. Mint a Resource-Bound Token:
-   - Call `get_gateway_metadata` on `SDLC-Harness-Gateway` to read `resource` (e.g., `https://enterprise-rag.internal/mcp`).
-   - Use `google-auth` (`google.oauth2.id_token.fetch_id_token(Request(), audience=<resource>)`) to mint a short-lived Google OIDC ID token bound to that `resource` audience, and cache it only in memory.
-3. Authenticate Every `/mcp` Request:
-   - Attach `Authorization: Bearer <TOKEN>` (and a valid `Origin` header for HTTP/streamable-http) on all `/mcp` calls, ensuring the identity has the required RBAC role(s).
-4. Credential Hygiene:
-   - Never print, log, or store private keys, raw JWTs, or bearer tokens in chat output, tool arguments, or shared memory (`memory_chat`, `memory_store_fact`, `memory_store_summary`).
-```
-### 6.d Automated Token Minting and Secure Storage
-```python
-from google.auth.transport.requests import Request
-from google.oauth2 import id_token
-
-audience = "https://enterprise-rag.internal/mcp"  # from get_gateway_metadata
-token = id_token.fetch_id_token(Request(), audience)
-headers = {"Authorization": f"Bearer {token}", "Origin": "https://enterprise-rag.internal"}
-```
-- **Under the Hood:** `google-auth` loads `GOOGLE_APPLICATION_CREDENTIALS` (or ADC), signs a JWT assertion with the Service Account private key, and exchanges it at `https://oauth2.googleapis.com/token` for a Google-signed OIDC ID token (~1 hr) with `aud = <resource>`.
-- **Secure Storage:** Prefer keyless **Workload Identity / ADC** on GCP; otherwise mount the Service Account JSON key via a secret manager (Docker/K8s/Cloud Secrets or gitignored `.env`), keep minted tokens only in memory, and redact `Authorization` headers from logs.
-### 6.e Local Launch and Client Config
-- **Background Launch (`run.ps1`):** Option `7` (`mcp`) launches `python -m app.mcp` via `Start-Process powershell` in the background without holding the console (with `watchfiles` target quoted as `'$PythonCmd -m app.mcp $extra'`).
-- **Transports & URLs:** Default `python -m app.mcp` uses `stdio` (no HTTP URL). For HTTP, pass `--transport` and `--port` (avoiding `:8000` if FastAPI is running):
-  - Streamable HTTP (`.\run.ps1 mcp --transport http --port 8001`): `http://127.0.0.1:8001/mcp`
-  - SSE (`.\run.ps1 mcp --transport sse --port 8001`): `http://127.0.0.1:8001/sse`
-- **Agent Client Config (`mcp_config.json` / `claude_desktop_config.json` / `.cursor/mcp.json`):**
+### 6.a Project and Session MCP Servers
+- **`SDLC-Harness-Gateway`** ([app/mcp/gateway.py](app/mcp/gateway.py), [app/mcp/__main__.py](app/mcp/__main__.py)): `FastMCP("SDLC-Harness-Gateway")` exposing 12 tools (`search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, `recall_hermes_skills`, `list_documents`, `get_gateway_metadata`, `memory_chat`, `memory_recall`, `memory_store_fact`, `memory_list_threads`, `memory_cleanup`, `memory_store_summary`).
+- **`Incident-Investigator`** ([incident_agent/mcp_server.py](incident_agent/mcp_server.py)): `FastMCP("Incident-Investigator")` exposing 6 read-only tools (`incident.get`, `incident.list`, `logs.query`, `metrics.query`, `changes.list`, `memory.recall_similar`) with fail-closed RBAC, rate limiting, and token circuit breaker.
+- **`HealthDevelopers`** ([.agents/mcp_config.json](.agents/mcp_config.json)): `https://healthdevelopers.googleapis.com/mcp` (no auth required; exposes `search_health_docs` and `get_health_docs` for public Google Health API documentation).
+### 6.b Transports: `stdio` vs HTTP
+- **`stdio` (default):** `python -m app.mcp` communicates over stdin/stdout and has **no `serverUrl`**.
+- **HTTP (`http`, `streamable-http`, `sse`):**
+  - CLI: `python -m app.mcp --transport http --host 127.0.0.1 --port 8000`
+  - Env vars: `MCP_TRANSPORT=http`, `MCP_HOST=127.0.0.1`, `MCP_PORT=8000`
+  - Endpoint: `http://127.0.0.1:8000/mcp` (FastMCP's HTTP server does not expose `/docs` Swagger UI, so `GET /docs` returning `404` is expected).
+### 6.c Authentication, Audience Matching and OAuth 2.1 (RFC 9728)
+- **Token Acceptance:** `SDLC-Harness-Gateway` accepts Google ID tokens via `Authorization: Bearer <token>` HTTP header or `auth_token` tool parameter.
+- **Audience (`aud`) Matching:**
+  - `gcloud auth print-identity-token` mints tokens with `aud: 32555940559.apps.googleusercontent.com` (the `gcloud` CLI client ID), which fails with `Audience doesn't match` when `GOOGLE_CLIENT_ID` in `.env` is your app's client ID.
+  - Using `32555940559.apps.googleusercontent.com` for Streamlit OAuth fails with `Error 400: redirect_uri_mismatch` (`http://localhost:8501/`).
+  - Use your app's Google Cloud OAuth 2.0 Client ID (with `http://localhost:8501/` in Authorized redirect URIs and matching `GOOGLE_CLIENT_SECRET` in `.env`) so the issued ID token passes verification (`Authorized Roles Evaluated: ['engineer', 'disciple']`).
+- **RFC 9728 Metadata & Refresh Standard:**
+  - `GET /.well-known/oauth-protected-resource` in [app/mcp/gateway.py](app/mcp/gateway.py) returns `resource`, `authorization_servers`, `scopes_supported`, and `bearer_methods_supported`.
+  - Static `Bearer` tokens expire after 1 hour. OAuth-capable MCP clients use `401 WWW-Authenticate` + `/.well-known/oauth-protected-resource` to run OAuth 2.1 PKCE (`access_type=offline`) and auto-refresh via `refresh_token`; headless agents use Service Accounts / Workload Identity (`google-auth`).
+### 6.d Client Config and MCP Inspector (`poc/run.ps1`)
 ```json
 {
   "mcpServers": {
-    "enterprise-rag-stdio": {
-      "command": "d:\\src\\.venv\\Scripts\\python.exe",
-      "args": ["-m", "app.mcp"],
-      "cwd": "d:\\src\\enterprise-rag-pgvector-rbac"
+    "HealthDevelopers": {
+      "serverUrl": "https://healthdevelopers.googleapis.com/mcp"
     },
-    "enterprise-rag-http": {
-      "url": "http://127.0.0.1:8001/mcp"
-    },
-    "enterprise-rag-remote": {
-      "serverUrl": "https://your-mcp-host.example.com/mcp",
+    "SDLC-Harness-Gateway": {
+      "serverUrl": "http://127.0.0.1:8000/mcp",
       "headers": {
-        "Authorization": "Bearer YOUR_TOKEN"
+        "Authorization": "Bearer <YOUR_GOOGLE_ID_TOKEN>"
       }
     }
   }
 }
 ```
-- **Verify Running MCP Service (PowerShell):**
-  - `stdio` processes: `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "app\.mcp" } | Select-Object ProcessId, Name, CommandLine`
-  - HTTP/SSE listening ports: `Get-NetTCPConnection -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess`
-  - After editing `mcp_config.json`, click **Refresh** in **Manage MCP Servers** (Antigravity spawns its own `stdio` instance).
+- **Reloading:** Restart Antigravity (or reload the window) after editing [.agents/mcp_config.json](.agents/mcp_config.json).
+- **MCP Inspector vs MCP Service (Two Ports):**
+  - MCP service (`SDLC-Harness-Gateway`): `http://127.0.0.1:8000/mcp` (port `8000`).
+  - MCP Inspector UI: `http://127.0.0.1:6274/?MCP_INSPECTOR_API_TOKEN=...` (port `6274`). Both run simultaneously.
+  - `npx @modelcontextprotocol/inspector <command>` only supports `stdio` for local commands, and OAuth in Inspector is only supported for HTTP transports (`SSE`, `streamable-http`). `poc/run.ps1` (`mcp-ui`) ensures port `8000` is listening (`python -m app.mcp --transport http --host 127.0.0.1 --port 8000`) and launches `npx -y @modelcontextprotocol/inspector http://127.0.0.1:8000/mcp`.
+- **Gateway Metadata & Test Notes:**
+  - `get_gateway_metadata` reports `RFC 9728`, `RFC 8707`, `OAuth 2.1`, `MCP 2026-07-28`, `SlidingWindowRateLimiter` (`60 req / 60.0s`), `TokenCircuitBreaker` (`8000` tokens/req, `50000` tokens/issue), and `manifest_integrity` (`verified: true`, `hash_match: true`).
+  - `D:\src\poc\.venv` uses `uv` (use `uv pip` instead of `pip`). In `tests/test_mcp_auth.py`, FastMCP 2.14.7 wraps `@mcp.tool()` in `FunctionTool` (requiring `.fn(...)` for direct calls) and `TestFastMcpHttpMount` hits `StreamableHTTPSessionManager.run()` reuse limits across multiple `TestClient(app)` instances.
 ## 7. Technical Terms and Abbreviations Glossary
 ### Auth & Identity
 | Term | Meaning |
