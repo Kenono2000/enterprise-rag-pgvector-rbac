@@ -151,7 +151,7 @@ class ContextAssembler:
         optimize_attention: bool = False,
     ) -> ContextAssemblyResult:
         budget = int(max_context_tokens) if max_context_tokens is not None else cls.DEFAULT_MAX_CONTEXT_TOKENS
-        kept = [c for c in (context_chunks or []) if c]
+        kept = [dict(c) for c in (context_chunks or []) if c]
         context_text = cls.assemble_context_text(kept, optimize_attention=optimize_attention)
         compacted = False
         if kept and TokenCircuitBreaker.estimate_tokens(context_text) > budget:

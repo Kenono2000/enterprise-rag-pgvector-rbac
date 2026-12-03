@@ -148,6 +148,24 @@ sequenceDiagram
 - **PKCE (Proof Key for Code Exchange)**: Even though this is a server-side app, PKCE is used to prevent authorization code interception.
 - **Strict Claims (`extra="forbid"`)**: The system uses Pydantic v2 to strictly validate the `UserClaims`. If the IdP returns any unexpected or unknown fields, the validation fails. This prevents injection attacks or unexpected data manipulation.
 - **Short-Lived State**: The 300-second TTL on the login state prevents replay attacks if a login URL is somehow leaked.
+#### Example JWT Token (Claims Breakdown)
+```json
+{
+  "iss": "https://accounts.google.com",
+  "azp": "226714713434-e86jhmuqtg4pnq5skbpp01ggh4324cfr.apps.googleusercontent.com",
+  "aud": "226714713434-e86jhmuqtg4pnq5skbpp01ggh4324cfr.apps.googleusercontent.com",
+  "sub": "108309672597610043783",
+  "email": "kenono2000@gmail.com",
+  "email_verified": true,
+  "at_hash": "4YWSdq7hNNf0tlJurOTyyA",
+  "name": "Ken Wong",
+  "picture": "https://lh3.googleusercontent.com/a/ACg8ocLAm5RE1mtnWj0CSq915goycbM3-sf_q0nFZLSpOmsvXEkGKK-hoA=s96-c",
+  "given_name": "Ken",
+  "family_name": "Wong",
+  "iat": 1796269787,
+  "exp": 1796273387
+}
+```
 ### 4.c Ingestion and Hybrid RAG
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -203,7 +221,7 @@ flowchart LR
 - **Hybrid Retrieval**: Supports hybrid `RRF + RAG Triad` evaluation when source vectors originate from Foundry OneLake, with provenance tiering (`verified`/`quarantined`) preserved across the cloud boundary.
 
 ## 5. Safeguarding RAG and SDLC Quick-Drill Checklist
-This checklist documents **13 safeguard restrictions** organized across **RAG Threats**, **SDLC Threats**, **Pre-Commit / CI Quality Gates**, and **Governance & Regulatory Alignment**:
+This checklist documents **14 safeguard restrictions** organized across **RAG Threats**, **SDLC Threats**, **Pre-Commit / CI Quality Gates**, and **Governance & Regulatory Alignment**:
 ### 5.a RAG Threats: Data and Retrieval Layer
 * **1.a `FORCE RLS` + `GIN ?|` ([app/db/manager.py](app/db/manager.py)):** Enforces fail-closed row-level security and role-array filtering. Missing/invalid Bearer tokens (when `REQUIRE_GOOGLE_AUTH=true`) return `401 Unauthorized`; mismatched roles return `0` restricted rows.
 * **1.b `hnsw.iterative_scan` ([app/db/manager.py](app/db/manager.py)):** Uses `relaxed_order` iterative HNSW scanning with safe fallback handling for sparse datasets or invalid/unsupported query parameters, ensuring queries do not crash while still returning only authorized rows.
@@ -215,6 +233,7 @@ This checklist documents **13 safeguard restrictions** organized across **RAG Th
 * **2.c `PolicyEngine.verify_ast()` + Protected Paths ([app/main.py](app/main.py), [app/mcp/gateway.py](app/mcp/gateway.py)):** Blocks unsafe AST calls (`eval`, `os.system`, `subprocess.run(..., shell=True)`, `pickle.loads`) and writes to protected paths (`.env`, `sql/schema.sql`). Returns `400 Bad Request` on `POST /api/v1/query` and blocks `propose_patch` on MCP.
 * **2.d `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + `is_blocked`:** Enforces a `> 60` requests/minute rate limit and an `8k` tokens/request budget. Exceeding either returns `429 Too Many Requests` (or sets `is_blocked = True` to halt agent loops).
 * **2.e Host/Origin, Session Cap & Identifier Traversal Guards (`CVE-2026-59950`, `CVE-2026-59951`, `CVE-2026-118667`):** `validate_mcp_origin()` validates `MCP_ALLOWED_HOSTS` and `Origin` on `/mcp`, `MCPSessionGuard` enforces `Mcp-Session-Id` format and bounded session TTL/capacity (`400`/`429`), and `PolicyEngine.validate_safe_identifier()` + `PostgresCheckpointSaver._has_traversal_segment()` reject `../` and `%2e%2e` segments in `thread_id`/`Mcp-Session-Id`.
+* **2.f MCP Client Auth Pinning, LangGraph API Tenant Isolation & ReDoS/Arg-Injection Guards (`CVE-2026-115563`, `CVE-2026-55235`, `CVE-2026-55236`, `CVE-2026-34070`, `CVE-2026-44843`, `CVE-2026-142216`, `CVE-2026-143823`):** Allowlist outbound `mcp.client.auth` authorization-server discovery (`mcp>=1.30.0` / `2.2.0`) to prevent credential/PKCE leaks to untrusted IdPs; enforce `langgraph-api>=0.10.0` and `langchain-core>=1.3.3` (per-assistant ownership on run creation, reject relative/loopback webhooks, disallow `load(..., allowed_objects="all")`, block `load_prompt_from_config` traversal); validate CLI-wrapping MCP tool parameters against flag/argument injection; and bound `SecretScanner` / `PolicyEngine` regexes against ReDoS.
 ### 5.c Pre-Commit and CI Quality Gate
 * **3.a `ScopeGuard`:** Exits `1` (`blocking_count > 0`) if a commit/PR modifies protected paths (`.env`, `sql/schema.sql`) or files outside allowed prefixes.
 * **3.b `SecretScanner`:** Exits `1` and escalates `risk_tier` to `CRITICAL` if hardcoded credentials are detected in `.py` files.
@@ -236,6 +255,7 @@ This checklist documents **13 safeguard restrictions** organized across **RAG Th
   | `TokenCircuitBreaker` + `MCPSessionGuard` + Kill Switch | ASI08 / ASI10 (Cascading / Rogue / DoS) | Measure / Manage | Detective / Preventive |
   | `rag_access_audit_log` + HITL (`EN 18286` QMS / Art. 50) | ASI09 (Trust Exploitation) | Govern / Measure | Evidentiary |
 * **4.g 2026 Regulatory Cadence (NIST AASI & EU AI Act EN 18286:2026):** Aligns non-human delegation tracking (`allow_subagent_delegation=False`, `NODE_ALLOWED_TOOLS`) and machine-readable `AgBOM` receipts (`policy://agbom`) with the **NIST AI Agent Standards Initiative (AASI)** and EU AI Act harmonized QMS standard **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Art. 17 presumption of conformity; active Art. 50 AI transparency & AI literacy obligations ahead of Dec 2027 Annex III enforcement).
+* **4.h EU AI Act Art. 50 / Art. 12–14 Pipeline Duties, ISO/IEC 42006:2025 & Least Agency (`CVE-2026-136998`):** Enforce Art. 50 AI-interaction disclosure effective **August 2, 2026**, assess multi-step tool pipelines holistically for Art. 12 automatic logging and Art. 14 human oversight, maintain runtime-truth agent/tool inventories (`policy://agbom` + `rag_access_audit_log`) for two-layer **ISO/IEC 42001 / 42006:2025** audits, enforce **Least Agency** (bounded autonomous step sequences + pre-execution policy verdicts), and pin sandbox proxy credential destinations (`Docker Sandboxes >=0.55.0`) so updated agent kits cannot redirect developer API keys.
 ### 5.e UI App Safeguards: Streamlit
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -310,6 +330,9 @@ flowchart LR
 | **SDLC** | Privilege Abuse &amp; HITL Bait-and-Switch (`ASI03` / `ASI09`) | `verify_node_tool_privilege()` + `patch_sha256` HITL pinning | Enforces per-node least-privilege tool allowlists (`NODE_ALLOWED_TOOLS`) and pins `patch_sha256` across `ApprovalCard` interrupt/resume. |
 | **SDLC** | Unsafe Patches &amp; Deserialization RCE (`ASI05`) | `PolicyEngine.verify_ast()` + `AST010` + `_extract_diff_target_paths()` | Blocks `eval`/`exec`/`shell=True`, `dill`/`shelve`/`jsonpickle`/`torch.load` (without `weights_only=True`), and protected-path unified diffs. |
 | **SDLC** | Cascading Loops &amp; Rogue Agents (`ASI08` / `ASI10`) | `SlidingWindowRateLimiter` + `TokenCircuitBreaker` + Stagnation Breaker | Caps `60/min`, `8k/req`, `50k/issue`, `SDLC_RECURSION_LIMIT=25`, and trips rollback immediately on repeated identical failing patch hashes. |
+| **SDLC** | MCP Client Auth Leak, Arg Injection &amp; ReDoS (`CVE-2026-115563` / `142216` / `143823`) | Trusted IdP Allowlist + Arg Enum Check + Bounded Regex | Pins `mcp.client.auth` issuer discovery (`mcp&gt;=1.30.0`/`2.2.0`), rejects CLI flag injection in MCP args, and avoids unbounded backtracking in `SecretScanner`. |
+| **SDLC** | Multi-Tenant Run/Webhook Bypass &amp; Prompt Traversal (`CVE-2026-55235` / `55236` / `34070` / `44843`) | Ownership Check + Webhook Auth + Strict Load Allowlist | Enforces `langgraph-api&gt;=0.10.0` / `langchain-core&gt;=1.3.3`, blocks relative/loopback webhooks, rejects `allowed_objects="all"`, and validates prompt paths. |
+| **SDLC** | Sandbox Proxy Key Redirect (`CVE-2026-136998`) | Egress Credential-Destination Pinning | Pins API-key proxy substitution to allowlisted provider endpoints (`Docker Sandboxes&gt;=0.55.0`). |
 | **CI / Pre-Commit** | Out-of-Scope / Protected Edits | `ScopeGuard` (`agent_quality_gate.py`) | Enforces allowed path prefixes and blocks writes to protected paths before commit. |
 | **CI / Pre-Commit** | Unsafe Code / Style / Secrets | `ASTPolicyGate` + `RuffStandardsGate` + `SecretScanner` | Blocks `eval()`/`exec()`/`shell=True`, `F`/`S`/`E9` lints, and hardcoded secrets (`CRITICAL` tier, exits `1`). |
 
@@ -319,6 +342,7 @@ flowchart LR
 | **Pre-Commit / CI Gate** | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | Exits `0` (`QUALITY_GATE_PASSED`, `blocking_count == 0`). |
 | **2026 Daily Safeguards** | `pytest -q tests/test_safeguards_2026_daily.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_rag_context_fencing.py tests/test_context_assembly.py` | Rejects `../` `thread_id` (`ValidationError`/`ValueError`), enforces `MCP_ALLOWED_HOSTS` + `MCPSessionGuard` (`400`/`429`), verifies `agbom_sha256`, and down-ranks `quarantined` chunks. |
 | **AgBOM &amp; Metadata Check** | `get_gateway_metadata()` / MCP resource `policy://agbom` | Returns `manifest_integrity.verified == true`, `agbom_sha256` (64 hex chars), and `allow_subagent_delegation: false`. |
+| **Dependency &amp; CVE Floor Audit** | `pip list \| Select-String "mcp\|langgraph\|langchain"` &amp; `pytest -q tests/test_security_guardrails_2026.py tests/test_safeguards_2026_daily.py` | Verifies patched floors (`mcp&gt;=1.30.0`/`2.2.0`, `langgraph-api&gt;=0.10.0`, `langchain-core&gt;=1.3.3`), ReDoS-safe `SecretScanner`, and egress/webhook allowlists. |
 
 **API &amp; MCP Authentication Breakdown (`app/main.py` &amp; `app/mcp/gateway.py`):**
 | Surface | Auth Requirement | Endpoints / Tools |

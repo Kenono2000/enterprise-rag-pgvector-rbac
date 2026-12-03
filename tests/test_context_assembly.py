@@ -133,3 +133,26 @@ def test_context_assembly_result_rejects_extra_fields():
             citations_required=False,
             unexpected_field="boom",
         )
+
+
+def test_context_assembly_normalizes_mapping_records():
+    """Mapping-like records (e.g. asyncpg.Record) are normalized to dict for Pydantic."""
+    from collections.abc import Mapping
+
+    class FakeRecord(Mapping):
+        def __init__(self, data):
+            self._data = data
+
+        def __getitem__(self, key):
+            return self._data[key]
+
+        def __iter__(self):
+            return iter(self._data)
+
+        def __len__(self):
+            return len(self._data)
+
+    record = FakeRecord({"document_id": "doc-1", "content": "RBAC policy", "similarity": 0.9})
+    result = assemble_context([record], question="What is the policy?")
+    assert isinstance(result.context_chunks[0], dict)
+    assert result.context_chunks[0]["document_id"] == "doc-1"

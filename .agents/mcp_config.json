@@ -1,0 +1,7 @@
+{
+    "mcpServers": {
+        "HealthDevelopers": {
+            "serverUrl": "https://healthdevelopers.googleapis.com/mcp"
+        }
+    }
+}
