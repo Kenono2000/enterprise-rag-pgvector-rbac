@@ -2,6 +2,12 @@
     "mcpServers": {
         "HealthDevelopers": {
             "serverUrl": "https://healthdevelopers.googleapis.com/mcp"
+        },
+        "SDLC-Harness-Gateway": {
+            "serverUrl": "http://127.0.0.1:8000/mcp",
+            "headers": {
+                "Authorization": "Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6Ijk0M2EzYTVkN2Q5MTk2MjVhNDU0ZTQ4OWI3NWMyOWFkYWI1N2FjYmEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2FjY291bnRzLmdvb2dsZS5jb20iLCJhenAiOiIyMjY3MTQ3MTM0MzQtZTg2amhtdXF0ZzRwbnE1c2ticHAwMWdnaDQzMjRjZnIuYXBwcy5nb29nbGV1c2VyY29udGVudC5jb20iLCJhdWQiOiIyMjY3MTQ3MTM0MzQtZTg2amhtdXF0ZzRwbnE1c2ticHAwMWdnaDQzMjRjZnIuYXBwcy5nb29nbGV1c2VyY29udGVudC5jb20iLCJzdWIiOiIxMDgzMDk2NzI1OTc2MTAwNDM3ODMiLCJlbWFpbCI6Imtlbm9ubzIwMDBAZ21haWwuY29tIiwiZW1haWxfdmVyaWZpZWQiOnRydWUsImF0X2hhc2giOiJtM3ZjMjNtYjZ1bGpWYUVXNWxGVHhnIiwibmFtZSI6IktlbiBXb25nIiwicGljdHVyZSI6Imh0dHBzOi8vbGgzLmdvb2dsZXVzZXJjb250ZW50LmNvbS9hL0FDZzhvY0xBbTVSRTFtdG5XajBDU3E5MTVnb3ljYk0zLXNmX3EwbkZaTFNwT21zdlhFa0dLSy1ob0E9czk2LWMiLCJnaXZlbl9uYW1lIjoiS2VuIiwiZmFtaWx5X25hbWUiOiJXb25nIiwiaWF0IjoxNzk2MzE1NjM3LCJleHAiOjE3OTYzMTkyMzd9.mY-WR54ndvH4edK3jMfTux4KQNQg1du6ZkLBC-OUI7uS2wxylzA-UGkn-VfLTXDyRajbxSLUEFEm6wic9W4e9j3fNZUWuT7SP1UEJOJVux5mdzlx4DnKCKADzEIfllyCBbvcrLk31Cxf8bw872_UMoheceVqz5vndsGGFdPHshGBBy6rZQ5r2QqIrPHqEmqJcIfmG_cA8XGzF28iD7iFHuhxV3LcaMQrp5OKcvmt9dBMJmTO3RJ3XEgW529ZhVupIXQ1p-9RhhyVNXBusCtfpRyZhWgVkQl-ioD2np-x-Eu2f5pMzqUYtZJEESP0U9QQr389IcASYtfuIcyDBbmAaQ"
+            }
         }
     }
 }

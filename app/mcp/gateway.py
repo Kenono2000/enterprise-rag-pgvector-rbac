@@ -2149,6 +2149,30 @@ def verify_tool_manifest_integrity(
     }
 
 
+@mcp.custom_route("/.well-known/oauth-protected-resource", methods=["GET"])
+async def oauth_protected_resource_metadata(request: Any) -> Any:
+    """Expose RFC 9728 OAuth 2.1 Protected Resource Metadata for MCP clients."""
+    from starlette.responses import JSONResponse
+
+    base_url = str(request.base_url).rstrip("/")
+    resource = os.getenv("MCP_RESOURCE_INDICATOR", f"{base_url}/mcp")
+    payload = {
+        "resource": resource,
+        "authorization_servers": [
+            "https://accounts.google.com",
+            f"https://securetoken.google.com/{os.getenv('PROJECT_ID', 'gen-lang-client-0795078481')}",
+        ],
+        "scopes_supported": ["openid", "email", "profile"],
+        "bearer_methods_supported": ["header", "body"],
+    }
+    return JSONResponse(
+        content=payload,
+        headers={
+            "Cache-Control": "public, max-age=300",
+        },
+    )
+
+
 def run_server(
     transport: Optional[str] = None,
     host: Optional[str] = None,
