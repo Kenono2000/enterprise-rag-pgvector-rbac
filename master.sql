@@ -12,4 +12,6 @@ SELECT * FROM public.token_consumption_ledger;
 SELECT * FROM public.token_managed_limits;
 SELECT * FROM public.rag_access_audit_log;
 
+/*
 SELECT version();
+*/

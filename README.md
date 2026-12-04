@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide
 
-**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. Security Controls](#5-security-controls) · [6. MCP & Auth](#6-mcp--auth) · [7. Interview Q&A](#7-interview-qa) · [8. Glossary](#8-glossary)
+**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. Security Controls](#5-security-controls) · [6. MCP & Auth](#6-mcp--auth) · [8. Glossary](#8-glossary)
 
 ## 1. Pitch
 
@@ -186,32 +186,6 @@ Exits `0` only when there are zero blocking findings. Checks: scope (protected p
 - **Token audience:** tokens must be minted for *your* app's OAuth client ID. Tokens from `gcloud` have a different audience and fail verification.
 - **Discovery:** `/.well-known/oauth-protected-resource` (RFC 9728) tells clients where to log in. Static bearer tokens expire after 1 hour; clients refresh via OAuth or service accounts.
 
-## 7. Interview Q&A
-
-**Q: Why enforce RBAC in the database instead of the app?**
-A: Application checks can be bypassed by a bug or a new endpoint. `FORCE RLS` applies even to the table owner, so every query path is covered by one rule.
-
-**Q: Why filter by role before the vector search?**
-A: If you search first and filter later, a restricted user may get zero results because the top-K candidates are all unauthorized. Pre-filtering with GIN keeps recall high for authorized users.
-
-**Q: How does PKCE stop code interception?**
-A: The `code` travels through the browser and can be stolen. The `code_verifier` never leaves the backend, so a stolen code can't be exchanged. The IdP checks that the verifier matches the challenge sent at login.
-
-**Q: Why HMAC cookies instead of server-side sessions?**
-A: Stateless signed cookies need no shared store, so they scale across workers with no Redis. The trade-off is that revocation is harder; short lifetimes (15 min idle, 12 h max) limit the risk.
-
-**Q: How do you cut RAM by 75%?**
-A: Two steps multiply: reducing embedding dimensions from 3072 to 1536 (Matryoshka), then storing vectors as 16-bit `halfvec` instead of 32-bit. Both steps together give 50% × 50% savings, with recall kept above 98%.
-
-**Q: How do you handle hallucinations?**
-A: A grounding gate (RAG Triad) checks that answers are supported by retrieved context. Below a similarity threshold, the system refuses instead of guessing.
-
-**Q: How do you prevent a runaway autonomous agent?**
-A: Layered limits: per-minute rate limit, per-request and per-issue token budgets, a kill switch, a recursion limit, and a stagnation breaker that stops if the same patch fails repeatedly.
-
-**Q: What's the risk of prompt injection in RAG?**
-A: Retrieved documents can carry instructions. Mitigations: provenance tiers (quarantined chunks are fenced and ranked lower), injection pattern detection, and explicit data boundaries in the system prompt.
-
 ## 8. Glossary
 
 | Term | Meaning |
@@ -227,3 +201,124 @@ A: Retrieved documents can carry instructions. Mitigations: provenance tiers (qu
 | **MCP** | Model Context Protocol: standard for connecting AI clients to tools |
 | **AgBOM** | Agent Bill of Materials: inventory of agent tools, policies, and models |
 | **OWASP ASI** | OWASP risk categories for agentic AI systems (ASI01–ASI10) |
+
+## 9. Pre-Commit & CI Quality Gate
+
+**Contents:** [9.1 Overview](#91-overview) · [9.2 How It Works](#92-how-it-works) · [9.3 Rules](#93-rules) · [9.4 Usage](#94-usage) · [9.5 Outputs](#95-outputs) · [9.7 Roadmap](#97-roadmap)
+
+### 9.1 Overview
+
+A pip-installable, multi-language **pre-commit and CI quality gate**. It blocks risky code (secrets, unsafe calls, lint errors) before it reaches the repo, and it produces a verifiable proof that the check passed.
+
+- **Languages:** Python, JavaScript/TypeScript, Dart, plus language-agnostic secret checks.
+- **Integration:** pre-commit hook, reusable GitHub Actions workflow, or local CLI.
+- **Output:** text, JSON, SARIF 2.1.0 (for GitHub Code Scanning), and a signed-style attestation file.
+- **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, and `abyssium-studio`.
+
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    A["Files / git diff"] --> B["Scope check"] --> C["Universal checks<br/>(secrets, conflicts)"]
+    C --> D["Language analyzers"] --> E["Report"]
+    E --> F["Text / JSON / SARIF"]
+    E --> G["Proof file"]
+    style A fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
+    style B fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style C fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style D fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style E fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
+```
+
+### 9.2 How It Works
+
+1. **Select files:** from paths, `--staged`, `--commit REF`, or `--diff-base REF`.
+2. **Scope check:** reject files outside allowed prefixes.
+3. **Universal checks:** secrets, cloud keys, private keys, connection strings, merge-conflict markers.
+4. **Language checks:** Python syntax and Ruff; JS/TS `eval()` detection; Dart analysis.
+5. **Result:** exit `0` if no blocking findings, otherwise exit `1`.
+
+**Diff-only mode:** in CI, only changed lines are checked, so legacy debt doesn't block new work.
+
+### 9.3 Rules
+
+| Rule | Severity | Checks |
+|---|---|---|
+| `GIT-001` | Blocking | Unresolved merge conflict markers |
+| `SEC-001` | Blocking | AWS access key IDs |
+| `SEC-002` | Blocking | GitHub tokens |
+| `SEC-003` | Blocking | Private key PEM headers |
+| `SEC-004` | Blocking | AWS secret access keys |
+| `SEC-005` | Blocking | Hardcoded API keys or auth tokens |
+| `SEC-006` | Blocking | Database URLs with embedded credentials |
+| `SCOPE-001` | Blocking | File outside allowed prefixes |
+| `PY-SYNTAX` | Blocking | Python syntax errors |
+| `RUFF-*` | Blocking | Ruff lint and security findings |
+| `JS-001` | Blocking | Unsafe `eval()` in JS/TS |
+| `DART-ANALYZE` | Blocking | `dart analyze` errors |
+
+**Suppression:** add `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives.
+
+### 9.4 Usage
+
+**CLI:**
+
+```bash
+quality-gate [paths...] [--staged] [--commit REF] [--diff-base REF] \
+  [--allow-prefix PREFIX] [--no-ruff] [--prove PATH] [--json] [--sarif]
+```
+
+| Flag | Purpose |
+|---|---|
+| `--staged` | Check staged changes |
+| `--commit REF` | Check one commit |
+| `--diff-base REF` | Check everything since a base branch |
+| `--allow-prefix` | Restrict to path prefixes (repeatable) |
+| `--no-ruff` | Skip Ruff |
+| `--prove PATH` | Write attestation JSON |
+| `--json` / `--sarif` | Structured output |
+
+**Pre-commit:**
+
+```yaml
+repos:
+  - repo: https://github.com/Kenono2000/quality-gate
+    rev: main
+    hooks:
+      - id: quality-gate
+```
+
+**GitHub Actions:**
+
+```yaml
+jobs:
+  gate:
+    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main
+    with:
+      paths: "."
+      diff-only: true
+      python-version: "3.11"
+      enable-ruff: true
+```
+
+**Install locally:**
+
+```bash
+pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-gate.git@main"
+```
+
+### 9.5 Outputs
+
+- **Default text:** `[quality-gate] PASSED | files=2 | langs=python,typescript | blocking=0 | warnings=0`
+- **`--prove`:** SHA-256 of file paths and contents, timestamp, file count, and pass/fail counts.
+- **`--sarif`:** SARIF 2.1.0, so findings appear in GitHub Code Scanning with file and line numbers.
+
+### 9.7 Roadmap
+
+*Planned, not yet implemented:*
+
+| Feature | Goal |
+|---|---|
+| Policy files (`--policy`, `.quality-gate.yaml`) | Replace hardcoded scope rules with declarative policy |
+| Runtime agent gate (`--stdin`) | Check agent patches before they reach disk |
+| `--strict-allow` | Flag new suppressions in diffs |
+| Signed attestations | Record caller identity and policy hash in the proof file |
