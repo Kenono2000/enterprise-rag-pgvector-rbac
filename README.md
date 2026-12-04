@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide
 
-**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. Security Controls](#5-security-controls) · [6. MCP & Auth](#6-mcp--auth) · [8. Glossary](#8-glossary)
+**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. Security Controls](#5-security-controls) ([5.3](#53-agentic-governance-and-2026-cve-hardening) · [5.4](#54-safeguard-verification-drills)) · [6. MCP & Auth](#6-mcp--auth) · [8. Glossary](#8-glossary)
 
 ## 1. Pitch
 
@@ -160,6 +160,13 @@ flowchart LR
 | Unsafe generated code | AST policy (blocks `eval`, `exec`, `shell=True`, unsafe deserialization) | Agent + CI |
 | Checkpoint injection | Strict serializer allowlist + HMAC | Agent state |
 | Runaway agents | Rate limit, token breaker, recursion limit, stagnation breaker | Agent loop |
+| Identifier traversal & namespace bypass (`CVE-2026-118667`, `CVE-2026-48776`, `CVE-2026-118668`) | `PolicyEngine.validate_safe_identifier()`, server-derived store namespaces, `langgraph-sdk>=0.3.15` | API, MCP, LangGraph |
+| Loopback webhook & unauthenticated runtime bypass (`CVE-2026-55235`, `CVE-2026-143808`) | Auth enforcement on internal webhook routes (`langgraph-api>=0.10.0`), zero unauthenticated MCP exposure | API, MCP, Agent runtime |
+| Task cache & object-revival flaws (`CVE-2026-14742`, `CVE-2026-44843`) | Strong task-cache hashing (`langgraph>=1.2.24`) + constructor-kwarg allowlists (`langchain-core`) | Agent state |
+| SSRF & MCP sampling injection (`CVE-2026-88713`, `ASI01`, `ASI02`) | `verify_safe_url_and_traversal()`, `AST009`, `guard_mcp_sampling_request()` | Agent + MCP gateway |
+| Node privilege & inter-agent drift (`ASI03`, `ASI07`, `NIST CAISI AASI`) | `verify_node_tool_privilege()` (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` (`policy://agbom`) | Agent loop |
+| HITL TOCTOU & trust exploitation (`ASI09`, `EU AI Act Art. 14`) | `ApprovalCard.patch_sha256` pinning + post-resume re-audit on high-risk targets | Agent loop |
+| EU AI Act & ISO 42001 / EN 18286 (`Art. 50`, `Art. 12`, `EN 18286:2026`) | Art. 50 AI-interaction disclosure + synthetic output marking, >=6 mo tamper-evident `rag_access_audit_log`, ISO/IEC 42001 + `EN 18286:2026` QMS artifacts | UI, API, Database |
 
 ### 5.1 Pre-Commit and CI Gate
 
@@ -178,6 +185,18 @@ Exits `0` only when there are zero blocking findings. Checks: scope (protected p
 | REST API (queries, documents, memory, tokens) | Bearer token (`get_current_user`) |
 | Health checks, metrics, GitHub webhook | Public, but webhook requires HMAC signature |
 | MCP gateway (`/mcp`) | Bearer token in header or `auth_token` argument |
+### 5.3 Agentic Governance and 2026 CVE Hardening
+- **Dependency & CVE Floors (OWASP ASI04/ASI05):** Maintain `langgraph>=1.2.24` (`CVE-2026-14742` weak `_freeze` task-cache key; `CVE-2026-28277` checkpointer deserialization), `langgraph-api>=0.10.0` (`CVE-2026-55235` loopback webhook auth bypass; `CVE-2026-118668` cross-user store namespace isolation), `langgraph-sdk>=0.3.15` (`CVE-2026-48776` / `CVE-2026-118667` identifier path traversal), `langchain-core` patched for constructor revival (`CVE-2026-44843`), and `mcp` patched for WebSocket/session DoS (`CVE-2026-59950`, `CVE-2026-59951`, Go SDK `CVE-2026-34742` `>=1.4.0`).
+- **Machine-Speed Exposure & Least Privilege (AWS MadPot Dec 2026 / OWASP ASI02, ASI03, ASI07 / NIST CAISI AASI & IR 8596):** Never expose unauthenticated MCP or agent endpoints (`CVE-2026-143808`; AWS MadPot Dec 2026 observed an 800% surge in AI exploit probes and autonomous intrusions against decoy MCP servers in 12.7 min). Enforce `PolicyEngine.verify_safe_url_and_traversal()` + `AST009` (`CVE-2026-88713` internal-host SSRF), `guard_mcp_sampling_request()`, per-node tool allowlists (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` in `policy://agbom`, and NIST AI RMF `Manage 2.4`/`Manage 4.1` kill switches (`TokenCircuitBreaker.set_blocked()`).
+- **EU AI Act (Dec 2, 2026) & ISO/IEC 42001 + EN 18286:2026:** Enforce **Art. 50** AI-interaction disclosures (active Aug 2026) and machine-readable synthetic-content marking (`Art. 50(2)` transition ended Dec 2, 2026), retain **Art. 12** append-only action/policy-verdict records in `rag_access_audit_log` (>=6 months), require true in-loop **Art. 14** pause gates (`ApprovalCard.patch_sha256` + post-resume re-audit, mitigating **ASI09**), and layer **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Oct 14, 2026) QMS artifacts atop **ISO/IEC 42001** ahead of the Dec 2, 2027 Annex III deadline.
+### 5.4 Safeguard Verification Drills
+Note: `safeguard_tests.md` is consolidated into this section per [AGENTS.md](AGENTS.md) Single-File Documentation Policy and backed by [tests/test_safeguards_2026_daily.py](tests/test_safeguards_2026_daily.py).
+| Drill | Command / Probe | Expected Pass Condition |
+|---|---|---|
+| Identifier traversal, MCP Host/Session & AgBOM | `pytest -q tests/test_safeguards_2026_daily.py` | Rejects `../` `thread_id` (`ValidationError`/`ValueError`), enforces `MCP_ALLOWED_HOSTS` + `MCPSessionGuard` (`400`/`429`), verifies `agbom_sha256` + `allow_subagent_delegation: false`, down-ranks `quarantined` chunks |
+| SSRF, AST009, ASI03 & checkpoint re-audit | `pytest -q tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py` | Blocks metadata/loopback SSRF, enforces `NODE_ALLOWED_TOOLS`, triggers `guard_mcp_sampling_request()`, pins `patch_sha256`, and verifies HMAC checkpoint tamper detection |
+| Dependency & CVE floor audit | `pip list \| Select-String "langgraph\|langchain\|mcp\|fastmcp"` | Confirms `langgraph>=1.2.24`, `langgraph-api>=0.10.0` (if deployed), `langgraph-sdk>=0.3.15` (if deployed), and patched `mcp` |
+| Pre-commit & CI quality gate | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | Exits `0` with `blocking_count == 0` and writes SHA-256 attestation JSON |
 
 ## 6. MCP & Auth
 
@@ -322,3 +341,7 @@ pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-ga
 | Runtime agent gate (`--stdin`) | Check agent patches before they reach disk |
 | `--strict-allow` | Flag new suppressions in diffs |
 | Signed attestations | Record caller identity and policy hash in the proof file |
+| Fail-closed analyzer mode (`--strict`) | Exit non-zero if `ruff`/`dart` is unavailable instead of silently skipping |
+| Built-in agentic sink AST rules | Block `exec`, `eval`, `shell=True`, unsafe `pickle`/`msgpack`, and SSRF literals even with `--no-ruff` (OWASP `ASI05` / `CVE-2026-33017`) |
+| HITL escalation verdict (`Severity.ESCALATE`) | Emit exit `2` + `approval_required: true` + `patch_sha256` pinning for high-risk paths (EU AI Act Art. 14 / `ASI09`) |
+| Hash-chained audit attestations | Extend `--prove` with `policy_sha256`, `actor_id`, `prev_proof_sha256` chain, and optional HMAC/Sigstore signing (EU AI Act Art. 12) |
