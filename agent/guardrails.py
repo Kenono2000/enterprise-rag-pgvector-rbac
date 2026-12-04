@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import logging
 import os
 import re
 import time
@@ -17,6 +18,8 @@ from collections import deque
 from typing import Any, Deque, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 from pydantic import BaseModel, ConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class SecurityGateResult(BaseModel):
@@ -610,6 +613,15 @@ class PolicyEngine:
                     violations.append(msg)
 
         passed = len(violations) == 0
+
+        # Emit security findings as structured OTel log events for monitoring/alerting
+        if violations:
+            logger.error(
+                "security.finding=true file=%s passed=false violations=%d findings=%s",
+                file_path,
+                len(violations),
+                "; ".join(violations),
+            )
 
         audit_summary = "### 🛡️ Automated Security Audit & STRIDE Threat Model\n"
         audit_summary += f"- **Target File**: `{file_path}`\n"

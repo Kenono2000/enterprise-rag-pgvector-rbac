@@ -37,6 +37,26 @@ flowchart LR
 | Token budget | 8k per request, 50k per issue | Circuit breaker with kill switch |
 | SDLC inference cost | ~65% lower | Tiered models: strong architect, mid auditor, cheap triager |
 
+> ### Model evaluation, scoring & reporting
+>
+> Evaluation and scoring are embedded in request/response and agent-loop lifecycles (no separate nightly benchmark).
+>
+> **RAG Triad evaluation** — `app/rag/evaluator.py` scores every RAG response across Context Relevance (query-term coverage + vector similarity), Faithfulness (citation validity + sentence grounding), and Answer Relevance (query-term overlap + conciseness). Composite weights faithfulness 1.5×; status is PASS (≥0.70), WARNING (≥0.45), or FAIL. Outputs a structured `RAGTriadScore` with diagnostics.
+>
+> **Grounding gate** — `app/main.py` query and stream endpoints run `RAGTriadEvaluator.enforce_grounding_gate()` immediately after LLM generation, before delivery. In strict mode (`RAG_STRICT_GROUNDING_GATE=true`) FAIL status or sub-threshold context similarity triggers a refusal and emits a `guardrail` SSE event.
+>
+> **RAG scoring reporting** — `app/observability.py` records each `rag_triad_evaluation` to an in-memory ring buffer, an OpenTelemetry span (`rag.triad.composite`, `rag.triad.faithfulness`, etc.), and a structured log; `get_metrics_summary()` aggregates pass rate and averages by model.
+>
+> **Retrieval scoring** — `app/db/manager.py` fuses dense/sparse ranks into `rrf_score`; `libs/utilities.py` reranks with an optional cross-encoder or a deterministic hybrid (`base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`).
+>
+> **Agent diff evaluation** — `agent/workflow.py` `CrossModelJudgeSubagent` (Gemini Pro) scores patches 0.0–1.0 via AST safety, secret, and scope checks; `TriageSummary` (Gemini Flash) classifies pytest failures. Judge verdict gates `passed` / `repair` / `rollback` in the SDLC loop.
+>
+> **RL trajectory reward** — `HermesTrajectoryRecord` combines `judge_score`, `repairs_used`, and Atropos GRPO `reward = max(0.0, judge_score − repairs × 0.25)` plus `token_efficiency_score`.
+>
+> **Repo maturity & QC reporting** — `AutonomyMaturityEvaluator` scores the repo 0–100 across 8 pillars (L1–L5); `QualityControlPipeline` returns a `QualityControlReport` (passed, risk tier, findings); `QualityProofAttestation` writes the pre-commit CI attestation JSON.
+>
+> **Incident agent replay** — `incident_agent/eval.py` grades a 30-case suite (10 incidents × 3 permutations × 3 runs) on tool selection, arguments, final answer, and trajectory, producing a `Scoreboard` with pass rates and a failure taxonomy.
+
 ## 3. Design Decisions
 
 | Component | Why we chose it | Trade-off handled |
@@ -204,6 +224,86 @@ Note: `safeguard_tests.md` is consolidated into this section per [AGENTS.md](AGE
 - **Transports:** `stdio` (default) or HTTP at `http://127.0.0.1:8000/mcp`.
 - **Token audience:** tokens must be minted for *your* app's OAuth client ID. Tokens from `gcloud` have a different audience and fail verification.
 - **Discovery:** `/.well-known/oauth-protected-resource` (RFC 9728) tells clients where to log in. Static bearer tokens expire after 1 hour; clients refresh via OAuth or service accounts.
+
+## 7. Model Evaluation, Scoring & Reporting
+
+> Evaluation and scoring are embedded in request/response and agent-loop lifecycles (no separate nightly benchmark).
+
+### 7.1 RAG Triad Evaluation — `app/rag/evaluator.py`
+
+Scores every RAG response across three dimensions, producing a structured `RAGTriadScore` with diagnostics.
+
+| Dimension | What it measures | Calculation |
+|---|---|---|
+| **Context Relevance** | Query concepts present in retrieved chunks | `0.70 × term_coverage + 0.30 × avg_similarity` |
+| **Faithfulness** | Claims grounded in authorized context (anti-hallucination) | `0.40 × citation_validity + 0.60 × sentence_support` |
+| **Answer Relevance** | Answer addresses prompt without drift | `0.80 × term_overlap + 0.20 × length_penalty` |
+
+**Composite score** (faithfulness weighted 1.5× to strongly penalize hallucination):
+
+```
+composite = (cr × 1.0 + faith × 1.5 + ar × 1.0) / 3.5
+```
+
+**Status thresholds** (`PASS_THRESHOLD = 0.70`, `WARNING_THRESHOLD = 0.45`):
+
+| Status | Condition |
+|---|---|
+| **PASS** | composite ≥ 0.70 **and** faithfulness ≥ 0.70 |
+| **WARNING** | composite ≥ 0.45 **and** faithfulness ≥ 0.45 |
+| **FAIL** | otherwise |
+
+**Context Relevance** (0–1): extracts keywords from the question (3+ char tokens, stopwords removed); term coverage = fraction of query keywords found in combined chunk text; average similarity = mean of chunk `similarity` values (defaults to 0.80 if absent). Combined 70/30, clamped to [0, 1].
+
+**Faithfulness** (0–1): empty answer → 0.0; no context → 1.0 only if answer admits unknown ("I do not have sufficient information..."), else 0.0 (hallucination risk). Citation factor (40%) = fraction of `[Doc: <Title>, Chunk <Index>]` citations referencing valid chunk indices. Sentence support (60%) = fraction of sentences where ≥40% of informative keywords appear in context.
+
+**Answer Relevance** (0–1): empty answer → 0.0; correct refusal with no context → 1.0. Term overlap (80%) = fraction of query keywords in the answer. Length penalty (20%) = 1.0 normally, 0.5 if answer < 15 chars and not a refusal.
+
+### 7.2 Grounding Gate — `app/main.py`
+
+`RAGTriadEvaluator.enforce_grounding_gate()` runs immediately after LLM generation, before delivery, in both `/api/v1/query` and `/api/v1/query/stream`. It runs the full Triad evaluation and optionally checks a minimum context similarity floor (`RAG_MIN_CONTEXT_SIMILARITY`, default 0.0). In **strict mode** (`RAG_STRICT_GROUNDING_GATE=true`), a FAIL status or sub-threshold similarity triggers a refusal (`SAFE_REFUSAL_TEXT`) and emits a `guardrail` SSE event.
+
+### 7.3 RAG Scoring Reporting — `app/observability.py`
+
+Each `rag_triad_evaluation` is recorded to an in-memory ring buffer (capped at 1000), an OpenTelemetry span (`rag.triad.composite`, `rag.triad.faithfulness`, `rag.triad.context_relevance`, `rag.triad.answer_relevance`, `rag.triad.status`), and a structured log. `get_metrics_summary()` aggregates pass rate and averages **by model** for cross-model comparison. A related `rag_access_audit` event records caller, roles, query hash, document IDs, chunk indices, and `triad_status` for SOC 2 / EU AI Act traceability.
+
+### 7.4 Retrieval & Rerank Scoring — Pre-Generation
+
+**RRF (Reciprocal Rank Fusion)** in `app/db/manager.py` fuses dense and sparse ranks into an `rrf_score` per chunk at retrieval time.
+
+**Rerank scoring** in `libs/utilities.py` (`rerank_candidates`):
+- With a cross-encoder model: `model.predict(pairs)` produces a `rerank_score` per candidate.
+- Deterministic fallback: `rerank_score = base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`.
+
+This feeds the `similarity_score` on citations returned to the client.
+
+### 7.5 Agent Diff Evaluation — `agent/workflow.py`
+
+**Cross-model judge** (`Gemini Pro`, `CrossModelJudgeSubagent`, `JudgeVerdict` schema): `verdict` (PASS/FAIL), `passed`, `score` (0.0–1.0), `line_references`, `findings`. Runs `PolicyEngine.evaluate_patch` (AST safety, secrets, scope) and scans for forbidden tokens (`eval(`, `exec(`, `__import__(`, secret patterns). `score = round(max(0.0, 1.0 - penalty), 2)`; each violation adds 0.5 penalty; clean pass = 1.0.
+
+**Trigger:** after agent proposes patches, before tests run (in `audit_patches` node). Gates `passed` / `repair` / `rollback` in the SDLC loop.
+
+**Test triage** (`Gemini Flash`, `TriageSummary`): `failure_category` (none/compilation_error/assertion_failure/timeout), `failing_targets`, `concise_summary`. Runs after pytest (in `run_tests` node).
+
+### 7.6 RL Trajectory Reward — `agent/workflow.py`
+
+`HermesTrajectoryRecord` (ShareGPT format) after tests pass:
+- `judge_score` (0–1)
+- `repairs_used`
+- `reward` — Atropos GRPO scalar: `round(max(0.0, judge_score - repairs_used × 0.25), 3)`
+- `token_efficiency_score`: `round(max(0.2, 1.0 - repairs_used × 0.2), 2)`
+
+### 7.7 Repo Maturity & QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
+
+**`AutonomyMaturityEvaluator.evaluate_repository()`** scores the repo across 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → 0–100 total → maturity levels L1–L5 (L3 = production-grade floor).
+
+**`QualityControlPipeline.evaluate_files()`** returns `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`) with agent-feedback strings (`QUALITY_GATE_PASSED` / `QUALITY_GATE_FAILED`).
+
+**`QualityProofAttestation`** — verifiable commit proof: `audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, `blocking_count`, `warning_count`, `standards`, `timestamp_utc`. Written by the pre-commit CI gate via `--prove`.
+
+### 7.8 Incident Agent Replay Evaluation — `incident_agent/eval.py`
+
+Standalone suite (30 cases: 10 seeded incidents × 3 deterministic permutations, each run 3 times). Graded per case on 4 dimensions: tool selection, arguments validity, final answer (root-cause change matches ground truth), trajectory (step cap, no stuck loops). `Scoreboard` aggregates pass rates per dimension plus a failure taxonomy. Triggered on-demand via `ReplayEvaluator.run_suite()`.
 
 ## 8. Glossary
 

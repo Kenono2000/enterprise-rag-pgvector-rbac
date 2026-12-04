@@ -1719,6 +1719,11 @@ class LangGraphSDLCWorkflow:
         risk_tier, high_risk_files = PolicyEngine.classify_autonomy_risk(affected)
         requires_hitl = risk_tier == "high_risk" and self.require_hitl_for_high_risk
 
+        # Quality gate violations from the audit node (if any). When the gate
+        # fails we still proceed with commit/push/PR but record the violations
+        # in the approval card and PR body for human review.
+        violations = state.get("violations") or []
+
         card = ApprovalCard(
             risk_tier="high_risk" if risk_tier == "high_risk" else "low_risk",
             requires_human_approval=requires_hitl,
@@ -1730,7 +1735,12 @@ class LangGraphSDLCWorkflow:
                 PromptInjectionSanitizer.strip_invisible_chars(
                     f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
                     if requires_hitl
-                    else "All security gates, Judge rubric, and pytest checks passed."
+                    else (
+                        "Quality gate violations found; commit and PR created for review: "
+                        + "; ".join(violations)
+                        if violations
+                        else "All security gates, Judge rubric, and pytest checks passed."
+                    )
                 )
             ),
         )
@@ -1771,7 +1781,7 @@ class LangGraphSDLCWorkflow:
             self._git("add", "--", *(p.file_path for p in patches))
             self._git("commit", "--no-verify", "-m", f"Implement #{event.issue_id}: {event.title}")
             pushed = self._push(branch)
-            pr_url = self._create_pr(event, branch) if pushed else None
+            pr_url = self._create_pr(event, branch, violations=list(violations)) if pushed else None
             return {
                 "status": "completed",
                 "approval_card": card.model_dump(),
@@ -1913,15 +1923,23 @@ class LangGraphSDLCWorkflow:
         self._git("push", "-u", "origin", branch)
         return True
 
-    def _create_pr(self, event: SDLCEvent, branch: str) -> Optional[str]:
+    def _create_pr(self, event: SDLCEvent, branch: str, violations: Optional[List[str]] = None) -> Optional[str]:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
             return None
+        violation_section = ""
+        if violations:
+            violation_section = (
+                "\n\n## ⚠️ Quality Gate Violations\n"
+                "The following violations were detected during automated audit. "
+                "The commit and PR were created for human review despite these findings:\n"
+                + "\n".join(f"- {v}" for v in violations)
+            )
         body = json.dumps({
             "title": f"Agent Resolution: {event.title}",
             "head": branch,
             "base": "main",
-            "body": f"Automated patch proposed by SDLC Agent for Issue #{event.issue_id}.\n\n{event.description}",
+            "body": f"Automated patch proposed by SDLC Agent for Issue #{event.issue_id}.\n\n{event.description}{violation_section}",
         }).encode("utf-8")
         req = request.Request(
             f"https://api.github.com/repos/{event.repository}/pulls",

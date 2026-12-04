@@ -1,5 +1,5 @@
-SELECT * FROM public.document_chunks;
 SELECT * FROM public.documents;
+SELECT * FROM public.document_chunks;
 
 SELECT * FROM public.sdlc_outbox_events;
 SELECT * FROM public.sdlc_workflow_checkpoints;
