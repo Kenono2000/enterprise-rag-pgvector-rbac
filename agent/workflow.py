@@ -15,6 +15,7 @@ import os
 import re
 import secrets
 import shlex
+import sys
 import json
 import logging
 import subprocess
@@ -35,6 +36,13 @@ from agent.parser import SDLCEvent, parse_github_webhook
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
 logger = logging.getLogger("agent.workflow")
+
+
+def _log_sdlc_step(step: str, detail: str = "") -> None:
+    """Emit a step-by-step SDLC progress line to both logger and stdout."""
+    msg = f"[SDLC] {step}" + (f" | {detail}" if detail else "")
+    logger.info(msg)
+    print(msg, flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1357,6 +1365,7 @@ class LangGraphSDLCWorkflow:
         return workflow.compile(checkpointer=self.checkpointer)
 
     async def initialize(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("1. initialize", "Parsing event, checking policy, creating branch")
         event = parse_github_webhook(state["payload"])
         # LangGraph Input Guardrail (ASI01): strip invisible chars, detect prompt injection, and fence untrusted issue bodies
         clean_title = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -1413,6 +1422,7 @@ class LangGraphSDLCWorkflow:
         }
 
     async def propose_patches(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("2. propose_patches", "Calling LLM to propose patches")
         priv_err = PolicyEngine.verify_node_tool_privilege("propose_patches", "llm_propose")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1456,6 +1466,7 @@ class LangGraphSDLCWorkflow:
         return {"patches": patches, "patch_history_hashes": history, "crew_trace": trace}
 
     async def apply_patches(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("3. apply_patches", f"Applying {len(state.get('proposed_patches', []))} patch(es)")
         priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1465,6 +1476,7 @@ class LangGraphSDLCWorkflow:
         return {"file_snapshots": snapshots}
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("4. audit_patches", "Running Cross-Model Judge on applied patches")
         priv_err = PolicyEngine.verify_node_tool_privilege("audit_patches", "ast_audit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1497,6 +1509,7 @@ class LangGraphSDLCWorkflow:
         }
 
     async def parallel_verify(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("4b. parallel_verify", "Running Cross-Model Judge + pytest in parallel")
         """
         CrewAI-Flows-style fan-out/join: the Security Auditor and Pytest Triager run concurrently.
         Safety gate: deterministic AST/secret policy runs FIRST; tests only execute when it is clean,
@@ -1553,6 +1566,7 @@ class LangGraphSDLCWorkflow:
         return "repair" if can_repair else "synthesize_hermes_skill"
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("5. run_tests", f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}")
         priv_err = PolicyEngine.verify_node_tool_privilege("run_tests", "pytest_exec")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1585,6 +1599,7 @@ class LangGraphSDLCWorkflow:
         return "failed"
 
     async def repair_patches(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("6. repair_patches", f"Repairing patches (attempt {state.get('attempts', 0)})")
         event = state["event"]
         caller_key = f"issue-{event.issue_id}"
         raw_out = state["test_result"]["output"] if state.get("test_result") else ""
@@ -1663,6 +1678,7 @@ class LangGraphSDLCWorkflow:
         }
 
     async def rollback_patches(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("6b. rollback_patches", "Rolling back file changes")
         """Deterministically restore sandbox files to their pre-patch state on audit or test failure."""
         snapshots = state.get("file_snapshots") or {}
         with tracer.trace_span("sdlc.rollback_patches", {"files_restored": len(snapshots)}):
@@ -1670,6 +1686,7 @@ class LangGraphSDLCWorkflow:
         return {"rolled_back": True}
 
     async def synthesize_hermes_skill(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("7. synthesize_hermes_skill", "Synthesizing SKILL.md and RL trajectory")
         """Hermes Agent node: distill reusable SKILL.md and ShareGPT RL trajectory after tests pass."""
         event = state["event"]
         with tracer.trace_span("sdlc.synthesize_hermes_skill", {"issue_id": event.issue_id}):
@@ -1717,6 +1734,7 @@ class LangGraphSDLCWorkflow:
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
     async def finalize(self, state: AgentState) -> Dict[str, Any]:
+        _log_sdlc_step("8. finalize", f"tests_passed={state.get('tests_passed', False)}")
         priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1940,6 +1958,8 @@ class LangGraphSDLCWorkflow:
 
     def _run_tests_logic(self) -> TestResult:
         cmd = shlex.split(self.test_command)
+        if cmd and cmd[0] in ("python", "python3"):
+            cmd[0] = sys.executable
         try:
             res = subprocess.run(  # noqa: S603
                 cmd,
