@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide
 
-**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP & Auth](#5-mcp-auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation, Scoring & Reporting](#7-model-evaluation-scoring-reporting) · [8. Pre-Commit & CI Quality Gate](#8-pre-commit-ci-quality-gate) · [9. Glossary](#9-glossary)
+**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [4.6 Autonomous SDLC Architecture](#46-autonomous-sdlc-architecture) · [5. MCP & Auth](#5-mcp-auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation, Scoring & Reporting](#7-model-evaluation-scoring-reporting) · [8. Pre-Commit & CI Quality Gate](#8-pre-commit-ci-quality-gate) · [9. Glossary](#9-glossary)
 
 ## 1. Pitch
 
@@ -143,6 +143,171 @@ flowchart LR
 ### 4.5 Multi-Cloud Switching
 
 `RETRIEVAL_BACKEND` selects the adapter: pgvector, Azure AI Search, GCP Vertex AI, Databricks, or Microsoft Foundry (OneLake). Each backend keeps its native RBAC pre-filtering.
+
+### 4.6 Autonomous SDLC Architecture — LangGraph + CrewAI + Hermes
+
+The SDLC workflow is a **stateful LangGraph state machine** orchestrating three CrewAI role-based agents, with Hermes skill memory for self-improvement. Model tier routing cuts inference cost by running each task on the cheapest model that can do it well: architect (inherit/frontier), auditor (pro), triager (flash).
+
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+    GH["GitHub<br/>webhook issue"] --> Init["initialize<br/>sanitize + recall skills"] --> Propose["propose_patches<br/>architect (inherit)"] --> Apply["apply_patches<br/>sandbox write"]
+    Apply --> Audit["audit_patches<br/>auditor (pro) + AST gate"] --> Test["run_tests<br/>triager (flash) + pytest"]
+    Test -->|"passed"| Hermes["synthesize_hermes_skill<br/>SKILL.md + RL trajectory"]
+    Test -->|"failed"| Repair["repair_patches<br/>architect (inherit)"] --> Apply
+    Audit -->|"fail"| Repair
+    Audit -->|"rollback"| Rollback["rollback_patches<br/>restore snapshots"] --> END
+    Hermes --> Final["finalize<br/>HITL gate + commit + PR"] --> END
+    style GH fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style Init fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style Propose fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+    style Audit fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
+    style Test fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+    style Hermes fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
+    style Repair fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style Rollback fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
+    style Final fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+```
+
+#### Model Tier Routing
+
+Three CrewAI agent roles, each bound to a model tier in `SDLCCrewOrchestrator` (`agent/workflow.py`):
+
+| Crew Role | Spec Name | Model Tier | Backing Subagent | LangGraph Node |
+|-----------|-----------|------------|------------------|----------------|
+| Principal SDLC Architect | `arch-synthesizer` | `inherit` | `PayloadPatchAgent` → `gpt-4o` (via `SDLC_CODING_MODEL`) | `propose_patches`, `repair_patches` |
+| Lead Security & AST Auditor | `cross-model-judge` | `pro` | `CrossModelJudgeSubagent` → Gemini Pro (`.agents/agents/gemini-judge.md`) | `audit_patches` |
+| Site Reliability & Pytest Triager | `test-triager` | `flash` | `TestTriagerSubagent` → Gemini Flash (`.agents/agents/test-triager.md`) | `run_tests` |
+
+- **`inherit`** = use the primary/frontier model the orchestrator runs on (default `gpt-4o`, configurable via `SDLC_CODING_MODEL`).
+- **`pro`** = independent LLM-as-a-judge for diff auditing; emits PASS/FAIL verdict, rubric score 0.0–1.0, and line references.
+- **`flash`** = high-speed mechanical failure classification (compilation_error / assertion_failure / timeout + failing targets), offloaded from the architect to reduce latency and token spend.
+
+The tier mapping is published in the AgBOM (`agent/guardrails.py`, `build_agbom()`):
+```json
+"model_tiers": { "architect": "inherit", "auditor": "pro", "triager": "flash" }
+```
+
+Every task emission records `model_tier` in `CrewTaskOutput`, accumulating in `state["crew_trace"]` for auditable per-tier routing.
+
+#### LangGraph — Workflow Engine & State
+
+`LangGraphSDLCWorkflow` (`agent/workflow.py`, line 1252) compiles a `StateGraph(AgentState)` with these nodes:
+
+```
+initialize → propose_patches → apply_patches → audit_patches → run_tests → [repair_patches / rollback_patches] → synthesize_hermes_skill → finalize → END
+```
+
+**Responsibilities:**
+- **State:** owns `AgentState` — event, branch, patches, violations, judge verdict, triage summary, crew trace, hermes artifacts, approval card, token circuit breaker.
+- **Tool privilege gates:** every node calls `PolicyEngine.verify_node_tool_privilege(node, tool)` (e.g. `propose_patches` needs `llm_propose`, `apply_patches` needs `workspace_write`, `finalize` needs `git_commit`).
+- **Token budget:** `TokenCircuitBreaker` — 8k tokens per request, 50k per issue (matches README Key Numbers).
+- **Static policy gate:** `PolicyEngine.evaluate_patch()` runs AST safety + secret scanning before tests execute; unsafe code is never run by pytest.
+- **Checkpointing:** `PostgresSaver` checkpoints every step to PostgreSQL, enabling resume and native LangGraph `interrupt()` for human-in-the-loop.
+- **Parallel verify mode** (`SDLC_PARALLEL_VERIFY=true`): auditor + triager run concurrently via `asyncio.gather()`, gated by a clean static analysis result.
+
+**Control flow:**
+- `audit_patches` → pass → `run_tests`; fail → `repair_patches`; rollback → `synthesize_hermes_skill`
+- `run_tests` → passed/max_attempts → `synthesize_hermes_skill`; failed → `repair_patches`
+- `repair_patches` → loops back to `apply_patches`, bounded by `max_attempts` (default 3)
+- `rollback_patches` → restores pre-patch file snapshots → END
+
+#### CrewAI — Role-Based Agent Personas
+
+`SDLCCrewOrchestrator` (`agent/workflow.py`, line 574) defines CrewAI-style `CrewAgentSpec` objects with `role`, `goal`, `backstory`, and `model_tier`:
+
+```python
+ARCHITECT = CrewAgentSpec(
+    name="arch-synthesizer",
+    role="Principal SDLC Architect",
+    model_tier="inherit",
+)
+AUDITOR = CrewAgentSpec(
+    name="cross-model-judge",
+    role="Lead Security & AST Auditor",
+    model_tier="pro",
+)
+TRIAGER = CrewAgentSpec(
+    name="test-triager",
+    role="Site Reliability & Pytest Triager",
+    model_tier="flash",
+)
+```
+
+Each LangGraph node calls `self.crew.record_task(spec, task_name, summary)` to emit a `CrewTaskOutput` capturing `agent_name`, `role`, `model_tier`, `status`, and `summary`. The crew trace order is `arch-synthesizer → cross-model-judge → test-triager`.
+
+CLI (`agent/__main__.py`, `hermes status`) reports each crew agent's `model_tier`, and tests assert the routing (`subagent_routing.triager == "flash (test-triager)"`, `subagent_routing.judge == "pro (cross-model-judge)"`).
+
+#### Hermes — Self-Improvement & Memory
+
+`HermesSkillSynthesizer` (`agent/workflow.py`, line 805) distills each resolved issue into two artifacts:
+
+**1. SKILL.md** — reusable playbook saved to `.agent/skills/hermes-<issue-id>-<slug>/SKILL.md` (only when `SDLC_PERSIST_HERMES_SKILL=true`):
+- YAML frontmatter (`name`, `description`) per `agentskills.io` convention
+- Minimal-whitespace formatting (compact vertical spacing, no trailing spaces)
+- Includes judge verdict score and test triage summary so consumers know it was a *verified* fix
+
+**2. ShareGPT RL trajectory** — `conversations` array in ShareGPT `from`/`value` format for Atropos GRPO / vLLM training:
+- Reward: `reward = max(0.0, judge_score − repairs_used × 0.25)`
+- Token efficiency: `token_efficiency_score = max(0.2, 1.0 − repairs_used × 0.2)`
+
+**Integration into the LangGraph loop:**
+- **`initialize`:** `recall_relevant_skills()` scans `.agent/skills/hermes-*/SKILL.md`, matches tokens from the issue title/description, and returns up to 2 relevant skills to prime the Architect's context window as `RECALLED HERMES SKILLS`.
+- **`synthesize_hermes_skill`:** after tests pass, writes SKILL.md (if persisting) and exports the ShareGPT trajectory with Atropos reward scoring.
+- **Closed loop:** future similar issues recall prior skills → architect generates correct patches faster → fewer repair loops → higher Hermes reward → lower inference cost.
+
+#### End-to-End Data Flow (one issue)
+
+```
+1. GitHub webhook arrives
+   │
+2. LangGraph "initialize"
+   ├─ Parse issue, sanitize input (prompt injection guardrail, ASI01)
+   ├─ Create git branch feature/AGENT-<n>-<slug>
+   ├─ Hermes.recall_relevant_skills() → prior SKILL.md playbooks for context
+   └─ Set up AgentState (token breaker, crew trace, etc.)
+   │
+3. LangGraph "propose_patches"  [CrewAI: arch-synthesizer / inherit]
+   ├─ PayloadPatchAgent.propose() calls LLM (gpt-4o)
+   ├─ Context: issue + recalled Hermes skills
+   └─ Output: PatchProposals + SHA-256 pin
+   │
+4. LangGraph "apply_patches"
+   ├─ Apply patches to sandbox files, snapshot originals
+   └─ Output: file_snapshots
+   │
+5. LangGraph "audit_patches"    [CrewAI: cross-model-judge / pro]
+   ├─ Static AST/secret policy gate (PolicyEngine)
+   ├─ CrossModelJudgeSubagent.evaluate_diff() → PASS/FAIL verdict + score
+   └─ Output: violations, judge_verdict
+   │
+6. LangGraph "run_tests"        [CrewAI: test-triager / flash]
+   ├─ Run pytest in sandbox
+   ├─ TestTriagerSubagent.classify_failure() → category + targets
+   └─ Output: test_result, triage_summary
+   │
+7. (if failed) → "repair_patches" [architect] → loop back to apply_patches (max 3 attempts)
+   (if rollback) → "rollback_patches" → restore snapshots → END
+   │
+8. LangGraph "synthesize_hermes_skill" [Hermes]
+   ├─ synthesize_skill() → SKILL.md (persisted if enabled)
+   ├─ export_rl_trajectory() → ShareGPT + Atropos reward
+   └─ Output: hermes_skill, hermes_trajectory
+   │
+9. LangGraph "finalize"
+   ├─ Build ApprovalCard (risk tier, HITL gate if high-risk files)
+   ├─ LangGraph interrupt() for human approval on high-risk
+   ├─ git commit + push + PR creation
+   └─ Output: final status, approval_card, pr_url
+```
+
+#### Approval & Human-in-the-Loop
+
+`finalize` builds an `ApprovalCard` with:
+- `risk_tier`: `low_risk` or `high_risk` (from `PolicyEngine.classify_autonomy_risk` on affected files)
+- `requires_human_approval`: true when high-risk and `SDLC_REQUIRE_HITL_HIGH_RISK=true`
+- `patch_sha256`: deterministic digest pinned so approval can't be swapped (ASI08/ASI09)
+- On high-risk: native LangGraph `interrupt()` pauses execution and surfaces the review payload to the PostgreSQL checkpoint; resume only on human approval
 
 ## 5. MCP & Auth
 
