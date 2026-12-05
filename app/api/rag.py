@@ -273,12 +273,6 @@ def validate_query_length(query: str, max_length: int = MAX_RAG_QUERY_LENGTH) ->
 
 
 @router.post("/query", response_model=RAGResponse)
-def validate_query_length(query: str, max_length: int = 2000) -> str:
-    query = query.strip()
-    if not query or len(query) > max_length:
-        raise ValueError("Query is empty or exceeds maximum length")
-    return query
-
 async def query_rag(
     request: RAGQueryRequest,
     user: UserIdentity = Depends(get_current_user),

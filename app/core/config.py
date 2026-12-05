@@ -1,5 +1,3 @@
-
-MAX_RAG_QUERY_LENGTH: int = 2000
 """
 app/core/config.py
 ------------------
@@ -112,9 +110,9 @@ class Settings(BaseSettings):
         default=None,
         description="Google Cloud OAuth 2.0 Client Secret (optional for PKCE)",
     )
-    GOOGLE_REDIRECT_URI: str = Field(
-        default="http://localhost:8501/",
-        description="Registered OAuth 2.0 redirect URI",
+    GOOGLE_REDIRECT_URI: Optional[str] = Field(
+        default=None,
+        description="Registered OAuth 2.0 redirect URI (must be configured via env; no insecure localhost default)",
     )
 
     # Autonomous SDLC Webhook
@@ -128,7 +126,7 @@ class Settings(BaseSettings):
         default="development",
         description="Environment name: development, staging, or production",
     )
-    HOST: str = Field(default="0.0.0.0", description="FastAPI host binding")
+    HOST: str = Field(default="127.0.0.1", description="FastAPI host binding")
     PORT: int = Field(default=8000, description="FastAPI port binding")
     OTEL_ENABLED: bool = Field(
         default=False,
