@@ -1,4 +1,4 @@
-""""
+"""
 app/api/rag.py
 --------------
 FastAPI router for the Zero-Trust RAG endpoint.
@@ -238,30 +238,6 @@ async def _record_tokens_safe(
 
 
 @router.post("/query", response_model=RAGResponse)
-def validate_query_length(query: str, max_length: int = 2000) -> str:
-    query = query.strip()
-    if not query or len(query) > max_length:
-        raise ValueError('Query is either empty or exceeds maximum length.')
-    return query
-
-def validate_query_length(query: str, max_length: int = 2000) -> str:
-    query = query.strip()
-    if not query or len(query) > max_length:
-        raise ValueError('Query is either empty or exceeds maximum length.')
-    return query
-
-def validate_query_length(query: str, max_length: int = 2000) -> str:
-    query = query.strip()
-    if not query or len(query) > max_length:
-        raise ValueError('Query is either empty or exceeds maximum length.')
-    return query
-
-def validate_query_length(query: str, max_length: int = 2000) -> str:
-    query = query.strip()
-    if not query or len(query) > max_length:
-        raise ValueError('Query is either empty or exceeds maximum length.')
-    return query
-
 async def query_rag(
     request: RAGQueryRequest,
     user: UserIdentity = Depends(get_current_user),

@@ -1267,7 +1267,7 @@ async def memory_list_threads(
 # Autonomous SDLC GitHub Webhook Endpoint (Policy: never_ask_approval)
 # ---------------------------------------------------------------------------
 
-SDLC_WEBHOOK_TIMEOUT = float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "180.0"))
+SDLC_WEBHOOK_TIMEOUT = float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0"))
 SDLC_TEST_TIMEOUT = float(os.getenv("SDLC_TEST_TIMEOUT_SECONDS", "30.0"))
 
 

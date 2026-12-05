@@ -1238,7 +1238,7 @@ class LangGraphSDLCWorkflow:
         self,
         sandbox_root: Optional[str] = None,
         test_command: Optional[str] = None,
-        max_repairs: int = 2,
+        max_repairs: int = 1,
         push: Optional[bool] = None,
         persist_hermes_skill: bool = False,
         test_timeout_seconds: float = 30.0,
@@ -1251,11 +1251,11 @@ class LangGraphSDLCWorkflow:
         self.parallel_verify_enabled = (
             parallel_verify
             if parallel_verify is not None
-            else os.getenv("SDLC_PARALLEL_VERIFY", "false").lower() == "true"
+            else os.getenv("SDLC_PARALLEL_VERIFY", "true").lower() == "true"
         )
         self.root = Path(sandbox_root or os.getenv("SDLC_SANDBOX_ROOT", os.getcwd())).resolve()
         self.test_command = test_command or os.getenv("SDLC_TEST_COMMAND", "python -m pytest -q")
-        self.max_repairs = max_repairs
+        self.max_repairs = int(os.getenv("SDLC_MAX_REPAIRS", str(max_repairs)))
         self.push = push
         self.persist_hermes_skill = (
             persist_hermes_skill
