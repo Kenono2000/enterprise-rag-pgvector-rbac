@@ -763,6 +763,36 @@ class DatabaseManager:
     # -----------------------------------------------------------------------
 
     @classmethod
+    async def _ensure_checkpoint_table(cls) -> None:
+        """
+        Idempotently create the `sdlc_workflow_checkpoints` table (and its lookup
+        index) so chat/workflow checkpoint persistence works even when the
+        standalone `migration/schema.sql` has not yet been applied against the
+        target database. Safe to call on every save/load — `CREATE TABLE IF NOT
+        EXISTS` is a no-op once the table exists.
+        """
+        pool = await cls.get_pool()
+        ddl = """
+            CREATE TABLE IF NOT EXISTS sdlc_workflow_checkpoints (
+                thread_id VARCHAR(255) NOT NULL,
+                checkpoint_ns VARCHAR(255) NOT NULL DEFAULT '',
+                checkpoint_id VARCHAR(255) NOT NULL,
+                parent_checkpoint_id VARCHAR(255),
+                checkpoint_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+                metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (thread_id, checkpoint_ns, checkpoint_id)
+            )
+        """
+        index_ddl = """
+            CREATE INDEX IF NOT EXISTS idx_sdlc_checkpoints_thread
+            ON sdlc_workflow_checkpoints (thread_id, created_at DESC)
+        """
+        async with pool.acquire() as conn:
+            await conn.execute(ddl)
+            await conn.execute(index_ddl)
+
+    @classmethod
     async def save_workflow_checkpoint(
         cls,
         thread_id: str,
@@ -776,6 +806,7 @@ class DatabaseManager:
         Persist a LangGraph SDLC workflow state checkpoint into `sdlc_workflow_checkpoints`
         so multi-worker instances can resume crashed or human-gated (HITL) workflows.
         """
+        await cls._ensure_checkpoint_table()
         pool = await cls.get_pool()
         payload_json = json.dumps(checkpoint_payload, default=str)
         meta_json = json.dumps(metadata or {}, default=str)
@@ -812,6 +843,7 @@ class DatabaseManager:
         Load the latest (or specific `checkpoint_id`) LangGraph workflow state checkpoint
         from `sdlc_workflow_checkpoints` for crash-resilient multi-worker resumption.
         """
+        await cls._ensure_checkpoint_table()
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
             if checkpoint_id:
@@ -860,6 +892,7 @@ class DatabaseManager:
         List chronological LangGraph workflow state checkpoints from `sdlc_workflow_checkpoints`
         for time-travel inspection and audit traceability.
         """
+        await cls._ensure_checkpoint_table()
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(

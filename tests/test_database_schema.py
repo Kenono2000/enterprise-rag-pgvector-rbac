@@ -331,6 +331,32 @@ async def test_database_manager_halfvec_and_workflow_checkpoints():
         assert loaded["metadata"]["status"] == "pending_approval"
 
 
+@pytest.mark.asyncio
+async def test_ensure_checkpoint_table_creates_table_idempotently():
+    """Verify _ensure_checkpoint_table emits CREATE TABLE IF NOT EXISTS + index DDL."""
+    mock_conn = AsyncMock()
+    mock_conn.execute.return_value = "CREATE TABLE"
+
+    class MockPoolAcquire:
+        async def __aenter__(self):
+            return mock_conn
+        async def __aexit__(self, exc_type, exc, tb):
+            pass
+
+    mock_pool = MagicMock()
+    mock_pool.acquire.return_value = MockPoolAcquire()
+
+    with patch.object(DatabaseManager, "get_pool", new_callable=AsyncMock, return_value=mock_pool):
+        await DatabaseManager._ensure_checkpoint_table()
+        await DatabaseManager._ensure_checkpoint_table()  # idempotent repeat
+
+    calls = [str(c.args[0]) for c in mock_conn.execute.call_args_list]
+    assert any("CREATE TABLE IF NOT EXISTS sdlc_workflow_checkpoints" in c for c in calls)
+    assert any("CREATE INDEX IF NOT EXISTS idx_sdlc_checkpoints_thread" in c for c in calls)
+    # Both invocations execute the same DDL; table creation is idempotent.
+    assert calls.count(calls[0]) >= 2
+
+
 def test_format_halfvec_nan_inf_sanitization():
     """Verify NaN and Infinity float values in input vectors serialize to safe '0.0' literals."""
     vector_with_anomalies = [0.5, float("nan"), float("inf"), float("-inf"), -0.25]

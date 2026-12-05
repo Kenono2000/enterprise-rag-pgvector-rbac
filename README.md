@@ -121,7 +121,7 @@ flowchart LR
 ```
 
 - **Ingestion:** de-duplicate with SHA-256, scan for poisoned content and secrets before embedding, and tag each chunk with provenance (`verified` or `quarantined`).
-- **Prompt injection defense:** detects hidden Unicode, encoded payloads, and delimiter escapes; untrusted text is wrapped in explicit `<<<UNTRUSTED_DATA>>>` markers.
+- **Prompt injection defense:** detects hidden Unicode, encoded payloads, and delimiter escapes; untrusted text is wrapped in explicit `<<<UNTRUSTED_DATA>>>` markers. Applied at ingestion to retrieved document chunks (quarantined/fenced) and at query time to the user's search request text before it reaches the LLM prompt.
 - **Grounding gate:** answers below a context-similarity threshold are refused and a `guardrail` event is sent to the client.
 
 ### 4.4 Agent Gateway and SDLC Loop
