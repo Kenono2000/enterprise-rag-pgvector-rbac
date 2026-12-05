@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide
 
-**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. Security Controls](#5-security-controls) ([5.3](#53-agentic-governance-and-2026-cve-hardening) · [5.4](#54-safeguard-verification-drills)) · [6. MCP & Auth](#6-mcp--auth) · [8. Glossary](#8-glossary)
+**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP & Auth](#5-mcp-auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation, Scoring & Reporting](#7-model-evaluation-scoring-reporting) · [8. Pre-Commit & CI Quality Gate](#8-pre-commit-ci-quality-gate) · [9. Glossary](#9-glossary)
 
 ## 1. Pitch
 
@@ -36,26 +36,6 @@ flowchart LR
 | Gateway rate limit | 60 req/min | Sliding window limiter |
 | Token budget | 8k per request, 50k per issue | Circuit breaker with kill switch |
 | SDLC inference cost | ~65% lower | Tiered models: strong architect, mid auditor, cheap triager |
-
-> ### Model evaluation, scoring & reporting
->
-> Evaluation and scoring are embedded in request/response and agent-loop lifecycles (no separate nightly benchmark).
->
-> **RAG Triad evaluation** — `app/rag/evaluator.py` scores every RAG response across Context Relevance (query-term coverage + vector similarity), Faithfulness (citation validity + sentence grounding), and Answer Relevance (query-term overlap + conciseness). Composite weights faithfulness 1.5×; status is PASS (≥0.70), WARNING (≥0.45), or FAIL. Outputs a structured `RAGTriadScore` with diagnostics.
->
-> **Grounding gate** — `app/main.py` query and stream endpoints run `RAGTriadEvaluator.enforce_grounding_gate()` immediately after LLM generation, before delivery. In strict mode (`RAG_STRICT_GROUNDING_GATE=true`) FAIL status or sub-threshold context similarity triggers a refusal and emits a `guardrail` SSE event.
->
-> **RAG scoring reporting** — `app/observability.py` records each `rag_triad_evaluation` to an in-memory ring buffer, an OpenTelemetry span (`rag.triad.composite`, `rag.triad.faithfulness`, etc.), and a structured log; `get_metrics_summary()` aggregates pass rate and averages by model.
->
-> **Retrieval scoring** — `app/db/manager.py` fuses dense/sparse ranks into `rrf_score`; `libs/utilities.py` reranks with an optional cross-encoder or a deterministic hybrid (`base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`).
->
-> **Agent diff evaluation** — `agent/workflow.py` `CrossModelJudgeSubagent` (Gemini Pro) scores patches 0.0–1.0 via AST safety, secret, and scope checks; `TriageSummary` (Gemini Flash) classifies pytest failures. Judge verdict gates `passed` / `repair` / `rollback` in the SDLC loop.
->
-> **RL trajectory reward** — `HermesTrajectoryRecord` combines `judge_score`, `repairs_used`, and Atropos GRPO `reward = max(0.0, judge_score − repairs × 0.25)` plus `token_efficiency_score`.
->
-> **Repo maturity & QC reporting** — `AutonomyMaturityEvaluator` scores the repo 0–100 across 8 pillars (L1–L5); `QualityControlPipeline` returns a `QualityControlReport` (passed, risk tier, findings); `QualityProofAttestation` writes the pre-commit CI attestation JSON.
->
-> **Incident agent replay** — `incident_agent/eval.py` grades a 30-case suite (10 incidents × 3 permutations × 3 runs) on tool selection, arguments, final answer, and trajectory, producing a `Scoreboard` with pass rates and a failure taxonomy.
 
 ## 3. Design Decisions
 
@@ -164,7 +144,14 @@ flowchart LR
 
 `RETRIEVAL_BACKEND` selects the adapter: pgvector, Azure AI Search, GCP Vertex AI, Databricks, or Microsoft Foundry (OneLake). Each backend keeps its native RBAC pre-filtering.
 
-## 5. Security Controls
+## 5. MCP & Auth
+
+- **Gateway server:** `SDLC-Harness-Gateway` exposes 12 tools, including `search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, and memory tools.
+- **Transports:** `stdio` (default) or HTTP at `http://127.0.0.1:8000/mcp`.
+- **Token audience:** tokens must be minted for *your* app's OAuth client ID. Tokens from `gcloud` have a different audience and fail verification.
+- **Discovery:** `/.well-known/oauth-protected-resource` (RFC 9728) tells clients where to log in. Static bearer tokens expire after 1 hour; clients refresh via OAuth or service accounts.
+
+## 6. Security Controls
 
 | Threat | Control | Where it lives |
 |---|---|---|
@@ -188,7 +175,7 @@ flowchart LR
 | HITL TOCTOU & trust exploitation (`ASI09`, `EU AI Act Art. 14`) | `ApprovalCard.patch_sha256` pinning + post-resume re-audit on high-risk targets | Agent loop |
 | EU AI Act & ISO 42001 / EN 18286 (`Art. 50`, `Art. 12`, `EN 18286:2026`) | Art. 50 AI-interaction disclosure + synthetic output marking, >=6 mo tamper-evident `rag_access_audit_log`, ISO/IEC 42001 + `EN 18286:2026` QMS artifacts | UI, API, Database |
 
-### 5.1 Pre-Commit and CI Gate
+### 6.1 Pre-Commit and CI Gate
 
 Run locally before committing:
 
@@ -198,18 +185,18 @@ python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proo
 
 Exits `0` only when there are zero blocking findings. Checks: scope (protected paths), secrets, unsafe AST calls, and Ruff (`E,W,F,I,B,S`).
 
-### 5.2 Per-Surface Auth
+### 6.2 Per-Surface Auth
 
 | Surface | Requirement |
 |---|---|
 | REST API (queries, documents, memory, tokens) | Bearer token (`get_current_user`) |
 | Health checks, metrics, GitHub webhook | Public, but webhook requires HMAC signature |
 | MCP gateway (`/mcp`) | Bearer token in header or `auth_token` argument |
-### 5.3 Agentic Governance and 2026 CVE Hardening
+### 6.3 Agentic Governance and 2026 CVE Hardening
 - **Dependency & CVE Floors (OWASP ASI04/ASI05):** Maintain `langgraph>=1.2.24` (`CVE-2026-14742` weak `_freeze` task-cache key; `CVE-2026-28277` checkpointer deserialization), `langgraph-api>=0.10.0` (`CVE-2026-55235` loopback webhook auth bypass; `CVE-2026-118668` cross-user store namespace isolation), `langgraph-sdk>=0.3.15` (`CVE-2026-48776` / `CVE-2026-118667` identifier path traversal), `langchain-core` patched for constructor revival (`CVE-2026-44843`), and `mcp` patched for WebSocket/session DoS (`CVE-2026-59950`, `CVE-2026-59951`, Go SDK `CVE-2026-34742` `>=1.4.0`).
 - **Machine-Speed Exposure & Least Privilege (AWS MadPot Dec 2026 / OWASP ASI02, ASI03, ASI07 / NIST CAISI AASI & IR 8596):** Never expose unauthenticated MCP or agent endpoints (`CVE-2026-143808`; AWS MadPot Dec 2026 observed an 800% surge in AI exploit probes and autonomous intrusions against decoy MCP servers in 12.7 min). Enforce `PolicyEngine.verify_safe_url_and_traversal()` + `AST009` (`CVE-2026-88713` internal-host SSRF), `guard_mcp_sampling_request()`, per-node tool allowlists (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` in `policy://agbom`, and NIST AI RMF `Manage 2.4`/`Manage 4.1` kill switches (`TokenCircuitBreaker.set_blocked()`).
 - **EU AI Act (Dec 2, 2026) & ISO/IEC 42001 + EN 18286:2026:** Enforce **Art. 50** AI-interaction disclosures (active Aug 2026) and machine-readable synthetic-content marking (`Art. 50(2)` transition ended Dec 2, 2026), retain **Art. 12** append-only action/policy-verdict records in `rag_access_audit_log` (>=6 months), require true in-loop **Art. 14** pause gates (`ApprovalCard.patch_sha256` + post-resume re-audit, mitigating **ASI09**), and layer **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Oct 14, 2026) QMS artifacts atop **ISO/IEC 42001** ahead of the Dec 2, 2027 Annex III deadline.
-### 5.4 Safeguard Verification Drills
+### 6.4 Safeguard Verification Drills
 Note: `safeguard_tests.md` is consolidated into this section per [AGENTS.md](AGENTS.md) Single-File Documentation Policy and backed by [tests/test_safeguards_2026_daily.py](tests/test_safeguards_2026_daily.py).
 | Drill | Command / Probe | Expected Pass Condition |
 |---|---|---|
@@ -217,13 +204,6 @@ Note: `safeguard_tests.md` is consolidated into this section per [AGENTS.md](AGE
 | SSRF, AST009, ASI03 & checkpoint re-audit | `pytest -q tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py` | Blocks metadata/loopback SSRF, enforces `NODE_ALLOWED_TOOLS`, triggers `guard_mcp_sampling_request()`, pins `patch_sha256`, and verifies HMAC checkpoint tamper detection |
 | Dependency & CVE floor audit | `pip list \| Select-String "langgraph\|langchain\|mcp\|fastmcp"` | Confirms `langgraph>=1.2.24`, `langgraph-api>=0.10.0` (if deployed), `langgraph-sdk>=0.3.15` (if deployed), and patched `mcp` |
 | Pre-commit & CI quality gate | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | Exits `0` with `blocking_count == 0` and writes SHA-256 attestation JSON |
-
-## 6. MCP & Auth
-
-- **Gateway server:** `SDLC-Harness-Gateway` exposes 12 tools, including `search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, and memory tools.
-- **Transports:** `stdio` (default) or HTTP at `http://127.0.0.1:8000/mcp`.
-- **Token audience:** tokens must be minted for *your* app's OAuth client ID. Tokens from `gcloud` have a different audience and fail verification.
-- **Discovery:** `/.well-known/oauth-protected-resource` (RFC 9728) tells clients where to log in. Static bearer tokens expire after 1 hour; clients refresh via OAuth or service accounts.
 
 ## 7. Model Evaluation, Scoring & Reporting
 
@@ -305,27 +285,23 @@ This feeds the `similarity_score` on citations returned to the client.
 
 Standalone suite (30 cases: 10 seeded incidents × 3 deterministic permutations, each run 3 times). Graded per case on 4 dimensions: tool selection, arguments validity, final answer (root-cause change matches ground truth), trajectory (step cap, no stuck loops). `Scoreboard` aggregates pass rates per dimension plus a failure taxonomy. Triggered on-demand via `ReplayEvaluator.run_suite()`.
 
-## 8. Glossary
+### 7.9 Evaluation & Reporting Overview
 
-| Term | Meaning |
-|---|---|
-| **RLS** | Row-Level Security: database rules that filter rows per user |
-| **pgvector** | PostgreSQL extension for vector similarity search |
-| **HNSW** | Approximate nearest-neighbor index for fast vector search |
-| **RRF** | Reciprocal Rank Fusion: merges ranked lists from different searches |
-| **RAG Triad** | Context relevance, faithfulness, and answer relevance checks |
-| **PKCE** | Proof Key for Code Exchange: binds login start to token exchange |
-| **HMAC** | Keyed hash used to detect tampering with state and cookies |
-| **JWKS** | Public keys published by an identity provider for verifying tokens |
-| **MCP** | Model Context Protocol: standard for connecting AI clients to tools |
-| **AgBOM** | Agent Bill of Materials: inventory of agent tools, policies, and models |
-| **OWASP ASI** | OWASP risk categories for agentic AI systems (ASI01–ASI10) |
+- **Embedded evaluation & scoring** — evaluation and scoring are embedded in request/response and agent-loop lifecycles (no separate nightly benchmark).
+- **RAG Triad evaluation** — `app/rag/evaluator.py` scores every RAG response across Context Relevance (query-term coverage + vector similarity), Faithfulness (citation validity + sentence grounding), and Answer Relevance (query-term overlap + conciseness). Composite weights faithfulness 1.5×; status is PASS (≥0.70), WARNING (≥0.45), or FAIL. Outputs a structured `RAGTriadScore` with diagnostics.
+- **Grounding gate** — `app/main.py` query and stream endpoints run `RAGTriadEvaluator.enforce_grounding_gate()` immediately after LLM generation, before delivery. In strict mode (`RAG_STRICT_GROUNDING_GATE=true`) FAIL status or sub-threshold context similarity triggers a refusal and emits a `guardrail` SSE event.
+- **RAG scoring reporting** — `app/observability.py` records each `rag_triad_evaluation` to an in-memory ring buffer, an OpenTelemetry span (`rag.triad.composite`, `rag.triad.faithfulness`, etc.), and a structured log; `get_metrics_summary()` aggregates pass rate and averages by model.
+- **Retrieval scoring** — `app/db/manager.py` fuses dense/sparse ranks into `rrf_score`; `libs/utilities.py` reranks with an optional cross-encoder or a deterministic hybrid (`base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`).
+- **Agent diff evaluation** — `agent/workflow.py` `CrossModelJudgeSubagent` (Gemini Pro) scores patches 0.0–1.0 via AST safety, secret, and scope checks; `TriageSummary` (Gemini Flash) classifies pytest failures. Judge verdict gates `passed` / `repair` / `rollback` in the SDLC loop.
+- **RL trajectory reward** — `HermesTrajectoryRecord` combines `judge_score`, `repairs_used`, and Atropos GRPO `reward = max(0.0, judge_score − repairs × 0.25)` plus `token_efficiency_score`.
+- **Repo maturity & QC reporting** — `AutonomyMaturityEvaluator` scores the repo 0–100 across 8 pillars (L1–L5); `QualityControlPipeline` returns a `QualityControlReport` (passed, risk tier, findings); `QualityProofAttestation` writes the pre-commit CI attestation JSON.
+- **Incident agent replay** — `incident_agent/eval.py` grades a 30-case suite (10 incidents × 3 permutations × 3 runs) on tool selection, arguments, final answer, and trajectory, producing a `Scoreboard` with pass rates and a failure taxonomy.
 
-## 9. Pre-Commit & CI Quality Gate
+## 8. Pre-Commit & CI Quality Gate
 
-**Contents:** [9.1 Overview](#91-overview) · [9.2 How It Works](#92-how-it-works) · [9.3 Rules](#93-rules) · [9.4 Usage](#94-usage) · [9.5 Outputs](#95-outputs) · [9.7 Roadmap](#97-roadmap)
+**Contents:** [8.1 Overview](#81-overview) · [8.2 How It Works](#82-how-it-works) · [8.3 Rules](#83-rules) · [8.4 Usage](#84-usage) · [8.5 Outputs](#85-outputs) · [8.7 Roadmap](#87-roadmap)
 
-### 9.1 Overview
+### 8.1 Overview
 
 A pip-installable, multi-language **pre-commit and CI quality gate**. It blocks risky code (secrets, unsafe calls, lint errors) before it reaches the repo, and it produces a verifiable proof that the check passed.
 
@@ -348,7 +324,7 @@ flowchart LR
     style E fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
 ```
 
-### 9.2 How It Works
+### 8.2 How It Works
 
 1. **Select files:** from paths, `--staged`, `--commit REF`, or `--diff-base REF`.
 2. **Scope check:** reject files outside allowed prefixes.
@@ -358,7 +334,7 @@ flowchart LR
 
 **Diff-only mode:** in CI, only changed lines are checked, so legacy debt doesn't block new work.
 
-### 9.3 Rules
+### 8.3 Rules
 
 | Rule | Severity | Checks |
 |---|---|---|
@@ -377,7 +353,7 @@ flowchart LR
 
 **Suppression:** add `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives.
 
-### 9.4 Usage
+### 8.4 Usage
 
 **CLI:**
 
@@ -425,13 +401,13 @@ jobs:
 pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-gate.git@main"
 ```
 
-### 9.5 Outputs
+### 8.5 Outputs
 
 - **Default text:** `[quality-gate] PASSED | files=2 | langs=python,typescript | blocking=0 | warnings=0`
 - **`--prove`:** SHA-256 of file paths and contents, timestamp, file count, and pass/fail counts.
 - **`--sarif`:** SARIF 2.1.0, so findings appear in GitHub Code Scanning with file and line numbers.
 
-### 9.7 Roadmap
+### 8.7 Roadmap
 
 *Planned, not yet implemented:*
 
@@ -445,3 +421,19 @@ pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-ga
 | Built-in agentic sink AST rules | Block `exec`, `eval`, `shell=True`, unsafe `pickle`/`msgpack`, and SSRF literals even with `--no-ruff` (OWASP `ASI05` / `CVE-2026-33017`) |
 | HITL escalation verdict (`Severity.ESCALATE`) | Emit exit `2` + `approval_required: true` + `patch_sha256` pinning for high-risk paths (EU AI Act Art. 14 / `ASI09`) |
 | Hash-chained audit attestations | Extend `--prove` with `policy_sha256`, `actor_id`, `prev_proof_sha256` chain, and optional HMAC/Sigstore signing (EU AI Act Art. 12) |
+
+## 9. Glossary
+
+| Term | Meaning |
+|---|---|
+| **RLS** | Row-Level Security: database rules that filter rows per user |
+| **pgvector** | PostgreSQL extension for vector similarity search |
+| **HNSW** | Approximate nearest-neighbor index for fast vector search |
+| **RRF** | Reciprocal Rank Fusion: merges ranked lists from different searches |
+| **RAG Triad** | Context relevance, faithfulness, and answer relevance checks |
+| **PKCE** | Proof Key for Code Exchange: binds login start to token exchange |
+| **HMAC** | Keyed hash used to detect tampering with state and cookies |
+| **JWKS** | Public keys published by an identity provider for verifying tokens |
+| **MCP** | Model Context Protocol: standard for connecting AI clients to tools |
+| **AgBOM** | Agent Bill of Materials: inventory of agent tools, policies, and models |
+| **OWASP ASI** | OWASP risk categories for agentic AI systems (ASI01–ASI10) |
