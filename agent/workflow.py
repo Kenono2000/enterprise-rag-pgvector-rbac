@@ -420,8 +420,16 @@ class CrossModelJudgeSubagent:
                 findings.append(f"blocking: [{patch.file_path}] Empty patch content detected.")
                 penalty += 0.5
 
+            gate_content = effective_content or ""
+            if patch.search is not None and Path(patch.file_path).exists():
+                disk_content = Path(patch.file_path).read_text(encoding="utf-8")
+                if patch.search in disk_content:
+                    gate_content = disk_content.replace(patch.search, patch.replace or "", 1)
+                else:
+                    gate_content = disk_content
+
             gate = await PolicyEngine.evaluate_patch(
-                patch.file_path, effective_content or "", [], requirements or "diff-audit"
+                patch.file_path, gate_content, [], requirements or "diff-audit"
             )
             if not gate.passed:
                 for violation in gate.violations:
