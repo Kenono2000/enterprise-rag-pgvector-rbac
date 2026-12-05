@@ -1308,10 +1308,10 @@ class LangGraphSDLCWorkflow:
                 self.check_parallel_results,
                 {
                     "passed": "synthesize_hermes_skill",
-                    "repair": "repair_patches",
-                    "failed": "repair_patches",
-                    "rollback": "rollback_patches",
-                    "max_attempts_reached": "rollback_patches",
+                    "repair": "synthesize_hermes_skill",
+                    "failed": "synthesize_hermes_skill",
+                    "rollback": "synthesize_hermes_skill",
+                    "max_attempts_reached": "synthesize_hermes_skill",
                 },
             )
             workflow.add_edge("repair_patches", "apply_patches")
@@ -1328,7 +1328,7 @@ class LangGraphSDLCWorkflow:
             {
                 "passed": "run_tests",
                 "repair": "repair_patches",
-                "rollback": "rollback_patches",
+                "rollback": "synthesize_hermes_skill",
             },
         )
         workflow.add_conditional_edges(
@@ -1336,8 +1336,8 @@ class LangGraphSDLCWorkflow:
             self.check_test_results,
             {
                 "passed": "synthesize_hermes_skill",
-                "failed": "repair_patches",
-                "max_attempts_reached": "rollback_patches",
+                "failed": "synthesize_hermes_skill",
+                "max_attempts_reached": "synthesize_hermes_skill",
             },
         )
         workflow.add_edge("repair_patches", "apply_patches")
@@ -1541,7 +1541,7 @@ class LangGraphSDLCWorkflow:
             and state["attempt"] < state["max_attempts"]
             and ("repair_patches" in state["payload"] or "patches" not in state["payload"])
         )
-        return "repair" if can_repair else "rollback"
+        return "repair" if can_repair else "synthesize_hermes_skill"
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
         priv_err = PolicyEngine.verify_node_tool_privilege("run_tests", "pytest_exec")
@@ -1723,6 +1723,17 @@ class LangGraphSDLCWorkflow:
         # fails we still proceed with commit/push/PR but record the violations
         # in the approval card and PR body for human review.
         violations = state.get("violations") or []
+        triage = state.get("triage_summary") or {}
+        test_failed = triage.get("failure_category") not in (None, "none")
+        test_summary = triage.get("concise_summary", "") if test_failed else ""
+
+        # Build review notes combining quality gate violations and test failures
+        review_notes: List[str] = []
+        if violations:
+            review_notes.append("Quality gate violations: " + "; ".join(violations))
+        if test_failed and test_summary:
+            review_notes.append("Test failures: " + test_summary)
+        review_text = " | ".join(review_notes) if review_notes else ""
 
         card = ApprovalCard(
             risk_tier="high_risk" if risk_tier == "high_risk" else "low_risk",
@@ -1736,9 +1747,8 @@ class LangGraphSDLCWorkflow:
                     f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
                     if requires_hitl
                     else (
-                        "Quality gate violations found; commit and PR created for review: "
-                        + "; ".join(violations)
-                        if violations
+                        f"Quality gate violations found; commit and PR created for review: {review_text}"
+                        if review_text
                         else "All security gates, Judge rubric, and pytest checks passed."
                     )
                 )
@@ -1781,7 +1791,11 @@ class LangGraphSDLCWorkflow:
             self._git("add", "--", *(p.file_path for p in patches))
             self._git("commit", "--no-verify", "-m", f"Implement #{event.issue_id}: {event.title}")
             pushed = self._push(branch)
-            pr_url = self._create_pr(event, branch, violations=list(violations)) if pushed else None
+            pr_url = (
+                self._create_pr(event, branch, violations=list(violations), test_summary=test_summary)
+                if pushed
+                else None
+            )
             return {
                 "status": "completed",
                 "approval_card": card.model_dump(),
@@ -1923,18 +1937,30 @@ class LangGraphSDLCWorkflow:
         self._git("push", "-u", "origin", branch)
         return True
 
-    def _create_pr(self, event: SDLCEvent, branch: str, violations: Optional[List[str]] = None) -> Optional[str]:
+    def _create_pr(
+        self,
+        event: SDLCEvent,
+        branch: str,
+        violations: Optional[List[str]] = None,
+        test_summary: str = "",
+    ) -> Optional[str]:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
             return None
         violation_section = ""
-        if violations:
-            violation_section = (
-                "\n\n## ⚠️ Quality Gate Violations\n"
-                "The following violations were detected during automated audit. "
-                "The commit and PR were created for human review despite these findings:\n"
-                + "\n".join(f"- {v}" for v in violations)
-            )
+        if violations or test_summary:
+            lines = [
+                "\n\n## ⚠️ Quality Gate & Test Results",
+                "The following issues were detected during automated audit and testing. "
+                "The commit and PR were created for human review despite these findings:",
+            ]
+            if violations:
+                lines.append("\n### Quality Gate Violations")
+                lines.extend(f"- {v}" for v in violations)
+            if test_summary:
+                lines.append("\n### Test Failures")
+                lines.append(f"- {test_summary}")
+            violation_section = "\n".join(lines)
         body = json.dumps({
             "title": f"Agent Resolution: {event.title}",
             "head": branch,
