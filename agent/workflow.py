@@ -966,6 +966,7 @@ class AgentState(TypedDict):
     error: Optional[str]
     pr_url: Optional[str]
     pushed: bool
+    git_error: Optional[str]
 
 
 # ---------------------------------------------------------------------------
@@ -1789,6 +1790,21 @@ class LangGraphSDLCWorkflow:
 
         try:
             self._git("add", "--", *(p.file_path for p in patches))
+            diff_check = subprocess.run(
+                ["git", "diff", "--cached", "--quiet"],  # noqa: S603, S607
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if diff_check.returncode == 0:
+                return {
+                    "status": "completed",
+                    "approval_card": card.model_dump(),
+                    "pushed": False,
+                    "pr_url": None,
+                    "git_error": "No file changes were applied by the patches (nothing to commit).",
+                }
             self._git("commit", "--no-verify", "-m", f"Implement #{event.issue_id}: {event.title}")
             pushed = self._push(branch)
             pr_url = (
@@ -1801,6 +1817,7 @@ class LangGraphSDLCWorkflow:
                 "approval_card": card.model_dump(),
                 "pushed": pushed,
                 "pr_url": pr_url,
+                "git_error": None,
             }
         except Exception as exc:
             logger.warning("Finalization git operations failed: %s", exc)
@@ -1809,6 +1826,7 @@ class LangGraphSDLCWorkflow:
                 "approval_card": card.model_dump(),
                 "pushed": False,
                 "pr_url": None,
+                "git_error": str(exc),
             }
 
     # -----------------------------------------------------------------------
@@ -1822,7 +1840,8 @@ class LangGraphSDLCWorkflow:
     def _git(self, *args: str) -> str:
         res = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=False)  # noqa: S603, S607
         if res.returncode != 0:
-            raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
+            err = res.stderr.strip() or res.stdout.strip()
+            raise RuntimeError(f"git {' '.join(args)} failed: {err}")
         return res.stdout.strip()
 
     def _apply_patches_logic(
@@ -2009,6 +2028,7 @@ class LangGraphSDLCWorkflow:
             "error": None,
             "pr_url": None,
             "pushed": False,
+            "git_error": None,
         }
 
         final_state = await self.workflow.ainvoke(initial_state, config=config)
@@ -2071,6 +2091,7 @@ class LangGraphSDLCWorkflow:
             },
             "pushed": final_state.get("pushed", False),
             "pull_request_url": final_state.get("pr_url"),
+            "git_error": final_state.get("git_error"),
         }
 
     async def resume_from_checkpoint(
