@@ -9,6 +9,7 @@ Autonomous SDLC Agent workflow uniting three agentic paradigms:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import os
@@ -2008,9 +2009,9 @@ class LangGraphSDLCWorkflow:
         # Clear any stale checkpoint for this thread_id so re-running the same issue_id starts fresh.
         try:
             if hasattr(self.checkpointer, "adelete_thread"):
-                await self.checkpointer.adelete_thread(thread_id)
+                await asyncio.wait_for(self.checkpointer.adelete_thread(thread_id), timeout=5.0)
             elif hasattr(self.checkpointer, "delete_thread"):
-                self.checkpointer.delete_thread(thread_id)
+                await asyncio.wait_for(asyncio.to_thread(self.checkpointer.delete_thread, thread_id), timeout=5.0)
         except Exception as exc:
             logger.debug("Could not clear prior checkpoint for %s: %s", thread_id, exc)
 
