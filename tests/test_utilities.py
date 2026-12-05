@@ -1,11 +1,27 @@
-import tempfile
-from pathlib import Path
+
+from app.api.rag import validate_query_length
+import pytest
+
+def test_validate_query_length_trims_and_enforces_limit():
+    # Test trimming
+    assert validate_query_length('  test  ') == 'test'
+    
+    # Test empty query
+    with pytest.raises(ValueError):
+        validate_query_length('   ')
+    
+    # Test oversized query
+    oversized_query = 'a' * 2001
+    with pytest.raises(ValueError):
+        validate_query_length(oversized_query)
 from unittest.mock import MagicMock, patch
 
 import docx
 import pytest
 from langchain_core.documents import Document
 
+from app.api.rag import validate_query_length
+from app.core.config import MAX_RAG_QUERY_LENGTH
 from libs.utilities import (
     build_contextual_chunk_header,
     get_documents,
@@ -42,7 +58,9 @@ def test_get_documents_docx_with_docx2txt_loader(tmp_path):
     doc_path = tmp_path / "mocked.docx"
     doc_path.write_text("dummy")
 
-    mock_doc = Document(page_content="Mocked docx2txt content", metadata={"source": str(doc_path)})
+    mock_doc = Document(
+        page_content="Mocked docx2txt content", metadata={"source": str(doc_path)}
+    )
     with patch("libs.utilities.Docx2txtLoader") as mock_loader_cls:
         instance = MagicMock()
         instance.load.return_value = [mock_doc]
@@ -84,7 +102,9 @@ def test_compute_file_hash_deterministic(tmp_path):
     from libs.utilities import compute_file_hash
 
     test_file = tmp_path / "test_doc.md"
-    content = b"# Architecture Blueprint\nContent for cryptographic de-duplication testing."
+    content = (
+        b"# Architecture Blueprint\nContent for cryptographic de-duplication testing."
+    )
     test_file.write_bytes(content)
 
     expected_hash = hashlib.sha256(content).hexdigest()
@@ -103,7 +123,7 @@ def test_split_chunks_attaches_semantic_metadata(tmp_path):
             "| Value A  | Value B  |\n\n"
             "Additional details about security architecture."
         ),
-        metadata={"source": "docs/architecture.md", "page": 2}
+        metadata={"source": "docs/architecture.md", "page": 2},
     )
 
     chunks = split_chunks([doc], chunk_size=50, chunk_overlap=10)
@@ -150,23 +170,33 @@ def test_contextual_chunk_headers_elevate_context_precision():
             "document_id": c.metadata["document_id"],
             "title": c.metadata["document_id"],
             "content": c.page_content,
-            "similarity": 0.92 if "q3_2026_audit" in c.metadata["document_id"] else 0.70,
+            "similarity": 0.92
+            if "q3_2026_audit" in c.metadata["document_id"]
+            else 0.70,
             "rrf_score": 0.03,
         }
         for c in chunks
     ]
-    ranked = rerank_candidates("Q3 2026 Enterprise Revenue operating margins", candidates, top_k=2)
+    ranked = rerank_candidates(
+        "Q3 2026 Enterprise Revenue operating margins", candidates, top_k=2
+    )
     assert ranked[0]["document_id"] == "q3_2026_audit"
     assert "Summary: Q3 2026 Enterprise Revenue Audit" in ranked[0]["content"]
 
-    header = build_contextual_chunk_header("FIN-2026-001", "Executive Q3 Financial Audit", "Margin Breakdown")
-    assert header == "[Document Context: FIN-2026-001 | Section: Margin Breakdown | Summary: Executive Q3 Financial Audit]"
+    header = build_contextual_chunk_header(
+        "FIN-2026-001", "Executive Q3 Financial Audit", "Margin Breakdown"
+    )
+    assert (
+        header
+        == "[Document Context: FIN-2026-001 | Section: Margin Breakdown | Summary: Executive Q3 Financial Audit]"
+    )
     assert len(summarize_document_context("# Title\nBody text.", max_chars=80)) > 5
 
 
 def test_quantize_to_halfvec_compaction():
     """Verify 16-bit halfvec quantization truncates to 1536-d, L2-normalizes, and casts to float16."""
     import math
+
     raw_3072 = [0.123456789] * 3072
     half_vec = quantize_to_halfvec(raw_3072, target_dim=1536)
     assert len(half_vec) == 1536
@@ -189,7 +219,7 @@ def test_embed_chunks_with_retry():
             err = openai.RateLimitError(
                 message="Rate limit exceeded",
                 response=MagicMock(status_code=429, headers={}),
-                body=None
+                body=None,
             )
             raise err
         return [[0.1] * 1536 for _ in batch]
@@ -202,3 +232,30 @@ def test_embed_chunks_with_retry():
     assert len(embeddings) == 3
     assert all(len(emb) == 1536 for emb in embeddings)
     assert call_count >= 2
+
+
+def test_validate_query_length_trims_and_enforces_limit():
+    """validate_query_length trims whitespace and raises ValueError on empty/oversized input."""
+    # Trims surrounding whitespace
+    assert validate_query_length("  hello world  ") == "hello world"
+
+    # Default cap (MAX_RAG_QUERY_LENGTH = 2000) is enforced
+    long_query = "x" * (MAX_RAG_QUERY_LENGTH + 1)
+    with pytest.raises(ValueError, match="exceeds maximum length"):
+        validate_query_length(long_query)
+
+    # Exactly at the limit is allowed
+    assert (
+        len(validate_query_length("y" * MAX_RAG_QUERY_LENGTH)) == MAX_RAG_QUERY_LENGTH
+    )
+
+    # Empty or whitespace-only input raises ValueError
+    with pytest.raises(ValueError, match="must not be empty"):
+        validate_query_length("")
+    with pytest.raises(ValueError, match="must not be empty"):
+        validate_query_length("   \t\n")
+
+    # Custom max_length is honored
+    with pytest.raises(ValueError, match="exceeds maximum length"):
+        validate_query_length("too long", max_length=5)
+    assert validate_query_length("ok", max_length=5) == "ok"

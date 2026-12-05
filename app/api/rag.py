@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.jwks import verify_google_token
 from app.auth.role_mapper import extract_roles
+from app.core.config import MAX_RAG_QUERY_LENGTH
 from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
 from app.db.manager import DatabaseManager
 from app.observability import tracer
@@ -70,7 +71,9 @@ class Citation(BaseModel):
 class RAGQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    question: str = Field(..., json_schema_extra={"example": "What is my life purpose in God's eyes?"})
+    question: str = Field(
+        ..., json_schema_extra={"example": "What is my life purpose in God's eyes?"}
+    )
     search_mode: str = Field(default="hybrid", pattern="^(hybrid|vector)$")
 
 
@@ -151,7 +154,8 @@ async def _retrieve_and_build_prompt(
     from agent.quality_control import PromptInjectionSanitizer
 
     ast_violations = [
-        v for v in PolicyEngine.verify_ast(request.question)
+        v
+        for v in PolicyEngine.verify_ast(request.question)
         if not v.startswith("Syntax error in code:")
     ]
     if ast_violations:
@@ -167,11 +171,18 @@ async def _retrieve_and_build_prompt(
         )
     est_tokens = max(len(request.question.split()), (len(request.question) + 3) // 4)
     try:
-        allowed, cur_tok, max_tok, enforce, err_reason = await DatabaseManager.check_token_limit(caller_key, est_tokens)
+        (
+            allowed,
+            cur_tok,
+            max_tok,
+            enforce,
+            err_reason,
+        ) = await DatabaseManager.check_token_limit(caller_key, est_tokens)
         if not allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=err_reason or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                detail=err_reason
+                or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
             )
     except HTTPException:
         raise
@@ -188,7 +199,9 @@ async def _retrieve_and_build_prompt(
 
     query_vector = await generate_embedding(request.question)
     if request.search_mode == "hybrid":
-        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+        rows = await DatabaseManager.hybrid_search(
+            request.question, query_vector, user.roles
+        )
     else:
         rows = await DatabaseManager.secure_search(query_vector, user.roles)
 
@@ -199,7 +212,9 @@ async def _retrieve_and_build_prompt(
         Citation(
             document_id=r["document_id"],
             title=r["title"],
-            similarity_score=round(float(r.get("similarity", r.get("rrf_score", 0.0))), 3),
+            similarity_score=round(
+                float(r.get("similarity", r.get("rrf_score", 0.0))), 3
+            ),
         )
         for r in rows
     ]
@@ -234,10 +249,36 @@ async def _record_tokens_safe(
             metadata={"citations_count": citations_count, "search_mode": search_mode},
         )
     except Exception as exc:
-        logger.debug("Token consumption recording deferred in %s: %s", operation_type, exc)
+        logger.debug(
+            "Token consumption recording deferred in %s: %s", operation_type, exc
+        )
+
+
+def validate_query_length(query: str, max_length: int = MAX_RAG_QUERY_LENGTH) -> str:
+    """
+    Strip surrounding whitespace from a RAG query and enforce a length cap.
+
+    Returns the trimmed query, or raises ``ValueError`` when the query is empty
+    after trimming or exceeds ``max_length`` characters.
+    """
+    trimmed = query.strip()
+    if not trimmed:
+        raise ValueError("Query must not be empty.")
+    if len(trimmed) > max_length:
+        raise ValueError(
+            f"Query exceeds maximum length of {max_length} characters "
+            f"(got {len(trimmed)})."
+        )
+    return trimmed
 
 
 @router.post("/query", response_model=RAGResponse)
+def validate_query_length(query: str, max_length: int = 2000) -> str:
+    query = query.strip()
+    if not query or len(query) > max_length:
+        raise ValueError("Query is empty or exceeds maximum length")
+    return query
+
 async def query_rag(
     request: RAGQueryRequest,
     user: UserIdentity = Depends(get_current_user),
@@ -248,7 +289,14 @@ async def query_rag(
     The caller's roles (extracted from the verified Google ID token) are passed
     directly into the pgvector RBAC SQL filter — no post-processing step.
     """
-    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
+    request.question = validate_query_length(request.question)
+    (
+        prompt,
+        citations,
+        avg_confidence,
+        caller_key,
+        rows,
+    ) = await _retrieve_and_build_prompt(request, user)
     if prompt is None:
         return RAGResponse(
             answer="No authorized documentation found.",
@@ -293,7 +341,13 @@ async def query_rag(
         triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
     await _record_tokens_safe(
-        caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode, model=active_model
+        caller_key,
+        prompt,
+        answer_text,
+        len(citations),
+        "rag_query",
+        request.search_mode,
+        model=active_model,
     )
 
     return RAGResponse(
@@ -315,7 +369,13 @@ async def stream_rag(
     Retrieves authorized context and releases the DB connection before
     streaming LLM tokens over Server-Sent Events.
     """
-    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
+    (
+        prompt,
+        citations,
+        avg_confidence,
+        caller_key,
+        rows,
+    ) = await _retrieve_and_build_prompt(request, user)
 
     async def event_generator():
         try:
