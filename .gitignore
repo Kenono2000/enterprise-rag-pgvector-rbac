@@ -217,3 +217,9 @@ __marimo__/
 .pyre/
 .pytype/
 pip-wheel-metadata/
+
+*.docx
+tmp*
+sample*
+spec*
+test*.md
