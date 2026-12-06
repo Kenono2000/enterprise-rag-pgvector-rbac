@@ -125,7 +125,7 @@ flowchart TB
     Test -->|"failed"| Repair["repair_patches<br/>architect (inherit)"] --> Apply
     Audit -->|"fail"| Repair
     Audit -->|"rollback"| Rollback["rollback_patches<br/>restore snapshots"] --> END
-    Hermes --> Final["finalize<br/>HITL gate + commit + PR"] --> END
+    Hermes --> Final["finalize<br/>ApprovalCard + commit + PR"] --> END
     style GH fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style Init fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style Propose fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
@@ -339,10 +339,12 @@ A pip-installable, multi-language **pre-commit and CI quality gate** that blocks
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
-    A["Files / git diff"] --> B["Scope check"] --> C["Universal checks<br/>(secrets, conflicts)"]
-    C --> D["Language analyzers"] --> E["Report"]
-    E --> F["Text / JSON / SARIF"]
-    E --> G["Proof file"]
+    P["Load .quality-gate.yaml<br/>(--policy)"] --> A["Collect files / git diff<br/>(--staged / --commit)"]
+    A --> B["ScopeGuard<br/>(SCP001-SCP004)"] --> C["AST &amp; Secret Gates<br/>(AST001-AST010)"]
+    C --> D["RuffStandardsGate<br/>(RUFF-* + Markdown/Mermaid)"] --> E["Report"]
+    E --> F["Text / JSON"]
+    E --> G["Proof file (--prove)"]
+    style P fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
     style A fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
     style B fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style C fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
@@ -350,32 +352,54 @@ flowchart TB
     style E fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
 ```
 ### 8.2 How It Works
-1. **Select files:** paths, `--staged`, `--commit REF` or `--diff-base REF`. 2. **Scope check:** reject files outside allowed prefixes. 3. **Universal checks:** secrets, cloud keys, private keys, connection strings, merge-conflict markers. 4. **Language checks:** Python syntax and Ruff; JS/TS `eval()`; Dart analysis. 5. **Result:** exit `0` with no blocking findings, else `1`.
+1. **Select files:** paths, `--staged`, or `--commit REF` (plus `.quality-gate.yaml` policy). 2. **Scope check (`ScopeGuard`):** `SCP001`–`SCP004` path/size rules. 3. **AST & secret gates:** `AST001`–`AST010` (syntax, `eval`/`exec`, `shell=True`, secrets, SSRF). 4. **Ruff & Markdown:** `RuffStandardsGate` (`RUFF-*`) and Markdown/Mermaid fence checks (external `quality-gate` CLI also checks JS/TS `eval()` and `dart analyze`). 5. **Result:** exit `0` with no blocking findings, else `1`.
 **Diff-only mode** (CI): only changed lines are checked, so legacy debt doesn't block new work.
 ### 8.3 Rules
-All rules are **Blocking**. `GIT-001` merge-conflict markers · `SEC-001` AWS access key IDs · `SEC-002` GitHub tokens · `SEC-003` private key PEM headers · `SEC-004` AWS secret keys · `SEC-005` hardcoded API keys/auth tokens · `SEC-006` DB URLs with credentials · `SCOPE-001` file outside allowed prefixes · `PY-SYNTAX` Python syntax errors · `RUFF-*` Ruff lint/security findings · `JS-001` unsafe `eval()` in JS/TS · `DART-ANALYZE` `dart analyze` errors.
-**Suppression:** `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives.
-**AST rule origin & standards:** In this repository, `AST001`–`AST010` are custom rule IDs defined in `agent/quality_control.py` (modeled after Bandit / Ruff `S` Python security rules) and map to: **CWE** (CWE-78 `shell=True`, CWE-94/95 `eval`/`exec`, CWE-502 `pickle`, CWE-918 SSRF), **OWASP Top 10 & Agentic AI (`ASI01`–`ASI10`)** (`AST009` SSRF), **Bandit / Ruff `S`** (`B102`, `B301`, `B602`), and **SARIF 2.1.0 (OASIS)** for `ruleId` reporting.
-**Ruff (`RUFF-*`):** Fast Python linter and formatter (written in Rust) enforcing style (`E`/`W`), bug & unused-code checks (`F`/`B`), import sorting (`I`), and Bandit security rules (`S`).
+All rules are **Blocking**:
+| Rule | What it blocks |
+|---|---|
+| `GIT-001` | Merge-conflict markers |
+| `SEC-001` – `SEC-006` | AWS access/secret keys, GitHub tokens, PEM private keys, hardcoded API keys, DB URLs with credentials |
+| `SCOPE-001` | File outside allowed prefixes |
+| `PY-SYNTAX` | Python syntax errors |
+| `AST001` – `AST010` | Custom rules (`agent/quality_control.py`, modeled after Bandit / Ruff `S`) mapped to **CWE** (CWE-78 `shell=True`, CWE-94/95 `eval`/`exec`, CWE-502 `pickle`, CWE-918 SSRF), **OWASP Top 10 & Agentic AI (`ASI01`–`ASI10`)**, and **SARIF 2.1.0** |
+| `RUFF-*` | Fast Python linter/formatter (Rust) enforcing style (`E`/`W`), bugs (`F`/`B`), imports (`I`), and Bandit security (`S`) |
+| `JS-001` | Unsafe `eval()` in JS/TS |
+| `DART-ANALYZE` | `dart analyze` errors |
+| **Suppression** | `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives |
+
+**Rule implementation:** `AST001`–`AST010` and `SCP001`–`SCP004` are pure-Python rules in `agent/quality_control.py` (toggled via `.quality-gate.yaml`) so the SDLC agent can block unsafe patches in-memory with zero external binary dependencies; `RUFF-*` delegates to the open-source `ruff` CLI. Open-source alternatives (Ruff `S`/Bandit, Gitleaks, Semgrep) can replace or complement these if external binaries are available.
+**Ruff usage:** Invoked as a subprocess (`python -m ruff check --select E,W,F,I,B,S` and `ruff format --check`) by `RuffStandardsGate` (`agent/quality_control.py`), configured via `pyproject.toml`/`ruff.toml`, and run in pre-commit/CI.
+**ScopeGuard (`SCP001`–`SCP004`):** `SCP001` blocks `..` path traversal; `SCP002` blocks `forbidden_prefixes` (`.git/`, `.env`, `secrets/`, `.github/workflows/`); `SCP003` enforces `allowed_prefixes` when non-empty; `SCP004` flags files exceeding `max_lines_per_file` (default `800`).
 ### 8.4 Usage
 ```bash
 quality-gate [paths...] [--staged] [--commit REF] [--diff-base REF] [--allow-prefix PREFIX] [--no-ruff] [--prove PATH] [--json] [--sarif]
 pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-gate.git@main"
 ```
-Flags: `--staged` staged changes · `--commit REF` one commit · `--diff-base REF` everything since a base · `--allow-prefix` restrict paths (repeatable) · `--policy PATH` load declarative `.quality-gate.yaml` · `--no-ruff` skip Ruff · `--prove PATH` write attestation JSON · `--json`/`--sarif` structured output.
-**Policy file (`.quality-gate.yaml`):** Auto-loaded from the repo root (or passed via `--policy`). Configures `allowed_prefixes`, `forbidden_prefixes` (`SCP002`), `max_lines_per_file` (`SCP004`, default `800`), `no_ruff` (skip Ruff in minimal environments), and per-rule toggles under `rules` (`AST001`–`AST010`, `SCP001`–`SCP004`, `RUFF`).
+| Command / Config (`python -m scripts.agent_quality_gate ...`) | Purpose |
+|---|---|
+| `<paths...>` | Check specific files or directories (auto-loads `.quality-gate.yaml`) |
+| `--staged` | Check only `git` staged changes (pre-commit check) |
+| `--commit <REF>` | Check files changed in a specific git commit |
+| `--diff-base <REF>` | Check everything changed since a base ref |
+| `--policy <PATH> <paths...>` | Load a custom `.quality-gate.yaml` policy file |
+| `--allow-prefix <PREFIX> <paths...>` | Restrict edits to allowed path prefixes (repeatable) |
+| `--no-ruff <paths...>` | Skip Ruff lint/security checks (minimal environments) |
+| `--prove <PATH> <paths...>` | Write a SHA-256 `QualityProofAttestation` JSON file |
+| `--json` / `--sarif` | Emit structured JSON or SARIF 2.1.0 output |
+| `.quality-gate.yaml` | Auto-loaded from repo root; configures `allowed_prefixes`, `forbidden_prefixes` (`SCP002`), `max_lines_per_file` (`SCP004`, default `800`), `no_ruff`, and `rules` (`AST001`–`AST010`, `SCP001`–`SCP004`, `RUFF`) |
 ```yaml
-# .pre-commit-config.yaml
-repos:
-  - repo: https://github.com/Kenono2000/quality-gate
-    rev: main
-    hooks:
-      - id: quality-gate
-# GitHub Actions
-jobs:
-  gate:
-    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main
-    with: { paths: ".", diff-only: true, python-version: "3.11", enable-ruff: true }
+# .pre-commit-config.yaml — runs quality-gate automatically on every local `git commit`
+repos:                                                     # List of pre-commit hook repositories
+  - repo: https://github.com/Kenono2000/quality-gate       # Source repository for the quality-gate hook
+    rev: main                                              # Branch or tag to pin the hook version
+    hooks:                                                 # Hooks enabled from this repository
+      - id: quality-gate                                   # Hook ID to run on staged files
+# GitHub Actions — runs quality-gate automatically on pull requests / pushes
+jobs:                                                      # Workflow jobs
+  gate:                                                    # Job name
+    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main # Reusable CI workflow
+    with: { paths: ".", diff-only: true, python-version: "3.11", enable-ruff: true } # Scan changed lines in "." with Python 3.11 + Ruff
 ```
 ### 8.5 Outputs
 - **Text:** `[quality-gate] PASSED | files=2 | langs=python,typescript | blocking=0 | warnings=0`

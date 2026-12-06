@@ -99,6 +99,29 @@ def load_quality_gate_policy(policy_path: Path | None) -> Dict[str, Any]:
     return data
 
 
+def format_detailed_report(report: Any, files: Dict[str, str]) -> str:
+    """Format all findings with severity, file:line, source snippet, and fix suggestion."""
+    if not report.findings:
+        return report.to_agent_feedback()
+    header = (
+        f"QUALITY_GATE_PASSED (audit_id={report.audit_id}, files={report.checked_files}, warnings={report.warning_count}):"
+        if report.passed
+        else f"QUALITY_GATE_FAILED (audit_id={report.audit_id}, blocking={report.blocking_count}, warnings={report.warning_count}):"
+    )
+    lines = [header]
+    for f in report.findings:
+        sev = f.severity.value.upper()
+        loc = f"{f.file_path}:{f.line}" if f.line else f.file_path
+        fix = getattr(f, "remediation", None) or getattr(f, "fix", None)
+        fix_str = f" | Fix: {fix}" if fix else ""
+        lines.append(f"- [{sev}] [{f.rule_id}] {loc}: {f.message}{fix_str}")
+        if f.line and f.file_path in files:
+            src_lines = files[f.file_path].splitlines()
+            if 1 <= f.line <= len(src_lines):
+                lines.append(f"    -> {src_lines[f.line - 1].rstrip()}")
+    return "\n".join(lines)
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run AI Code Agent & Manual Commit Quality Control Gate.")
     parser.add_argument("paths", nargs="*", help="Files or directories to inspect.")
@@ -111,6 +134,12 @@ def main(argv: List[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
     args = parser.parse_args(argv)
 
+    def log(msg: str) -> None:
+        if not args.json:
+            print(msg)
+
+    policy_file = Path(args.policy) if args.policy else Path(".quality-gate.yaml")
+    log(f"[STEP] Loading policy ({policy_file if policy_file.exists() else 'default'})")
     policy = load_quality_gate_policy(Path(args.policy) if args.policy else None)
 
     target_paths = list(args.paths)
@@ -121,7 +150,9 @@ def main(argv: List[str] | None = None) -> int:
         print("No target files specified or staged.")
         return 0
 
+    log(f"[STEP] Collecting target files from {len(target_paths)} path(s)")
     files = collect_files(target_paths)
+    log(f"[EVENT] Collected {len(files)} file(s): {', '.join(sorted(files.keys()))}")
     allowed_prefixes = args.allow_prefix or policy.get("allowed_prefixes") or None
     forbidden_prefixes = policy.get("forbidden_prefixes")
     max_lines = int(policy.get("max_lines_per_file", 800))
@@ -130,24 +161,39 @@ def main(argv: List[str] | None = None) -> int:
         forbidden_prefixes=forbidden_prefixes,
         max_lines_per_file=max_lines,
     )
+    log("[STEP] Running QualityControlPipeline (ScopeGuard + quality/security gates)")
     pipeline = QualityControlPipeline(scope_guard=scope)
     report = pipeline.evaluate_files(files)
+    log(
+        f"[EVENT] QualityControlPipeline completed -> "
+        f"risk_tier={report.risk_tier}, findings={len(report.findings)}"
+    )
 
     rules_cfg = policy.get("rules") or {}
     ruff_enabled = not (args.no_ruff or bool(policy.get("no_ruff", False)) or rules_cfg.get("RUFF") is False)
     if ruff_enabled:
+        log("[STEP] Running RuffStandardsGate")
         ruff_findings = RuffStandardsGate().inspect_paths(list(files.keys()))
         report.findings.extend(ruff_findings)
+        log(f"[EVENT] RuffStandardsGate completed -> {len(ruff_findings)} finding(s)")
+    else:
+        log("[SKIP] RuffStandardsGate disabled")
 
     disabled_rules = {str(k) for k, v in rules_cfg.items() if v is False}
     if disabled_rules:
         report.findings = [f for f in report.findings if f.rule_id not in disabled_rules]
+        log(f"[EVENT] Filtered disabled rules: {', '.join(sorted(disabled_rules))}")
 
     report.blocking_count = sum(1 for f in report.findings if f.severity.value == "blocking")
     report.warning_count = sum(1 for f in report.findings if f.severity.value == "warning")
     report.passed = report.blocking_count == 0
+    log(
+        f"[EVENT] Gate summary -> blocking={report.blocking_count}, "
+        f"warning={report.warning_count}, passed={report.passed}"
+    )
 
     if args.prove:
+        log(f"[STEP] Writing QualityProofAttestation to {args.prove}")
         diff_hash = hashlib.sha256(
             "".join(f"{k}:{v}" for k, v in sorted(files.items())).encode("utf-8")
         ).hexdigest()
@@ -163,13 +209,17 @@ def main(argv: List[str] | None = None) -> int:
             timestamp_utc=datetime.now(timezone.utc).isoformat(),
         )
         Path(args.prove).write_text(proof.model_dump_json(indent=2), encoding="utf-8")
+        log(f"[EVENT] QualityProofAttestation written -> {args.prove}")
+
+    log("[STEP] Checking Markdown/Mermaid fences")
+    md_errors = check_markdown_mermaid(files)
+    log(f"[EVENT] Markdown/Mermaid check completed -> {len(md_errors)} error(s)")
 
     if args.json:
         print(report.model_dump_json(indent=2))
     else:
-        print(report.to_agent_feedback())
+        print(format_detailed_report(report, files))
 
-    md_errors = check_markdown_mermaid(files)
     if md_errors:
         for err in md_errors:
             print(f"[BLOCKING] {err}", file=sys.stderr)
