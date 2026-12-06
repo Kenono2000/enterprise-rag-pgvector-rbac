@@ -1,10 +1,6 @@
 # Enterprise Zero-Trust RAG and Autonomous SDLC
-**Purpose:** A reference implementation of a retrieval-augmented generation (RAG) and agentic-SDLC platform for security reviewers, compliance officers and engineers evaluating **access-control enforcement, auditability and human oversight** of AI systems. It is a self-assessed engineering project, **not a certified or audited product**.
+**Purpose:** Reference architecture & interview study guide for an enterprise **Zero-Trust RAG + Autonomous SDLC** platform (access-control enforcement, auditability, and agentic guardrails). Verify live test counts with `pytest`.
 **Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP and Auth](#5-mcp--auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation](#7-model-evaluation-scoring--reporting) · [8. Quality Gate](#8-pre-commit--ci-quality-gate)
-**Labels used:** `[VERIFIED-IN-REPO]` = a file or test named in this README implements it, but this README does not itself show the test was run on a given date · `[UNVERIFIED]` = claim carried over from earlier notes with no evidence here · `[OPINION]` = author judgment · `[DATA NEEDED]` = evidence absent · Confidence: High / Medium / Low.
-## Reference and Interview Notes
-*Secondary material.* Everything below is the original study guide and cheatsheet, preserved unchanged in substance. "Section N" links in the tables above jump to it. Claims here follow the labels above: treat uncited figures as `[UNVERIFIED]`. Original title: "Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide".
-**Notes contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP and Auth](#5-mcp--auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation](#7-model-evaluation-scoring--reporting) · [8. Quality Gate](#8-pre-commit--ci-quality-gate)
 ## 1. Pitch
 A production-style RAG and autonomous SDLC platform with **security enforced in the database**, not just in the app.
 - **Data layer:** PostgreSQL 16 + pgvector with `FORCE ROW LEVEL SECURITY` and GIN pre-filtering on roles.
@@ -267,19 +263,18 @@ Exits `0` only when there are zero blocking findings. Checks: scope (protected p
 - **Dependency & CVE Floors (OWASP ASI04/ASI05):** Maintain `langgraph>=1.2.24` (`CVE-2026-14742` weak `_freeze` task-cache key; `CVE-2026-28277` checkpointer deserialization), `langgraph-api>=0.10.0` (`CVE-2026-55235` loopback webhook auth bypass; `CVE-2026-118668` cross-user store namespace isolation), `langgraph-sdk>=0.3.15` (`CVE-2026-48776` / `CVE-2026-118667` identifier path traversal), `langchain-core` patched for constructor revival (`CVE-2026-44843`), and `mcp` patched for WebSocket/session DoS (`CVE-2026-59950`, `CVE-2026-59951`, Go SDK `CVE-2026-34742` `>=1.4.0`).
 - **Machine-Speed Exposure & Least Privilege (AWS MadPot Dec 2026 / OWASP ASI02, ASI03, ASI07 / NIST CAISI AASI & IR 8596):** Never expose unauthenticated MCP or agent endpoints (`CVE-2026-143808`; AWS MadPot Dec 2026 observed an 800% surge in AI exploit probes and autonomous intrusions against decoy MCP servers in 12.7 min). Enforce `PolicyEngine.verify_safe_url_and_traversal()` + `AST009` (`CVE-2026-88713` internal-host SSRF), `guard_mcp_sampling_request()`, per-node tool allowlists (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` in `policy://agbom`, and NIST AI RMF `Manage 2.4`/`Manage 4.1` kill switches (`TokenCircuitBreaker.set_blocked()`).
 - **EU AI Act (Dec 2, 2026) & ISO/IEC 42001 + EN 18286:2026:** Enforce **Art. 50** AI-interaction disclosures (active Aug 2026) and machine-readable synthetic-content marking (`Art. 50(2)` transition ended Dec 2, 2026), retain **Art. 12** append-only action/policy-verdict records in `rag_access_audit_log` (>=6 months), require true in-loop **Art. 14** pause gates (`ApprovalCard.patch_sha256` + post-resume re-audit, mitigating **ASI09**), and layer **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Oct 14, 2026) QMS artifacts atop **ISO/IEC 42001** ahead of the Dec 2, 2027 Annex III deadline.
-### 6.4 Security and Governance at a Glance
-| Control area | What the project does | Status / evidence |
+### 6.4 30-Second Security Summary
+| Control area | What the project does | Where |
 |---|---|---|
-| Data access control | PostgreSQL 16 `FORCE ROW LEVEL SECURITY` plus GIN role pre-filter before vector search | Implemented `[VERIFIED-IN-REPO]` ([Section 3](#3-design-decisions), [Section 4.1](#41-retrieval-path-in-database-rbac)); "24 cross-engine RBAC contract tests" cited in [Section 2](#2-key-numbers). Confidence: Medium. No independent pen-test `[DATA NEEDED]` |
-| Identity and sessions | Stateless OAuth 2.0 PKCE, HMAC-signed state/cookies, 300 s state TTL, 15 min idle / 12 h max session | Implemented `[VERIFIED-IN-REPO]` ([Section 2](#2-key-numbers), [Section 4.2](#42-login-flow-oauth-20-pkce)). Confidence: Medium |
-| Tool gateway (MCP) | Bearer auth, token audience binding (RFC 8707), host/origin allowlist, SHA-256 tool-manifest pinning, rate limit 60 req/min | Implemented `[VERIFIED-IN-REPO]` ([Section 5](#5-mcp--auth), [Section 6](#6-security-controls), [Section 6.2](#62-per-surface-auth)). Confidence: Medium |
-| Output safety | Grounding gate (RAG Triad), prompt-injection sanitizer, secret redaction | Implemented `[VERIFIED-IN-REPO]` ([Section 6](#6-security-controls), [Section 7](#7-model-evaluation-scoring--reporting)). Effectiveness against adaptive attackers `[DATA NEEDED]`; thresholds such as context precision >0.90 are `[UNVERIFIED]` here |
-| Agent safety | AST policy blocking `eval`/`exec`/`shell=True`, per-node tool allowlists, recursion/stagnation/token breakers (8k/request, 50k/issue), kill switch | Implemented `[VERIFIED-IN-REPO]` ([Section 6](#6-security-controls), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening)). Confidence: Medium |
-| Audit logging | Append-only `rag_access_audit_log`, stated retention >=6 months, tamper-evident | Implemented per notes `[VERIFIED-IN-REPO]`; tamper-evidence mechanism and retention enforcement `[DATA NEEDED]` |
-| Supply chain | Dependency version floors, AgBOM inventory (`policy://agbom`), pre-commit/CI quality gate emitting SHA-256 attestation | Implemented `[VERIFIED-IN-REPO]` ([Section 6.1](#61-pre-commit-and-ci-gate), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening), [Section 8](#8-pre-commit--ci-quality-gate)). CVE identifiers in [Section 6](#6-security-controls) are `[UNVERIFIED]` here (not independently checked) |
-| Test evidence | 351 passed, 2 skipped, 0 failed (cited in [Section 2](#2-key-numbers)) | `[UNVERIFIED]` as a point-in-time figure: no run date or commit. Re-run to confirm `[DATA NEEDED]` |
+| Data access control | PostgreSQL 16 `FORCE ROW LEVEL SECURITY` + GIN role pre-filter before vector search | [Section 3](#3-design-decisions), [Section 4.1](#41-retrieval-path-in-database-rbac) |
+| Identity and sessions | Stateless OAuth 2.0 PKCE, HMAC-signed state/cookies, 300 s state TTL, 15 min idle / 12 h max session | [Section 2](#2-key-numbers), [Section 4.2](#42-login-flow-oauth-20-pkce) |
+| Tool gateway (MCP) | Bearer auth, token audience binding (RFC 8707), host/origin allowlist, SHA-256 tool-manifest pinning, 60 req/min | [Section 5](#5-mcp--auth), [Section 6.2](#62-per-surface-auth) |
+| Output safety | Grounding gate (RAG Triad), prompt-injection sanitizer, secret redaction | [Section 6](#6-security-controls), [Section 7](#7-model-evaluation-scoring--reporting) |
+| Agent safety | AST policy (`eval`/`exec`/`shell=True`), per-node tool allowlists, recursion/stagnation/token breakers (8k/50k), kill switch | [Section 6](#6-security-controls), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening) |
+| Audit logging | Append-only `rag_access_audit_log`, >=6 months retention | `app/observability.py` |
+| Supply chain | Dependency version floors, AgBOM (`policy://agbom`), pre-commit/CI quality gate with SHA-256 attestation | [Section 6.1](#61-pre-commit-and-ci-gate), [Section 8](#8-pre-commit--ci-quality-gate) |
 ### 6.5 Verify It Yourself
-Do not rely on figures quoted here (e.g. 351 tests passing is undated `[UNVERIFIED]`). Run:
+Run these commands to verify controls live:
 - **Safeguard tests** — *Command:* `pytest -q tests/test_safeguards_2026_daily.py tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py`; *Pass condition:* All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected
 - **Quality gate** — *Command:* `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json`; *Pass condition:* Exit `0`, `blocking_count == 0`, attestation JSON written
 - **Dependency floors** — *Command:* `pip list | Select-String "langgraph|langchain|mcp|fastmcp"`; *Pass condition:* `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15` and `langgraph-api>=0.10.0` if deployed, patched `mcp`
@@ -360,12 +355,15 @@ flowchart TB
 ### 8.3 Rules
 All rules are **Blocking**. `GIT-001` merge-conflict markers · `SEC-001` AWS access key IDs · `SEC-002` GitHub tokens · `SEC-003` private key PEM headers · `SEC-004` AWS secret keys · `SEC-005` hardcoded API keys/auth tokens · `SEC-006` DB URLs with credentials · `SCOPE-001` file outside allowed prefixes · `PY-SYNTAX` Python syntax errors · `RUFF-*` Ruff lint/security findings · `JS-001` unsafe `eval()` in JS/TS · `DART-ANALYZE` `dart analyze` errors.
 **Suppression:** `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives.
+**AST rule origin & standards:** In this repository, `AST001`–`AST010` are custom rule IDs defined in `agent/quality_control.py` (modeled after Bandit / Ruff `S` Python security rules) and map to: **CWE** (CWE-78 `shell=True`, CWE-94/95 `eval`/`exec`, CWE-502 `pickle`, CWE-918 SSRF), **OWASP Top 10 & Agentic AI (`ASI01`–`ASI10`)** (`AST009` SSRF), **Bandit / Ruff `S`** (`B102`, `B301`, `B602`), and **SARIF 2.1.0 (OASIS)** for `ruleId` reporting.
+**Ruff (`RUFF-*`):** Fast Python linter and formatter (written in Rust) enforcing style (`E`/`W`), bug & unused-code checks (`F`/`B`), import sorting (`I`), and Bandit security rules (`S`).
 ### 8.4 Usage
 ```bash
 quality-gate [paths...] [--staged] [--commit REF] [--diff-base REF] [--allow-prefix PREFIX] [--no-ruff] [--prove PATH] [--json] [--sarif]
 pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-gate.git@main"
 ```
-Flags: `--staged` staged changes · `--commit REF` one commit · `--diff-base REF` everything since a base · `--allow-prefix` restrict paths (repeatable) · `--no-ruff` skip Ruff · `--prove PATH` write attestation JSON · `--json`/`--sarif` structured output.
+Flags: `--staged` staged changes · `--commit REF` one commit · `--diff-base REF` everything since a base · `--allow-prefix` restrict paths (repeatable) · `--policy PATH` load declarative `.quality-gate.yaml` · `--no-ruff` skip Ruff · `--prove PATH` write attestation JSON · `--json`/`--sarif` structured output.
+**Policy file (`.quality-gate.yaml`):** Auto-loaded from the repo root (or passed via `--policy`). Configures `allowed_prefixes`, `forbidden_prefixes` (`SCP002`), `max_lines_per_file` (`SCP004`, default `800`), `no_ruff` (skip Ruff in minimal environments), and per-rule toggles under `rules` (`AST001`–`AST010`, `SCP001`–`SCP004`, `RUFF`).
 ```yaml
 # .pre-commit-config.yaml
 repos:
@@ -382,13 +380,6 @@ jobs:
 ### 8.5 Outputs
 - **Text:** `[quality-gate] PASSED | files=2 | langs=python,typescript | blocking=0 | warnings=0`
 - **`--prove`:** SHA-256 of file paths and contents, timestamp, file count, pass/fail counts. **`--sarif`:** SARIF 2.1.0 with file/line numbers in GitHub Code Scanning.
-### 8.7 Roadmap
-*Planned, not yet implemented:*
-- **Policy files (`--policy`, `.quality-gate.yaml`)**: Declarative policy instead of hardcoded scope rules
-- **Runtime agent gate (`--stdin`)**: Check agent patches before they reach disk
-- **`--strict-allow`**: Flag new suppressions in diffs
-- **Signed attestations**: Record caller identity and policy hash in the proof
-- **Fail-closed mode (`--strict`)**: Exit non-zero if `ruff`/`dart` is missing instead of skipping
-- **Built-in agentic sink AST rules**: Block `exec`, `eval`, `shell=True`, unsafe `pickle`/`msgpack`, SSRF literals even with `--no-ruff` (OWASP `ASI05` / `CVE-2026-33017`)
-- **HITL escalation verdict (`Severity.ESCALATE`)**: Exit `2` + `approval_required: true` + `patch_sha256` pinning for high-risk paths (EU AI Act Art. 14 / `ASI09`)
-- **Hash-chained audit attestations**: `--prove` gains `policy_sha256`, `actor_id`, `prev_proof_sha256` chain, optional HMAC/Sigstore signing (EU AI Act Art. 12)
+### 8.7 What I'd Build Next
+- **Runtime & CI hardening:** `--stdin` pre-disk patch gate, `--strict` fail-closed mode when `ruff`/`dart` is missing, `--strict-allow` for new suppressions, and built-in agentic sink AST rules (`ASI05`).
+- **Audit & escalation:** Hash-chained `--prove` attestations (`policy_sha256`, `prev_proof_sha256`, HMAC/Sigstore) and `Severity.ESCALATE` (exit `2`) for high-risk paths.

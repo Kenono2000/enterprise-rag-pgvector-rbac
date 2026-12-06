@@ -1,0 +1,35 @@
+# Declarative policy for scripts/agent_quality_gate.py
+
+# Restrict edits to specific path prefixes (empty = allow all non-forbidden paths)
+allowed_prefixes: []
+
+# Paths that coding agents and commits are never allowed to modify (SCP002)
+forbidden_prefixes:
+  - ".git/"
+  - ".env"
+  - "secrets/"
+  - ".github/workflows/"
+
+# Maximum allowed lines per modified file before triggering a scope warning/block (SCP004)
+max_lines_per_file: 800
+
+# Set true to skip Ruff lint & security checks (equivalent to --no-ruff)
+no_ruff: false
+
+# Declarative rule toggles matching agent/quality_control.py (blocking by default)
+rules:
+  AST001: true # Python syntax errors (ast.parse failure)
+  AST002: true # Dangerous builtins: eval(), exec(), compile(), __import__()
+  AST003: true # Subprocess execution with shell=True (CWE-78)
+  AST004: true # Unsafe deserialization: pickle / marshal / yaml.load without SafeLoader (CWE-502)
+  AST005: true # Unbounded/wildcard SQL or raw cursor execution without parameterization
+  AST006: true # Hardcoded secrets, tokens, or private key literals
+  AST007: true # Weak cryptography (MD5/SHA1 for security) or insecure random
+  AST008: true # Dynamic attribute/module injection or unsafe os.system/popen
+  AST009: true # SSRF / internal-host or metadata URL literals (CWE-918, ASI01/ASI02)
+  AST010: true # Unsafe temporary file creation or world-writable permissions
+  SCP001: true # Path traversal ('..') in file paths
+  SCP002: true # Modification of forbidden/protected path prefixes
+  SCP003: true # Modification outside allowed_prefixes (when non-empty)
+  SCP004: true # File exceeds max_lines_per_file limit
+  RUFF: true   # Ruff lint & security rules (E, W, F, I, B, S)

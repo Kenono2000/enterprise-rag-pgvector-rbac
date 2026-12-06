@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List
+from typing import Any, Dict, List
 
 from agent.quality_control import (
     QualityControlPipeline,
@@ -82,16 +82,36 @@ def check_markdown_mermaid(files: Dict[str, str]) -> List[str]:
     return errors
 
 
+def load_quality_gate_policy(policy_path: Path | None) -> Dict[str, Any]:
+    """Load declarative .quality-gate.yaml policy if present."""
+    target = policy_path if policy_path is not None else Path(".quality-gate.yaml")
+    if not target.exists():
+        if policy_path is not None:
+            raise FileNotFoundError(f"Policy file not found: {policy_path}")
+        return {}
+    import yaml
+
+    data = yaml.safe_load(target.read_text(encoding="utf-8"))
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"Policy file must be a YAML mapping: {target}")
+    return data
+
+
 def main(argv: List[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run AI Code Agent & Manual Commit Quality Control Gate.")
     parser.add_argument("paths", nargs="*", help="Files or directories to inspect.")
     parser.add_argument("--staged", action="store_true", help="Inspect git staged changes for manual commit proving.")
     parser.add_argument("--commit", default=None, help="Inspect files changed in a specific git commit.")
     parser.add_argument("--allow-prefix", action="append", default=[], help="Restrict edits to allowed path prefixes.")
+    parser.add_argument("--policy", default=None, help="Path to declarative .quality-gate.yaml policy file.")
     parser.add_argument("--no-ruff", action="store_true", help="Skip Ruff PEP 8/format standards check.")
     parser.add_argument("--prove", default=None, help="Write verifiable QualityProofAttestation JSON to this path.")
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
     args = parser.parse_args(argv)
+
+    policy = load_quality_gate_policy(Path(args.policy) if args.policy else None)
 
     target_paths = list(args.paths)
     if args.staged or args.commit:
@@ -102,16 +122,30 @@ def main(argv: List[str] | None = None) -> int:
         return 0
 
     files = collect_files(target_paths)
-    scope = ScopeGuard(allowed_prefixes=args.allow_prefix or None)
+    allowed_prefixes = args.allow_prefix or policy.get("allowed_prefixes") or None
+    forbidden_prefixes = policy.get("forbidden_prefixes")
+    max_lines = int(policy.get("max_lines_per_file", 800))
+    scope = ScopeGuard(
+        allowed_prefixes=allowed_prefixes,
+        forbidden_prefixes=forbidden_prefixes,
+        max_lines_per_file=max_lines,
+    )
     pipeline = QualityControlPipeline(scope_guard=scope)
     report = pipeline.evaluate_files(files)
 
-    if not args.no_ruff:
+    rules_cfg = policy.get("rules") or {}
+    ruff_enabled = not (args.no_ruff or bool(policy.get("no_ruff", False)) or rules_cfg.get("RUFF") is False)
+    if ruff_enabled:
         ruff_findings = RuffStandardsGate().inspect_paths(list(files.keys()))
         report.findings.extend(ruff_findings)
-        report.blocking_count = sum(1 for f in report.findings if f.severity.value == "blocking")
-        report.warning_count = sum(1 for f in report.findings if f.severity.value == "warning")
-        report.passed = report.blocking_count == 0
+
+    disabled_rules = {str(k) for k, v in rules_cfg.items() if v is False}
+    if disabled_rules:
+        report.findings = [f for f in report.findings if f.rule_id not in disabled_rules]
+
+    report.blocking_count = sum(1 for f in report.findings if f.severity.value == "blocking")
+    report.warning_count = sum(1 for f in report.findings if f.severity.value == "warning")
+    report.passed = report.blocking_count == 0
 
     if args.prove:
         diff_hash = hashlib.sha256(
