@@ -13,11 +13,10 @@ import json
 import logging
 import os
 import re
-import time
-from collections import deque
-from typing import Any, Deque, Dict, Iterable, List, Optional, Set, Tuple, Type
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate import SlidingWindowRateLimiter
 
 logger = logging.getLogger(__name__)
 
@@ -30,49 +29,10 @@ class SecurityGateResult(BaseModel):
     audit_summary: str
 
 
-class SlidingWindowRateLimiter:
-    """
-    Deterministic per-caller sliding-window rate limiter to contain burst traffic
-    and blast radius across FastAPI and FastMCP tool surfaces.
-    """
-
-    def __init__(self, max_requests: int = 60, window_seconds: float = 60.0):
-        self.max_requests = max_requests
-        self.window_seconds = window_seconds
-        self._windows: Dict[str, Deque[float]] = {}
-
-    def allow_request(
-        self,
-        caller_id: str,
-        now: Optional[float] = None,
-    ) -> Tuple[bool, int, float]:
-        """
-        Evaluate whether `caller_id` is within the sliding-window quota.
-
-        Returns:
-            (allowed, remaining_requests, retry_after_seconds)
-        """
-        ts = now if now is not None else time.monotonic()
-        key = (caller_id or "anonymous").strip() or "anonymous"
-        bucket = self._windows.setdefault(key, deque())
-        cutoff = ts - self.window_seconds
-
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
-
-        if len(bucket) >= self.max_requests:
-            retry_after = max(0.0, round(self.window_seconds - (ts - bucket[0]), 2))
-            return False, 0, retry_after
-
-        bucket.append(ts)
-        remaining = max(0, self.max_requests - len(bucket))
-        return True, remaining, 0.0
-
-    def reset(self, caller_id: Optional[str] = None) -> None:
-        if caller_id is None:
-            self._windows.clear()
-        else:
-            self._windows.pop(caller_id, None)
+__all__ = [
+    "SecurityGateResult",
+    "SlidingWindowRateLimiter",
+]
 
 
 class TokenCircuitBreaker:

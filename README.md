@@ -1,27 +1,8 @@
 # Enterprise Zero-Trust RAG and Autonomous SDLC
-**Purpose:** Reference architecture & interview study guide for an enterprise **Zero-Trust RAG + Autonomous SDLC** platform (access-control enforcement, auditability, and agentic guardrails). Verify live test counts with `pytest`.
-**Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP and Auth](#5-mcp--auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation](#7-model-evaluation-scoring--reporting) · [8. Quality Gate](#8-pre-commit--ci-quality-gate)
-## 1. Pitch
-A production-style RAG and autonomous SDLC platform with **security enforced in the database**, not just in the app.
-| Layer | Implementation |
-|---|---|
-| **Data layer** | PostgreSQL 16 + pgvector with `FORCE ROW LEVEL SECURITY` and GIN pre-filtering on roles |
-| **Identity** | Stateless OAuth 2.0 PKCE with HMAC-signed state and cookies |
-| **Retrieval** | Hybrid dense + keyword search (RRF) with grounding checks (RAG Triad) |
-| **Tool gateway** | FastMCP server that fails closed on permissions and pins tool manifests |
-| **Agents** | LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step |
-```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart TB
-    Auth["Identity<br/>OAuth PKCE + HMAC"] --> GW["MCP Gateway<br/>Fail-Closed RBAC"]
-    GW --> RAG["In-DB RAG<br/>RLS + GIN + RRF"]
-    RAG --> SDLC["Autonomous SDLC<br/>LangGraph + CrewAI"]
-    style Auth fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
-    style GW fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
-    style RAG fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
-    style SDLC fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
-```
-## 2. Key Numbers
+- **Purpose:** Reference architecture & interview study guide for an enterprise **Zero-Trust RAG + Autonomous SDLC** platform (access-control enforcement, auditability, and agentic guardrails). Verify live test counts with `pytest`.
+- **Contents:** [1. Overview and Design Decisions](#1-overview-and-design-decisions) · [2. Architecture and MCP Auth](#2-architecture-and-mcp-auth) · [3. Security Controls and Evaluation](#3-security-controls-and-evaluation) · [4. Pre-Commit and CI Quality Gate](#4-pre-commit-and-ci-quality-gate)
+## 1. Overview and Design Decisions
+### Key Numbers
 | Metric | Value | What it shows |
 |---|---|---|
 | Vector RAM savings | 75% | Matryoshka 3072→1536 dims (50%) plus `halfvec` 16-bit storage (50%), with >98% recall |
@@ -33,7 +14,7 @@ flowchart TB
 | Token budget | 8k per request, 50k per issue | Circuit breaker with kill switch |
 | SDLC inference cost | ~65% lower | Tiered models: strong architect, mid auditor, cheap triager |
 
-## 3. Design Decisions
+### Design Decisions
 | Decision | Why we chose it | Trade-off handled |
 |---|---|---|
 | **PG16 `FORCE RLS` + GIN `jsonb_ops`** | Access control lives in the database, so no app bug can bypass it | Pre-filter on roles before vector search avoids leaking data and wasted scans |
@@ -53,7 +34,29 @@ flowchart TB
 | **Independent judge** | Gemini Pro | Verifies agent diffs (LLM-as-a-judge) |
 | **Local** | Ollama | Local model execution |
 
-## 4. Architecture
+## 2. Architecture and MCP Auth
+A production-style RAG and autonomous SDLC platform with **security enforced in the database**, not just in the app.
+| Layer | Implementation |
+|---|---|
+| **Data layer** | PostgreSQL 16 + pgvector with `FORCE ROW LEVEL SECURITY` and GIN pre-filtering on roles |
+| **Identity** | Stateless OAuth 2.0 PKCE with HMAC-signed state and cookies |
+| **Retrieval** | Hybrid dense + keyword search (RRF) with grounding checks (RAG Triad) |
+| **Tool gateway** | FastMCP server that fails closed on permissions and pins tool manifests |
+| **Agents** | LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step |
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart TB
+    QG["quality-gate Toolkit<br/>RBAC + Audit + Guardrails"] -->|"Enforces"| Auth["Identity<br/>OAuth PKCE + HMAC"]
+    QG -->|"Guards"| SDLC["Autonomous SDLC<br/>LangGraph + CrewAI"]
+    Auth --> GW["MCP Gateway<br/>Fail-Closed RBAC"]
+    GW --> RAG["In-DB RAG<br/>RLS + GIN + RRF"]
+    RAG --> SDLC
+    style QG fill:#eff6ff,stroke:#2563eb,stroke-width:1.5px
+    style Auth fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style GW fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
+    style RAG fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style SDLC fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+```
 ### 4.1 Retrieval Path (In-Database RBAC)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -154,7 +157,7 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 - `inherit` = the primary/frontier model; `pro` = independent LLM-as-a-judge (PASS/FAIL, score 0.0–1.0, line references); `flash` = fast mechanical failure classification (compilation_error / assertion_failure / timeout + failing targets).
 - Every task records `model_tier` in `CrewTaskOutput` → `state["crew_trace"]` (auditable per-tier routing; order `arch-synthesizer → cross-model-judge → test-triager`). Tests assert the routing.
 #### LangGraph — Workflow Engine and State
-`LangGraphSDLCWorkflow` compiles `StateGraph(AgentState)`: `initialize → propose_patches → apply_patches → audit_patches → run_tests → [repair_patches / rollback_patches] → synthesize_hermes_skill → finalize → END`.
+- **Graph:** `LangGraphSDLCWorkflow` compiles `StateGraph(AgentState)`: `initialize → propose_patches → apply_patches → audit_patches → run_tests → [repair_patches / rollback_patches] → synthesize_hermes_skill → finalize → END`.
 - **State:** event, branch, patches, violations, judge verdict, triage summary, crew trace, Hermes artifacts, approval card, token breaker.
 - **Tool privilege gates:** each node calls `PolicyEngine.verify_node_tool_privilege(node, tool)` (e.g. `propose_patches` needs `llm_propose`, `apply_patches` needs `workspace_write`, `finalize` needs `git_commit`).
 - **Token budget:** `TokenCircuitBreaker`, 8k per request / 50k per issue.
@@ -163,7 +166,9 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 - **Parallel verify** (`SDLC_PARALLEL_VERIFY=true`): auditor and triager run concurrently, gated by a clean static analysis.
 - **Control flow:** audit pass → `run_tests`; audit fail or test fail → `repair_patches` → back to `apply_patches` (max `max_attempts`, default 3); rollback → restore pre-patch snapshots → END; tests passed or attempts exhausted → `synthesize_hermes_skill`.
 #### CrewAI — Role Personas
-`SDLCCrewOrchestrator` defines `CrewAgentSpec` objects (`name`, `role`, `goal`, `backstory`, `model_tier`) for the three roles above. Each node calls `self.crew.record_task(spec, task_name, summary)` to emit a `CrewTaskOutput` (`agent_name`, `role`, `model_tier`, `status`, `summary`). `hermes status` in the CLI reports each agent's tier.
+- **Roles:** `SDLCCrewOrchestrator` defines `CrewAgentSpec` objects (`name`, `role`, `goal`, `backstory`, `model_tier`) for the three roles above.
+- **Task trace:** Each node calls `self.crew.record_task(spec, task_name, summary)` to emit a `CrewTaskOutput` (`agent_name`, `role`, `model_tier`, `status`, `summary`).
+- **CLI status:** `hermes status` in the CLI reports each agent's tier.
 #### Hermes — Self-Improvement and Memory
 `HermesSkillSynthesizer` distills each resolved issue into two artifacts:
 1. **SKILL.md** playbook at `.agent/skills/hermes-<issue-id>-<slug>/SKILL.md` (only if `SDLC_PERSIST_HERMES_SKILL=true`): YAML frontmatter per `agentskills.io`, includes judge score and triage summary so consumers know it was a *verified* fix.
@@ -172,8 +177,9 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 - **`synthesize_hermes_skill`:** after tests pass, writes the skill (if enabled) and exports the trajectory.
 - **Closed loop:** prior skills → faster correct patches → fewer repairs → higher reward → lower cost.
 #### Approval and Human-in-the-Loop
-`finalize` builds an `ApprovalCard` (`risk_tier`, `patch_sha256`), though the active SDLC GitHub webhook endpoint (`app/main.py`) enforces the `autonomous_pr_review` policy and never pauses for HITL approval; human oversight occurs only at final Pull Request review.
-## 5. MCP & Auth
+- **Approval card:** `finalize` builds an `ApprovalCard` (`risk_tier`, `patch_sha256`).
+- **Autonomous PR review:** The active SDLC GitHub webhook endpoint (`app/main.py`) enforces the `autonomous_pr_review` policy and never pauses for HITL approval; human oversight occurs only at final Pull Request review.
+### MCP and Auth
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -189,7 +195,7 @@ flowchart TB
 |---|---|
 | **Gateway** | `SDLC-Harness-Gateway` exposes 12 tools (`search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, memory) over `stdio` (default) or HTTP (`http://127.0.0.1:8000/mcp`) |
 | **Auth** | Tokens must match the app's OAuth client ID audience (`gcloud` tokens are rejected); static bearer tokens expire in 1 hour |
-## 6. Security Controls
+## 3. Security Controls and Evaluation
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -322,7 +328,7 @@ print(s.status, s.composite_score, s.faithfulness, s.diagnostics)
 ```
 Replay suite: `asyncio.run(ReplayEvaluator().run_suite())` (`incident_agent.eval`) returns a `Scoreboard`; maturity: `AutonomyMaturityEvaluator.evaluate_repository(Path("."))` (`agent`). `[UNVERIFIED]` these snippets were written from the source signatures, not executed.
 
-## 7. Model Evaluation, Scoring & Reporting
+### Model Evaluation, Scoring & Reporting
 > Embedded across all three workflows: **RAG** (`7.1–7.4`), **SDLC** (`7.5–7.7`), and **Incident Agent** (`7.8`).
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -388,6 +394,9 @@ RRF in `app/db/manager.py` fuses dense and sparse ranks into `rrf_score`. `reran
 | **Repo Maturity** (`AutonomyMaturityEvaluator.evaluate_repository()`) | *"Is this repo ready for an AI agent to work on?"* (on-demand home-inspection checklist) | Grades 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → `0–100` → levels `L1–L5` (`L3` = production-grade floor) |
 | **QC Reporting** (`QualityControlPipeline.evaluate_files()` + `--prove`) | *"Did this specific code change pass all safety checks?"* (pass/fail receipt per commit/CI run) | Emits `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`); `--prove` writes `QualityProofAttestation` (`diff_sha256`, `timestamp_utc`) |
 ### 7.8 Incident Agent Replay Evaluation — `incident_agent/eval.py`
+- **SQLite `solved_incidents` store (`incident_agent/memory.py`):** Uses SQLite (`data/incident_memory.db` or `INCIDENT_MEMORY_DB`) instead of PostgreSQL for two reasons:
+  - **Offline, zero-dependency operation:** `IncidentMemory` implements deterministic retrieval (service match + token overlap) so the incident investigator agent works offline without requiring a running PostgreSQL server or embedding model.
+  - **Hermetic testing:** Keeps `incident_agent` unit and replay tests fast and self-contained.
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -405,7 +414,9 @@ flowchart TB
 .venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay
 .venv\Scripts\python.exe -c "import asyncio; from incident_agent.eval import ReplayEvaluator; print(asyncio.run(ReplayEvaluator().run_suite()))"
 ```
-## 8. Pre-Commit & CI Quality Gate
+## 4. Pre-Commit and CI Quality Gate
+- **Reusable Governance Toolkit (`quality-gate`):** Core **access-control enforcement** (`RolePolicy`, `AccessDecision`), **auditability** (`AuditLogger`, `AuditEvent`), and **agentic guardrails** (`SlidingWindowRateLimiter`, `TokenCircuitBreaker`, `StaticPolicyScanner`) are extracted into the standalone [`quality-gate`](https://github.com/Kenono2000/quality-gate) repository for multi-repo reuse. This repo consumes `SlidingWindowRateLimiter` from `quality_gate` in [`agent/guardrails.py`](agent/guardrails.py).
+  - **Setup in a new repo:** Install via `pip install "quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@main"` (or `uv pip install -e ../quality-gate` locally), then import `from quality_gate import RolePolicy, AuditLogger, SlidingWindowRateLimiter, TokenCircuitBreaker, StaticPolicyScanner`.
 ### 8.1 Overview
 A pip-installable, multi-language **pre-commit and CI quality gate** that blocks risky code (secrets, unsafe calls, lint errors) and produces a verifiable proof the check passed.
 - **Languages:** Python, JS/TS, Dart, plus language-agnostic secret checks. **Integration:** pre-commit hook, reusable GitHub Actions workflow, or CLI. **Output:** text, JSON, SARIF 2.1.0 (GitHub Code Scanning), attestation file. **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, `abyssium-studio`.
@@ -441,9 +452,9 @@ All rules are **Blocking**:
 | `DART-ANALYZE` | `dart analyze` errors |
 | **Suppression** | `# quality-gate:allow` (or `# gitleaks:allow`) on the same line for false positives |
 
-**Rule implementation:** `AST001`–`AST010` and `SCP001`–`SCP004` are pure-Python rules in `agent/quality_control.py` (toggled via `.quality-gate.yaml`) so the SDLC agent can block unsafe patches in-memory with zero external binary dependencies; `RUFF-*` delegates to the open-source `ruff` CLI. Open-source alternatives (Ruff `S`/Bandit, Gitleaks, Semgrep) can replace or complement these if external binaries are available.
-**Ruff usage:** Invoked as a subprocess (`python -m ruff check --select E,W,F,I,B,S` and `ruff format --check`) by `RuffStandardsGate` (`agent/quality_control.py`), configured via `pyproject.toml`/`ruff.toml`, and run in pre-commit/CI.
-**ScopeGuard (`SCP001`–`SCP004`):** `SCP001` blocks `..` path traversal; `SCP002` blocks `forbidden_prefixes` (`.git/`, `.env`, `secrets/`, `.github/workflows/`); `SCP003` enforces `allowed_prefixes` when non-empty; `SCP004` flags files exceeding `max_lines_per_file` (default `800`).
+- **Rule implementation:** `AST001`–`AST010` and `SCP001`–`SCP004` are pure-Python rules in `agent/quality_control.py` (toggled via `.quality-gate.yaml`) so the SDLC agent can block unsafe patches in-memory with zero external binary dependencies; `RUFF-*` delegates to `ruff`. Open-source alternatives (Ruff `S`/Bandit, Gitleaks, Semgrep) can replace or complement these if external binaries are available.
+- **Ruff usage:** Invoked as a subprocess (`python -m ruff check --select E,W,F,I,B,S` and `ruff format --check`) by `RuffStandardsGate` (`agent/quality_control.py`), configured via `pyproject.toml`/`ruff.toml`, and run in pre-commit/CI.
+- **ScopeGuard (`SCP001`–`SCP004`):** `SCP001` blocks `..` path traversal; `SCP002` blocks `forbidden_prefixes` (`.git/`, `.env`, `secrets/`, `.github/workflows/`); `SCP003` enforces `allowed_prefixes` when non-empty; `SCP004` flags files exceeding `max_lines_per_file` (default `800`).
 ### 8.4 Usage
 ```bash
 quality-gate [paths...] [--staged] [--commit REF] [--diff-base REF] [--allow-prefix PREFIX] [--no-ruff] [--prove PATH] [--json] [--sarif]
