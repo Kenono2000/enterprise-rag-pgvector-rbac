@@ -5,26 +5,25 @@
 ## Security and Governance at a Glance
 | Control area | What the project does | Status / evidence |
 |---|---|---|
-| Data access control | PostgreSQL 16 `FORCE ROW LEVEL SECURITY` plus GIN role pre-filter before vector search | Implemented `[VERIFIED-IN-REPO]` (§3, §4.1); "24 cross-engine RBAC contract tests" cited in §2. Confidence: Medium. No independent pen-test `[DATA NEEDED]` |
-| Identity and sessions | Stateless OAuth 2.0 PKCE, HMAC-signed state/cookies, 300 s state TTL, 15 min idle / 12 h max session | Implemented `[VERIFIED-IN-REPO]` (§2, §4.2). Confidence: Medium |
-| Tool gateway (MCP) | Bearer auth, token audience binding (RFC 8707), host/origin allowlist, SHA-256 tool-manifest pinning, rate limit 60 req/min | Implemented `[VERIFIED-IN-REPO]` (§5, §6, §6.2). Confidence: Medium |
-| Output safety | Grounding gate (RAG Triad), prompt-injection sanitizer, secret redaction | Implemented `[VERIFIED-IN-REPO]` (§6, §7). Effectiveness against adaptive attackers `[DATA NEEDED]`; thresholds such as context precision >0.90 are `[UNVERIFIED]` here |
-| Agent safety | AST policy blocking `eval`/`exec`/`shell=True`, per-node tool allowlists, recursion/stagnation/token breakers (8k/request, 50k/issue), kill switch | Implemented `[VERIFIED-IN-REPO]` (§6, §6.3). Confidence: Medium |
-| Human oversight | Approval gate pins patch SHA-256 and re-audits after resume on high-risk targets | Implemented `[VERIFIED-IN-REPO]` (§6). Scope limited to SDLC agent patches, not RAG answers. Confidence: Medium |
+| Data access control | PostgreSQL 16 `FORCE ROW LEVEL SECURITY` plus GIN role pre-filter before vector search | Implemented `[VERIFIED-IN-REPO]` ([Section 3](#3-design-decisions), [Section 4.1](#41-retrieval-path-in-database-rbac)); "24 cross-engine RBAC contract tests" cited in [Section 2](#2-key-numbers). Confidence: Medium. No independent pen-test `[DATA NEEDED]` |
+| Identity and sessions | Stateless OAuth 2.0 PKCE, HMAC-signed state/cookies, 300 s state TTL, 15 min idle / 12 h max session | Implemented `[VERIFIED-IN-REPO]` ([Section 2](#2-key-numbers), [Section 4.2](#42-login-flow-oauth-20-pkce)). Confidence: Medium |
+| Tool gateway (MCP) | Bearer auth, token audience binding (RFC 8707), host/origin allowlist, SHA-256 tool-manifest pinning, rate limit 60 req/min | Implemented `[VERIFIED-IN-REPO]` ([Section 5](#5-mcp--auth), [Section 6](#6-security-controls), [Section 6.2](#62-per-surface-auth)). Confidence: Medium |
+| Output safety | Grounding gate (RAG Triad), prompt-injection sanitizer, secret redaction | Implemented `[VERIFIED-IN-REPO]` ([Section 6](#6-security-controls), [Section 7](#7-model-evaluation-scoring--reporting)). Effectiveness against adaptive attackers `[DATA NEEDED]`; thresholds such as context precision >0.90 are `[UNVERIFIED]` here |
+| Agent safety | AST policy blocking `eval`/`exec`/`shell=True`, per-node tool allowlists, recursion/stagnation/token breakers (8k/request, 50k/issue), kill switch | Implemented `[VERIFIED-IN-REPO]` ([Section 6](#6-security-controls), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening)). Confidence: Medium |
 | Audit logging | Append-only `rag_access_audit_log`, stated retention >=6 months, tamper-evident | Implemented per notes `[VERIFIED-IN-REPO]`; tamper-evidence mechanism and retention enforcement `[DATA NEEDED]` |
-| Supply chain | Dependency version floors, AgBOM inventory (`policy://agbom`), pre-commit/CI quality gate emitting SHA-256 attestation | Implemented `[VERIFIED-IN-REPO]` (§6.1, §6.3, §8). CVE identifiers in §6 are `[UNVERIFIED]` here (not independently checked) |
-| Test evidence | 351 passed, 2 skipped, 0 failed (cited in §2) | `[UNVERIFIED]` as a point-in-time figure: no run date or commit. Re-run to confirm `[DATA NEEDED]` |
+| Supply chain | Dependency version floors, AgBOM inventory (`policy://agbom`), pre-commit/CI quality gate emitting SHA-256 attestation | Implemented `[VERIFIED-IN-REPO]` ([Section 6.1](#61-pre-commit-and-ci-gate), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening), [Section 8](#8-pre-commit--ci-quality-gate)). CVE identifiers in [Section 6](#6-security-controls) are `[UNVERIFIED]` here (not independently checked) |
+| Test evidence | 351 passed, 2 skipped, 0 failed (cited in [Section 2](#2-key-numbers)) | `[UNVERIFIED]` as a point-in-time figure: no run date or commit. Re-run to confirm `[DATA NEEDED]` |
 
 ## Framework Mapping and Gaps
 Target frameworks: EU AI Act, NIST AI RMF, ISO/IEC 42001. "Supports" means the feature can produce evidence toward an obligation; it does **not** mean the obligation is met.
 | Project feature | EU AI Act | NIST AI RMF | ISO/IEC 42001 |
 |---|---|---|---|
 | Append-only audit log | Art. 12 record-keeping (supports; log content/retention fit for a given system classification `[DATA NEEDED]`) | Measure / Manage (supports, High) `[OPINION]` | Operational records (supports, Low) `[OPINION]` |
-| Approval gate with patch hash pinning | Art. 14 human oversight (partial: covers agent patches only) | Govern / Manage (supports, Medium) `[OPINION]` | Not mapped |
-| AI-interaction disclosure and synthetic output marking | Art. 50 transparency (claimed in §6; implementation location `[DATA NEEDED]`) | Not addressed | Not addressed |
+| Final Pull Request review (autonomous SDLC runs with `never_ask_approval`) | Art. 14 human oversight (partial: human review occurs at final PR merge, not mid-workflow) | Govern / Manage (supports, Medium) `[OPINION]` | Not mapped |
+| AI-interaction disclosure and synthetic output marking | Art. 50 transparency (claimed in [Section 6](#6-security-controls); implementation location `[DATA NEEDED]`) | Not addressed | Not addressed |
 | Kill switch (`TokenCircuitBreaker.set_blocked()`) | Not addressed | Manage 2.4 / 4.1 as cited by author `[UNVERIFIED]` | Not addressed |
 | RBAC in database, injection/poisoning controls, AST policy | Art. 15 accuracy, robustness, cybersecurity (supports; no conformity assessment) | Measure / Manage (supports, Medium) `[OPINION]` | Not mapped |
-| RAG Triad evaluation, eval reports (§7) | Art. 15 (partial) | Measure (supports, Medium) `[OPINION]` | Not mapped |
+| RAG Triad evaluation, eval reports ([Section 7](#7-model-evaluation-scoring--reporting)) | Art. 15 (partial) | Measure (supports, Medium) `[OPINION]` | Not mapped |
 | QMS artifacts (`ISO/IEC 42001`, `EN 18286:2026`) | Art. 17 quality management | Govern | Clause-level mapping **Not addressed**; artifacts `[DATA NEEDED]` |
 **Explicit gaps (Not addressed in this repo):**
 - Art. 9 risk-management system and Art. 10 data governance (bias, representativeness): no documented process.
@@ -35,15 +34,15 @@ Target frameworks: EU AI Act, NIST AI RMF, ISO/IEC 42001. "Supports" means the f
 - ISO/IEC 42001 certification, Statement of Applicability, internal audit and management review.
 - NIST AI RMF formal profile and Govern-function policies (roles, accountability).
 - Privacy law (GDPR) and data-residency analysis.
-- Regulatory dates and standards cited in §6.3 (e.g. Art. 50 timing, `EN 18286:2026`, Implementing Decision 2026/2274, Dec 2027 Annex III deadline) are `[UNVERIFIED]`; confirm against the Official Journal before relying on them.
+- Regulatory dates and standards cited in [Section 6.3](#63-agentic-governance-and-2026-cve-hardening) (e.g. Art. 50 timing, `EN 18286:2026`, Implementing Decision 2026/2274, Dec 2027 Annex III deadline) are `[UNVERIFIED]`; confirm against the Official Journal before relying on them.
 ## Evidence Index
 | Evidence | Location |
 |---|---|
-| Safeguard tests | `tests/test_safeguards_2026_daily.py`, `tests/test_agentic_ai_2026_updates.py`, `tests/test_enterprise_rag_guardrails_2026_v2.py`, `tests/test_security_guardrails_2026.py` (run commands in §6.4) |
-| Quality gate and attestation | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` (§6.1) |
-| Threat to control table | §6 below |
-| Evaluation methods | §7 below |
-Reviewers: run the §6.4 drills yourself; do not rely on figures quoted here.
+| Safeguard tests | `tests/test_safeguards_2026_daily.py`, `tests/test_agentic_ai_2026_updates.py`, `tests/test_enterprise_rag_guardrails_2026_v2.py`, `tests/test_security_guardrails_2026.py` (run commands in [Section 6.4](#64-safeguard-verification-drills)) |
+| Quality gate and attestation | `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` ([Section 6.1](#61-pre-commit-and-ci-gate)) |
+| Threat to control table | [Section 6](#6-security-controls) below |
+| Evaluation methods | [Section 7](#7-model-evaluation-scoring--reporting) below |
+Reviewers: run the [Section 6.4](#64-safeguard-verification-drills) drills yourself; do not rely on figures quoted here.
 ## Limitations and Non-Claims
 - **No certification:** not certified, audited or attested under ISO/IEC 42001, SOC 2, or any scheme; not CE-marked.
 - **No legal compliance claim:** nothing here establishes compliance with the EU AI Act, GDPR or any regulation. Mapping above is engineering support only, not legal advice.
@@ -53,7 +52,7 @@ Reviewers: run the §6.4 drills yourself; do not rely on figures quoted here.
 - **Scope:** controls cover this repository's code paths; deployments, cloud configuration, key management and third-party model providers are out of scope.
 - **Time-sensitive content:** CVE, regulation and standard references are dated and may be outdated or incorrect.
 ## Reference and Interview Notes
-*Secondary material.* Everything below is the original study guide and cheatsheet, preserved unchanged in substance. Section numbers (§) in tables above refer to it. Claims here follow the labels above: treat uncited figures as `[UNVERIFIED]`. Original title: "Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide".
+*Secondary material.* Everything below is the original study guide and cheatsheet, preserved unchanged in substance. "Section N" links in the tables above jump to it. Claims here follow the labels above: treat uncited figures as `[UNVERIFIED]`. Original title: "Enterprise Zero-Trust RAG & Autonomous SDLC: Interview Study Guide".
 **Notes contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP and Auth](#5-mcp--auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation](#7-model-evaluation-scoring--reporting) · [8. Quality Gate](#8-pre-commit--ci-quality-gate) · [9. Glossary](#9-glossary)
 ## 1. Pitch
 A production-style RAG and autonomous SDLC platform with **security enforced in the database**, not just in the app.
@@ -231,7 +230,7 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 5. Failure → `repair_patches` → loop (max 3); rollback → restore snapshots → END.
 6. `synthesize_hermes_skill` → `finalize`: build `ApprovalCard`, `interrupt()` on high-risk, then commit, push, open PR.
 #### Approval and Human-in-the-Loop
-`finalize` builds an `ApprovalCard`: `risk_tier` (`low_risk`/`high_risk` via `PolicyEngine.classify_autonomy_risk`), `requires_human_approval` (high-risk and `SDLC_REQUIRE_HITL_HIGH_RISK=true`), and `patch_sha256` (pinned so approval can't be swapped, ASI08/ASI09). On high-risk, native `interrupt()` pauses and surfaces the review payload to the PostgreSQL checkpoint; resume only on human approval.
+`finalize` builds an `ApprovalCard` (`risk_tier`, `patch_sha256`), though the active SDLC GitHub webhook endpoint (`app/main.py`) enforces the `never_ask_approval` policy and never pauses for HITL approval; human oversight occurs only at final Pull Request review.
 ## 5. MCP & Auth
 - **Gateway server:** `SDLC-Harness-Gateway` exposes 12 tools, including `search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, and memory tools.
 - **Transports:** `stdio` (default) or HTTP at `http://127.0.0.1:8000/mcp`.

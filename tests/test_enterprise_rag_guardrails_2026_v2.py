@@ -377,7 +377,6 @@ async def test_langgraph_asi03_asi08_asi09_asi10_and_extended_ssrf_ast(tmp_path)
             "patches": [{"file_path": "schema.sql", "content": "-- altered after approval\nSELECT 2;\n"}],
             "approval_card": {
                 "risk_tier": "high_risk",
-                "requires_human_approval": True,
                 "status": "pending_human_approval",
                 "affected_files": ["schema.sql"],
                 "high_risk_files": ["schema.sql"],

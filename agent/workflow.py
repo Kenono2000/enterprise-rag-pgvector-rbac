@@ -63,7 +63,6 @@ class ApprovalCard(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     risk_tier: Literal["low_risk", "high_risk"] = "low_risk"
-    requires_human_approval: bool = False
     status: Literal["auto_approved", "pending_human_approval", "rejected"] = "auto_approved"
     affected_files: List[str] = Field(default_factory=list)
     high_risk_files: List[str] = Field(default_factory=list)
@@ -1792,7 +1791,6 @@ class LangGraphSDLCWorkflow:
 
         card = ApprovalCard(
             risk_tier="high_risk" if risk_tier == "high_risk" else "low_risk",
-            requires_human_approval=requires_hitl,
             status="pending_human_approval" if requires_hitl else "auto_approved",
             affected_files=affected,
             high_risk_files=high_risk_files,
@@ -1829,11 +1827,9 @@ class LangGraphSDLCWorkflow:
             )
             if is_approved:
                 card.status = "auto_approved"
-                card.requires_human_approval = False
                 card.reason = "Human-in-the-loop sign-off granted via native LangGraph interrupt resume."
             else:
                 card.status = "rejected"
-                card.requires_human_approval = False
                 card.reason = f"Human reviewer rejected patch proposal: {decision}"
                 return {
                     "status": "rejected",
@@ -2121,7 +2117,7 @@ class LangGraphSDLCWorkflow:
             approval = final_state.get("approval_card")
             status_str = (
                 "pending_approval"
-                if approval and approval.get("requires_human_approval")
+                if approval and approval.get("status") == "pending_human_approval"
                 else "completed"
             )
 
@@ -2223,13 +2219,11 @@ class LangGraphSDLCWorkflow:
             approval = dict(saved_state.get("approval_card") or {})
             if human_approved:
                 approval["status"] = "auto_approved"
-                approval["requires_human_approval"] = False
                 approval["reason"] = "Human-in-the-loop sign-off granted via PostgresSaver checkpoint resume."
                 saved_state["approval_card"] = approval
                 status_str = "completed"
             else:
                 approval["status"] = "rejected"
-                approval["requires_human_approval"] = False
                 approval["reason"] = "Human-in-the-loop sign-off rejected via checkpoint resume."
                 saved_state["approval_card"] = approval
                 status_str = "rejected"

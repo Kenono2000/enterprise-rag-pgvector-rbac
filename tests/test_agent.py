@@ -452,7 +452,7 @@ async def test_production_rollback_judge_healing_and_hitl(tmp_path):
     assert hitl_result["status"] == "pending_approval"
     assert hitl_result["checkpoint_backend"] == "PostgresSaver"
     assert hitl_result["approval_card"]["risk_tier"] == "high_risk"
-    assert hitl_result["approval_card"]["requires_human_approval"] is True
+    assert hitl_result["approval_card"]["status"] == "pending_human_approval"
     assert hitl_result["interrupted"] is True
     assert len(hitl_result["recalled_skills"]) == 1
 
@@ -504,7 +504,7 @@ async def test_hitl_rejection_resume_flow(tmp_path):
     assert hitl_result["status"] == "pending_approval"
     assert hitl_result["interrupted"] is True
     assert hitl_result["approval_card"]["risk_tier"] == "high_risk"
-    assert hitl_result["approval_card"]["requires_human_approval"] is True
+    assert hitl_result["approval_card"]["status"] == "pending_human_approval"
     original_checkpoint_id = hitl_result["checkpoint_id"]
 
     # Human reviewer rejects the high-risk patch proposal at the HITL gate
@@ -516,7 +516,7 @@ async def test_hitl_rejection_resume_flow(tmp_path):
     assert rejected["checkpoint_backend"] == "PostgresSaver"
     assert rejected["resumed_from"] == original_checkpoint_id
     assert rejected["approval_card"]["status"] == "rejected"
-    assert rejected["approval_card"]["requires_human_approval"] is False
+    assert rejected["approval_card"]["status"] == "rejected"
     assert rejected["resumed_natively"] is True
 
 

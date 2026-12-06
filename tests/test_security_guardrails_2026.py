@@ -168,7 +168,7 @@ async def test_resume_from_checkpoint_reaudits_poisoned_patches(tmp_path):
         state={
             "branch": "feature/evil",
             "patches": [{"file_path": "app/evil.py", "content": "eval('1+1')"}],
-            "approval_card": {"status": "pending_human_approval", "requires_human_approval": True},
+            "approval_card": {"status": "pending_human_approval"},
         },
         metadata={"status": "pending_approval"},
     )

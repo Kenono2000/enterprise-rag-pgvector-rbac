@@ -1429,7 +1429,6 @@ async def _run_workflow_autonomous(
     aligning with the 'never ask user for approval' policy.
     The workflow will:
     - Auto-classify test timeouts as "timeout"
-    - Never set requires_human_approval=True
     - Return "completed" or "timeout" status based on outcome
     """
     result = await workflow.run(payload)
