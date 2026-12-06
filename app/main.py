@@ -19,6 +19,8 @@ import time
 import hashlib
 import asyncio
 import logging
+import re
+from pathlib import Path
 from typing import List, Optional, Any
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
@@ -53,6 +55,134 @@ logging.basicConfig(
 logger = logging.getLogger("enterprise_rag")
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+# ---------------------------------------------------------------------------
+# Codebase event & error scanner — prints all detected events and errors
+# to the running service console on startup and on demand via GET /api/v1/scan
+# ---------------------------------------------------------------------------
+
+_SCAN_SKIP_DIRS = {
+    ".venv", "__pycache__", ".git", ".dsh-project-memory", "node_modules",
+    ".agent", ".agents", "build", "dist", ".mypy_cache", ".pytest_cache",
+    ".ruff_cache",
+}
+
+_SCAN_SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx"}
+
+_SCAN_EVENT_PATTERNS = [
+    ("observability.record_retrieval", re.compile(r"\.record_retrieval\(", re.IGNORECASE)),
+    ("observability.record_generation", re.compile(r"\.record_generation\(", re.IGNORECASE)),
+    ("observability.record_chat_interaction", re.compile(r"\.record_chat_interaction\(", re.IGNORECASE)),
+    ("observability.record_mcp_tool_execution", re.compile(r"\.record_mcp_tool_execution\(", re.IGNORECASE)),
+    ("observability.record_rag_triad", re.compile(r"\.record_rag_triad\(", re.IGNORECASE)),
+    ("observability.record_retrieval_audit", re.compile(r"\.record_retrieval_audit\(", re.IGNORECASE)),
+    ("logger.info", re.compile(r"\blogger\.info\(", re.IGNORECASE)),
+    ("logger.warning", re.compile(r"\blogger\.warning\(", re.IGNORECASE)),
+    ("logger.debug", re.compile(r"\blogger\.debug\(", re.IGNORECASE)),
+    ("logger.error", re.compile(r"\blogger\.error\(", re.IGNORECASE)),
+    ("sdlc.event", re.compile(r"\bSDLCEvent\b|\bparse_github_webhook\b", re.IGNORECASE)),
+    ("security.finding", re.compile(r"security\.finding\s*=\s*true|SEC\d{3}|secret_scanner|prompt_injection|ASI\d{2}", re.IGNORECASE)),
+    ("mcp.tool.event", re.compile(r"mcp_tool_execution|MCP TOOL EXECUTION", re.IGNORECASE)),
+    ("rag.triad.event", re.compile(r"rag_triad_evaluation|RAG TRIAD EVALUATION", re.IGNORECASE)),
+    ("audit.event", re.compile(r"rag_access_audit|RAG ACCESS AUDIT", re.IGNORECASE)),
+    ("console.event", re.compile(r"\bconsole\.(log|warn|info)\(", re.IGNORECASE)),
+]
+
+_SCAN_ERROR_PATTERNS = [
+    ("logger.error", re.compile(r"\blogger\.error\(", re.IGNORECASE)),
+    ("print.error", re.compile(r"\bprint\s*\(\s*\[?ERROR", re.IGNORECASE)),
+    ("console.error", re.compile(r"\bconsole\.error\(", re.IGNORECASE)),
+    ("st.error", re.compile(r"\bst\.error\(", re.IGNORECASE)),
+    ("raise.exception", re.compile(r"\braise\s+\w+[\w.]*\(", re.IGNORECASE)),
+    ("tool.error", re.compile(r"\[TOOL ERROR|Tool authorization error|tool.*error|error.*tool", re.IGNORECASE)),
+    ("http.error", re.compile(r"\b(40[0-9]|50[0-9])\b", re.IGNORECASE)),
+    ("security.violation", re.compile(r"security\.finding\s*=\s*true|scan_for_secrets|verify_ast|Severity\.BLOCKING|blocking_count", re.IGNORECASE)),
+    ("failed.failure", re.compile(r'status\s*=\s*["\']failed["\']|returncode\s*!=\s*0|returncode\s*==\s*1', re.IGNORECASE)),
+    ("except.block", re.compile(r"\bexcept\s", re.IGNORECASE)),
+]
+
+
+def _collect_scan_files(root: Path) -> List[Path]:
+    """Recursively collect source files, skipping non-source directories."""
+    files: List[Path] = []
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if any(part in _SCAN_SKIP_DIRS for part in path.parts):
+            continue
+        if path.suffix.lower() not in _SCAN_SOURCE_EXTENSIONS:
+            continue
+        files.append(path)
+    return sorted(files)
+
+
+def _is_comment_line(line: str) -> bool:
+    stripped = line.strip()
+    return stripped.startswith("#") or stripped.startswith("//") or stripped.startswith("/*")
+
+
+def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
+    """
+    Scan all project source code for structured events and errors, logging
+    each one to the running service console via the standard logger.
+
+    Returns a dict with event/error counts and details.
+    """
+    root = Path(root_dir or Path.cwd()).resolve()
+    files = _collect_scan_files(root)
+
+    all_events: list[dict] = []
+    all_errors: list[dict] = []
+
+    logger.info("[SCAN] Scanning %d source files under %s ...", len(files), root)
+    logger.info("=" * 80)
+
+    for file_path in files:
+        rel_path = file_path.relative_to(root).as_posix()
+        try:
+            content = file_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            logger.warning("[SCAN] Could not read %s: %s", rel_path, exc)
+            continue
+
+        for line_no, line in enumerate(content.splitlines(), start=1):
+            stripped = line.strip()
+            if not stripped or _is_comment_line(line):
+                continue
+
+            # Match events
+            for category, pattern in _SCAN_EVENT_PATTERNS:
+                if pattern.search(line):
+                    entry = {"file": rel_path, "line": line_no, "category": category, "text": stripped}
+                    all_events.append(entry)
+                    logger.info("  %s:%d  [%s]  %s", rel_path, line_no, category, stripped)
+                    break
+
+            # Match errors
+            for category, pattern in _SCAN_ERROR_PATTERNS:
+                if pattern.search(line):
+                    entry = {"file": rel_path, "line": line_no, "category": category, "text": stripped}
+                    all_errors.append(entry)
+                    logger.error("  %s:%d  [%s]  %s", rel_path, line_no, category, stripped)
+                    break
+
+    logger.info("  Total events: %d", len(all_events))
+    logger.info("  Total errors: %d", len(all_errors))
+    logger.info("=" * 80)
+    logger.info(
+        "[SCAN SUMMARY] Files scanned: %d | Events: %d | Errors: %d",
+        len(files), len(all_events), len(all_errors),
+    )
+
+    return {
+        "root": str(root),
+        "files_scanned": len(files),
+        "events": all_events,
+        "errors": all_errors,
+        "summary": {"total_events": len(all_events), "total_errors": len(all_errors)},
+    }
+
 
 # Gateway-level sliding-window rate limiter & token circuit breaker
 api_rate_limiter = SlidingWindowRateLimiter(
@@ -283,6 +413,13 @@ async def lifespan(app: FastAPI):
         logger.info("Database pool established.")
     except Exception as exc:
         logger.warning("Database pool initialization deferred: %s", exc)
+
+    # Scan all source code and print events & errors to the service console
+    try:
+        scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
+    except Exception as exc:  # pragma: no cover - best-effort scan
+        logger.warning("Codebase scan deferred: %s", exc)
+
     # FastMCP's StreamableHTTPSessionManager task group is only initialized by
     # the sub-application's own ASGI lifespan; a plain app.mount() never runs
     # it, so every MCP request would fail with "Task group is not initialized".
@@ -425,6 +562,17 @@ async def get_observability_metrics():
     return {
         "summary": tracer.get_metrics_summary(),
         "recent_traces": tracer.get_recent_metrics(limit=20),
+    }
+
+
+@app.get("/api/v1/scan", tags=["Observability"])
+async def scan_codebase():
+    """Scan all project source code and print events & errors to the service console."""
+    result = scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
+    return {
+        "status": "completed",
+        "files_scanned": result["files_scanned"],
+        "summary": result["summary"],
     }
 
 
