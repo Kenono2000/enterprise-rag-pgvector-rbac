@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG and Autonomous SDLC
 - **Purpose:** Reference architecture & interview study guide for an enterprise **Zero-Trust RAG + Autonomous SDLC** platform (access-control enforcement, auditability, and agentic guardrails). Verify live test counts with `pytest`.
-- **Contents:** [1. Overview and Design Decisions](#1-overview-and-design-decisions) · [2. Architecture](#2-architecture) · [3. Security Controls and Evaluation](#3-security-controls-and-evaluation) · [4. Pre-Commit and CI Quality Gate](#4-pre-commit-and-ci-quality-gate) · [5. Verify It Yourself](#5-verify-it-yourself)
+- **Contents:** [1. Overview and Design Decisions](#1-overview-and-design-decisions) · [2. Architecture](#2-architecture) · [3. Security Controls and Evaluation](#3-security-controls-and-evaluation) · [4. Pre-Commit and CI Quality Gate](#4-pre-commit-and-ci-quality-gate) · [5. Verification and Test Suite](#5-verification-and-test-suite)
 ## 1. Overview and Design Decisions
 ### 1.1 Key Numbers
 | Metric | Value | What it shows |
@@ -254,44 +254,44 @@ flowchart TB
     style S5 fill:#fee2e2,stroke:#dc26d3,stroke-width:1.5px
     style S6 fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
 ```
-| Threat | Control | Where it lives |
-|---|---|---|
-| Unauthorized data access | `FORCE RLS` + role GIN filter | Database |
-| Recall starvation | Iterative HNSW scan with bounded memory | Database |
-| Corpus poisoning | Ingestion scanner + provenance tiers | Ingestion |
-| Prompt injection | Sanitizer + untrusted-data fencing | RAG context |
-| Secret leakage | Secret redaction on all outputs + audit log | API, MCP, streaming |
-| Hallucination | Grounding gate (RAG Triad) | Response |
-| Confused deputy | Token audience binding (RFC 8707) | MCP gateway |
-| DNS rebinding / session abuse | Host and origin allowlist, bounded sessions | MCP gateway |
-| Tool poisoning | SHA-256 manifest pinning, AgBOM inventory | MCP gateway |
-| Unsafe generated code | AST policy (blocks `eval`, `exec`, `shell=True`, unsafe deserialization) | Agent + CI |
-| Checkpoint injection | Strict serializer allowlist + HMAC | Agent state |
-| Runaway agents | Rate limit, token breaker, recursion limit, stagnation breaker | Agent loop |
-| Identifier traversal & namespace bypass (`CVE-2026-118667`, `CVE-2026-48776`, `CVE-2026-118668`) | `PolicyEngine.validate_safe_identifier()`, server-derived store namespaces, `langgraph-sdk>=0.3.15` | API, MCP, LangGraph |
-| Loopback webhook & unauthenticated runtime bypass (`CVE-2026-55235`, `CVE-2026-143808`) | Auth enforcement on internal webhook routes (`langgraph-api>=0.10.0`), zero unauthenticated MCP exposure | API, MCP, Agent runtime |
-| Task cache & object-revival flaws (`CVE-2026-14742`, `CVE-2026-44843`) | Strong task-cache hashing (`langgraph>=1.2.24`) + constructor-kwarg allowlists (`langchain-core`) | Agent state |
-| SSRF & MCP sampling injection (`CVE-2026-88713`, `ASI01`, `ASI02`) | `verify_safe_url_and_traversal()`, `AST009`, `guard_mcp_sampling_request()` | Agent + MCP gateway |
-| Node privilege & inter-agent drift (`ASI03`, `ASI07`, `NIST CAISI AASI`) | `verify_node_tool_privilege()` (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` (`policy://agbom`) | Agent loop |
-| HITL TOCTOU & trust exploitation (`ASI09`, `EU AI Act Art. 14`) | `ApprovalCard.patch_sha256` pinning + post-resume re-audit on high-risk targets | Agent loop |
-| EU AI Act & ISO 42001 / EN 18286 (`Art. 50`, `Art. 12`, `EN 18286:2026`) | Art. 50 AI-interaction disclosure + synthetic output marking, >=6 mo tamper-evident `rag_access_audit_log`, ISO/IEC 42001 + `EN 18286:2026` QMS artifacts | UI, API, Database |
+### 3.1 Threat Model and Controls
+| Threat | Description | Control | Where it lives |
+|---|---|---|---|
+| 1. Unauthorized data access | Cross-tenant or unprivileged role reads | `FORCE RLS` + role GIN filter | Database |
+| 2. *Recall starvation | Vector search returning zero authorized hits | Iterative HNSW scan with bounded memory | Database |
+| 3. *Corpus poisoning | Malicious or secret-bearing documents ingested | Ingestion scanner + provenance tiers | Ingestion |
+| 4. *Prompt injection | Embedded instructions hijacking the LLM | Sanitizer + untrusted-data fencing | RAG context |
+| 5. *Secret leakage | API keys or credentials exposed in responses/logs | Secret redaction on all outputs + audit log | API, MCP, streaming |
+| 6. *Hallucination | Unsupported claims not grounded in retrieved context | Grounding gate (RAG Triad) | Response |
+| 7. *Confused deputy | Replaying a token meant for another service | Token audience binding (RFC 8707) | MCP gateway |
+| 8. *DNS rebinding / session abuse | Forged origins or hijacked sessions | Host and origin allowlist, bounded sessions | MCP gateway |
+| 9. *Tool poisoning | Tampered or swapped MCP tool schemas | SHA-256 manifest pinning, AgBOM inventory | MCP gateway |
+| 10. *Unsafe generated code | Agent-written code executing arbitrary commands | AST policy (blocks `eval`, `exec`, `shell=True`, unsafe deserialization) | Agent + CI |
+| 11. *Checkpoint injection | Forged or tampered LangGraph state checkpoints | Strict serializer allowlist + HMAC | Agent state |
+| 12. *Runaway agents | Infinite loops or unbounded token/API spend | Rate limit, token breaker, recursion limit, stagnation breaker | Agent loop |
+| 13. *Identifier traversal & namespace bypass (`CVE-2026-118667`, `CVE-2026-48776`, `CVE-2026-118668`) | Path traversal or cross-tenant store namespace access | `PolicyEngine.validate_safe_identifier()`, server-derived store namespaces, `langgraph-sdk>=0.3.15` | API, MCP, LangGraph |
+| 14. Loopback webhook & unauthenticated runtime bypass (`CVE-2026-55235`, `CVE-2026-143808`) | Unauthenticated access to internal webhook/MCP routes | Auth enforcement on internal webhook routes (`langgraph-api>=0.10.0`), zero unauthenticated MCP exposure | API, MCP, Agent runtime |
+| 15. *Task cache & object-revival flaws (`CVE-2026-14742`, `CVE-2026-44843`) | Cache collisions or unsafe object deserialization | Strong task-cache hashing (`langgraph>=1.2.24`) + constructor-kwarg allowlists (`langchain-core`) | Agent state |
+| 16. *SSRF & MCP sampling injection (`CVE-2026-88713`, `ASI01`, `ASI02`) | Internal network probing or injected sampling prompts | `verify_safe_url_and_traversal()`, `AST009`, `guard_mcp_sampling_request()` | Agent + MCP gateway |
+| 17. *Node privilege & inter-agent drift (`ASI03`, `ASI07`, `NIST CAISI AASI`) | Graph nodes calling unauthorized tools or delegating | `verify_node_tool_privilege()` (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` (`policy://agbom`) | Agent loop |
+| 18. *HITL TOCTOU & trust exploitation (`ASI09`, `EU AI Act Art. 14`) | Swapping a patch after human approval | `ApprovalCard.patch_sha256` pinning + post-resume re-audit on high-risk targets | Agent loop |
+| 19. *EU AI Act & ISO 42001 / EN 18286 (`Art. 50`, `Art. 12`, `EN 18286:2026`) | Missing AI disclosure, audit trail, or QMS compliance | Art. 50 AI-interaction disclosure + synthetic output marking, >=6 mo tamper-evident `rag_access_audit_log`, ISO/IEC 42001 + `EN 18286:2026` QMS artifacts | UI, API, Database |
 
-### 3.1 Pre-Commit and CI Gate
+### 3.2 Pre-Commit and CI Gate
 Run locally before committing:
 ```powershell
 .venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
 ```
 Exits `0` only when there are zero blocking findings. Checks: scope (protected paths), secrets, unsafe AST calls, and Ruff (`E,W,F,I,B,S`).
-### 3.2 Per-Surface Auth
-| Surface | Auth mechanism |
-|---|---|
-| **REST API** (queries, documents, memory, tokens) | Bearer token (`get_current_user`) |
-| **Health checks, metrics, GitHub webhook** | Public, but webhook requires HMAC signature |
-| **MCP gateway (`/mcp`)** | Bearer token in header or `auth_token` argument |
-### 3.3 Agentic Governance and 2026 CVE Hardening
-- **Dependency & CVE Floors (OWASP ASI04/ASI05):** Maintain `langgraph>=1.2.24` (`CVE-2026-14742` weak `_freeze` task-cache key; `CVE-2026-28277` checkpointer deserialization), `langgraph-api>=0.10.0` (`CVE-2026-55235` loopback webhook auth bypass; `CVE-2026-118668` cross-user store namespace isolation), `langgraph-sdk>=0.3.15` (`CVE-2026-48776` / `CVE-2026-118667` identifier path traversal), `langchain-core` patched for constructor revival (`CVE-2026-44843`), and `mcp` patched for WebSocket/session DoS (`CVE-2026-59950`, `CVE-2026-59951`, Go SDK `CVE-2026-34742` `>=1.4.0`).
-- **Machine-Speed Exposure & Least Privilege (AWS MadPot Dec 2026 / OWASP ASI02, ASI03, ASI07 / NIST CAISI AASI & IR 8596):** Never expose unauthenticated MCP or agent endpoints (`CVE-2026-143808`; AWS MadPot Dec 2026 observed an 800% surge in AI exploit probes and autonomous intrusions against decoy MCP servers in 12.7 min). Enforce `PolicyEngine.verify_safe_url_and_traversal()` + `AST009` (`CVE-2026-88713` internal-host SSRF), `guard_mcp_sampling_request()`, per-node tool allowlists (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` in `policy://agbom`, and NIST AI RMF `Manage 2.4`/`Manage 4.1` kill switches (`TokenCircuitBreaker.set_blocked()`).
-- **EU AI Act (Dec 2, 2026) & ISO/IEC 42001 + EN 18286:2026:** Enforce **Art. 50** AI-interaction disclosures (active Aug 2026) and machine-readable synthetic-content marking (`Art. 50(2)` transition ended Dec 2, 2026), retain **Art. 12** append-only action/policy-verdict records in `rag_access_audit_log` (>=6 months), require true in-loop **Art. 14** pause gates (`ApprovalCard.patch_sha256` + post-resume re-audit, mitigating **ASI09**), and layer **EN 18286:2026** (Implementing Decision (EU) 2026/2274, Oct 14, 2026) QMS artifacts atop **ISO/IEC 42001** ahead of the Dec 2, 2027 Annex III deadline.
+### 3.3 Authentication by Entry Point (UI, API, MCP, Webhooks)
+Each entry point enforces its own tailored authentication rather than relying on a single perimeter check:
+
+| Entry Point | Auth Mechanism | Key Safeguards |
+|---|---|---|
+| **UI (`streamlit_app.py`)** | OAuth 2.0 PKCE + HMAC-signed session cookies | `300 s` state TTL, `15 min` idle / `12 h` max session |
+| **REST API (`app/main.py`)** | Bearer ID token (`get_current_user`) | JWKS RS256 signature + `aud` matching `GOOGLE_CLIENT_ID` |
+| **MCP Gateway (`/mcp`)** | Bearer token in header or `auth_token` argument | RFC 8707 `aud`/`resource` binding, Host/Origin allowlist, `TOOL_ACL` |
+| **Webhooks & Health** | Public health/metrics; HMAC-SHA256 on webhooks | Rejects unsigned or tampered GitHub/incident webhook payloads |
 ### 3.4 30-Second Security Summary
 | Control area | What the project does | Where |
 |---|---|---|
@@ -305,7 +305,7 @@ Exits `0` only when there are zero blocking findings. Checks: scope (protected p
 
 Replay suite: `asyncio.run(ReplayEvaluator().run_suite())` (`incident_agent.eval`) returns a `Scoreboard`; maturity: `AutonomyMaturityEvaluator.evaluate_repository(Path("."))` (`agent`). `[UNVERIFIED]` these snippets were written from the source signatures, not executed.
 
-### 3.6 Model Evaluation, Scoring & Reporting
+### 3.5 Model Evaluation, Scoring & Reporting
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -340,7 +340,7 @@ flowchart TB
 | **Self-healing code (SDLC)** | `JudgeVerdict` + `TriageSummary` feed line-level errors back into `repair_patches`; `QualityControlPipeline` blocks unsafe commits |
 | **Lower cost (Hermes RL)** | `judge_score` and `repairs_used` compute RL reward and distill verified fixes into `SKILL.md` playbooks, cutting future repair loops |
 | **Audit & regression safety** | `rag_access_audit` + OTel spans provide traceability; `--prove` emits SHA-256 CI receipts; `ReplayEvaluator` catches regressions |
-### 3.7 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
+### 3.6 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -360,18 +360,18 @@ flowchart TB
 - **Metrics:** `Context Relevance` (`0.70 × term_coverage + 0.30 × avg_sim`), `Faithfulness` (`0.40 × citation_validity + 0.60 × sentence_support`), `Answer Relevance` (`0.80 × term_overlap + 0.20 × length_penalty`).
 - **Thresholds:** PASS ≥ 0.70 (composite and faithfulness); WARNING ≥ 0.45; else FAIL. `RAG_STRICT_GROUNDING_GATE=true` refuses FAILs or sub-floor similarity (`RAG_MIN_CONTEXT_SIMILARITY`).
 - **Reporting:** `get_metrics_summary()` aggregates pass rates; `rag_access_audit` logs caller, roles, query hash, doc IDs, chunk indices, and `triad_status`.
-### 3.8 Retrieval and Rerank Scoring
+### 3.7 Retrieval and Rerank Scoring
 RRF in `app/db/manager.py` fuses dense and sparse ranks into `rrf_score`. `rerank_candidates` (`libs/utilities.py`) uses a cross-encoder `rerank_score`, or the deterministic fallback `base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`; this feeds citation `similarity_score`.
-### 3.9 Agent Diff Evaluation and RL Reward — `agent/workflow.py`
+### 3.8 Agent Diff Evaluation and RL Reward — `agent/workflow.py`
 - **Judge** (Gemini Pro, `JudgeVerdict`): `verdict`, `passed`, `score`, `line_references`, `findings`. Runs `PolicyEngine.evaluate_patch` (AST, secrets, scope) and forbidden-token scans (`eval(`, `exec(`, `__import__(`, secret patterns). `score = round(max(0.0, 1.0 − penalty), 2)`, 0.5 per violation. Runs in `audit_patches`, gating pass / repair / rollback.
 - **Triage** (Gemini Flash, `TriageSummary`): `failure_category` (none / compilation_error / assertion_failure / timeout), `failing_targets`, `concise_summary`; runs in `run_tests`.
 - **Trajectory** (`HermesTrajectoryRecord`, ShareGPT): `judge_score`, `repairs_used`, `reward = round(max(0.0, judge_score − repairs_used × 0.25), 3)`, `token_efficiency_score = round(max(0.2, 1.0 − repairs_used × 0.2), 2)`.
-### 3.10 Repo Maturity and QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
+### 3.9 Repo Maturity and QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
 | Component | Plain-English Purpose | Details |
 |---|---|---|
 | **Repo Maturity** (`AutonomyMaturityEvaluator.evaluate_repository()`) | *"Is this repo ready for an AI agent to work on?"* (on-demand home-inspection checklist) | Grades 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → `0–100` → levels `L1–L5` (`L3` = production-grade floor) |
 | **QC Reporting** (`QualityControlPipeline.evaluate_files()` + `--prove`) | *"Did this specific code change pass all safety checks?"* (pass/fail receipt per commit/CI run) | Emits `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`); `--prove` writes `QualityProofAttestation` (`diff_sha256`, `timestamp_utc`) |
-### 3.11 Incident Agent Replay Evaluation — `incident_agent/eval.py`
+### 3.10 Incident Agent Replay Evaluation — `incident_agent/eval.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -395,7 +395,7 @@ flowchart TB
 ```
 ## 4. Pre-Commit and CI Quality Gate
 - **Reusable Governance Toolkit (`quality-gate`):** Core **access-control enforcement** (`RolePolicy`, `AccessDecision`), **auditability** (`AuditLogger`, `AuditEvent`), and **agentic guardrails** (`SlidingWindowRateLimiter`, `TokenCircuitBreaker`, `StaticPolicyScanner`) are extracted into the standalone [`quality-gate`](https://github.com/Kenono2000/quality-gate) repository for multi-repo reuse. This repo consumes `SlidingWindowRateLimiter` from `quality_gate` in [`agent/guardrails.py`](agent/guardrails.py).
-  - **Setup in a new repo:** See [Section 5.1 Usage](#51-usage) to install `quality-gate`, then import `from quality_gate import RolePolicy, AuditLogger, SlidingWindowRateLimiter, TokenCircuitBreaker, StaticPolicyScanner`.
+- **Setup in a new repo:** See [`quality-gate`](https://github.com/Kenono2000/quality-gate) to install, then import `from quality_gate import RolePolicy, AuditLogger, SlidingWindowRateLimiter, TokenCircuitBreaker, StaticPolicyScanner`.
 ### 4.1 Overview
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -413,10 +413,17 @@ flowchart TB
     style E fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
 ```
 A pip-installable, multi-language **pre-commit and CI quality gate** that blocks risky code (secrets, unsafe calls, lint errors) and produces a verifiable proof the check passed.
-- **Languages:** Python, JS/TS, Dart, plus language-agnostic secret checks. **Integration:** pre-commit hook, reusable GitHub Actions workflow, or CLI. **Output:** text, JSON, SARIF 2.1.0 (GitHub Code Scanning), attestation file. **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, `abyssium-studio`.
+- **Languages:** Python, JS/TS, Dart, plus language-agnostic secret checks
+- **Integration:** pre-commit hook, reusable GitHub Actions workflow, or CLI
+- **Output:** text, JSON, SARIF 2.1.0 (GitHub Code Scanning), attestation file
+- **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, `abyssium-studio`
 ### 4.2 How It Works
-1. **Select files:** paths, `--staged`, or `--commit REF` (plus `.quality-gate.yaml` policy). 2. **Scope check (`ScopeGuard`):** `SCP001`–`SCP004` path/size rules. 3. **AST & secret gates:** `AST001`–`AST010` (syntax, `eval`/`exec`, `shell=True`, secrets, SSRF). 4. **Ruff & Markdown:** `RuffStandardsGate` (`RUFF-*`) and Markdown/Mermaid fence checks (external `quality-gate` CLI also checks JS/TS `eval()` and `dart analyze`). 5. **Result:** exit `0` with no blocking findings, else `1`.
-**Diff-only mode** (CI): only changed lines are checked, so legacy debt doesn't block new work.
+1. **Select files:** paths, `--staged`, or `--commit REF` (plus `.quality-gate.yaml` policy).
+2. **Scope check (`ScopeGuard`):** `SCP001`–`SCP004` path/size rules.
+3. **AST & secret gates:** `AST001`–`AST010` (syntax, `eval`/`exec`, `shell=True`, secrets, SSRF).
+4. **Ruff & Markdown:** `RuffStandardsGate` (`RUFF-*`) and Markdown/Mermaid fence checks (external `quality-gate` CLI also checks JS/TS `eval()` and `dart analyze`).
+5. **Result:** exit `0` with no blocking findings, else `1`.
+- **Diff-only mode (CI):** only changed lines are checked, so legacy debt doesn't block new work.
 ### 4.3 Rules
 All rules are **Blocking**:
 | Rule | What it blocks |
@@ -434,45 +441,7 @@ All rules are **Blocking**:
 - **Rule implementation:** `AST001`–`AST010` and `SCP001`–`SCP004` are pure-Python rules in `agent/quality_control.py` (toggled via `.quality-gate.yaml`) so the SDLC agent can block unsafe patches in-memory with zero external binary dependencies; `RUFF-*` delegates to `ruff`. Open-source alternatives (Ruff `S`/Bandit, Gitleaks, Semgrep) can replace or complement these if external binaries are available.
 - **Ruff usage:** Invoked as a subprocess (`python -m ruff check --select E,W,F,I,B,S` and `ruff format --check`) by `RuffStandardsGate` (`agent/quality_control.py`), configured via `pyproject.toml`/`ruff.toml`, and run in pre-commit/CI.
 - **ScopeGuard (`SCP001`–`SCP004`):** `SCP001` blocks `..` path traversal; `SCP002` blocks `forbidden_prefixes` (`.git/`, `.env`, `secrets/`, `.github/workflows/`); `SCP003` enforces `allowed_prefixes` when non-empty; `SCP004` flags files exceeding `max_lines_per_file` (default `800`).
-## 5. Verify It Yourself
-### 5.1 Usage
-```bash
-quality-gate [paths...] [--staged] [--commit REF] [--diff-base REF] [--allow-prefix PREFIX] [--no-ruff] [--prove PATH] [--json] [--sarif]
-pip install "quality-gate[python] @ git+https://github.com/Kenono2000/quality-gate.git@main"
-```
-| Command / Config (`python -m scripts.agent_quality_gate ...`) | Purpose |
-|---|---|
-| `<paths...>` | Check specific files or directories (auto-loads `.quality-gate.yaml`) |
-| `--staged` | Check only `git` staged changes (pre-commit check) |
-| `--commit <REF>` | Check files changed in a specific git commit |
-| `--diff-base <REF>` | Check everything changed since a base ref |
-| `--policy <PATH> <paths...>` | Load a custom `.quality-gate.yaml` policy file |
-| `--allow-prefix <PREFIX> <paths...>` | Restrict edits to allowed path prefixes (repeatable) |
-| `--no-ruff <paths...>` | Skip Ruff lint/security checks (minimal environments) |
-| `--prove <PATH> <paths...>` | Write a SHA-256 `QualityProofAttestation` JSON file |
-| `--json` / `--sarif` | Emit structured JSON or SARIF 2.1.0 output |
-| `.quality-gate.yaml` | Auto-loaded from repo root; configures `allowed_prefixes`, `forbidden_prefixes` (`SCP002`), `max_lines_per_file` (`SCP004`, default `800`), `no_ruff`, and `rules` (`AST001`–`AST010`, `SCP001`–`SCP004`, `RUFF`) |
-```yaml
-# .pre-commit-config.yaml — runs quality-gate automatically on every local `git commit`
-repos:                                                     # List of pre-commit hook repositories
-  - repo: https://github.com/Kenono2000/quality-gate       # Source repository for the quality-gate hook
-    rev: main                                              # Branch or tag to pin the hook version
-    hooks:                                                 # Hooks enabled from this repository
-      - id: quality-gate                                   # Hook ID to run on staged files
-# GitHub Actions — runs quality-gate automatically on pull requests / pushes
-jobs:                                                      # Workflow jobs
-  gate:                                                    # Job name
-    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main # Reusable CI workflow
-    with: { paths: ".", diff-only: true, python-version: "3.11", enable-ruff: true } # Scan changed lines in "." with Python 3.11 + Ruff
-```
-### 5.2 Outputs
-- **Text:** `[quality-gate] PASSED | files=2 | langs=python,typescript | blocking=0 | warnings=0`
-- **`--prove`:** SHA-256 of file paths and contents, timestamp, file count, pass/fail counts. **`--sarif`:** SARIF 2.1.0 with file/line numbers in GitHub Code Scanning.
-### 5.3 What I'd Build Next
-- **Runtime & CI hardening:** `--stdin` pre-disk patch gate, `--strict` fail-closed mode when `ruff`/`dart` is missing, `--strict-allow` for new suppressions, and built-in agentic sink AST rules (`ASI05`).
-- **Audit & escalation:** Hash-chained `--prove` attestations (`policy_sha256`, `prev_proof_sha256`, HMAC/Sigstore) and `Severity.ESCALATE` (exit `2`) for high-risk paths.
-
-### 5.4 Live Verification Commands
+## 5. Verification and Test Suite
 Run these commands to verify controls live (if `.venv\Scripts\python.exe` is locked on Windows, substitute `uv run --with pytest` for `pytest` commands):
 
 | # | Category | Command | Pass Condition |
