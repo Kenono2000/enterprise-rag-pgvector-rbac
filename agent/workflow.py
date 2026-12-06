@@ -39,10 +39,9 @@ logger = logging.getLogger("agent.workflow")
 
 
 def _log_sdlc_step(step: str, detail: str = "") -> None:
-    """Emit a step-by-step SDLC progress line to both logger and stdout."""
+    """Emit a step-by-step SDLC progress line via the structured logger."""
     msg = f"[SDLC] {step}" + (f" | {detail}" if detail else "")
     logger.info(msg)
-    print(msg, flush=True)
 
 
 # ---------------------------------------------------------------------------
