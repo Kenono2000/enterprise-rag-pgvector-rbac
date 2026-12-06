@@ -1732,6 +1732,35 @@ class LangGraphSDLCWorkflow:
         canonical = json.dumps(canonical_items, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    def _cleanup_test_artifacts(self) -> None:
+        """Delete pytest-generated artifact directories and caches from the sandbox root.
+
+        Removes pytest-of-*/, .pytest_cache/, __pycache__/ and *.pyc files so
+        test execution artifacts are never accidentally staged or committed.
+        Safe: only removes paths under self.root, never outside it.
+        """
+        import shutil
+
+        patterns = ["pytest-of-*", ".pytest_cache", "__pycache__"]
+        removed: List[str] = []
+        for pattern in patterns:
+            for path in self.root.glob(pattern):
+                if path.is_dir():
+                    shutil.rmtree(path, ignore_errors=True)
+                    removed.append(str(path.relative_to(self.root)))
+                else:
+                    path.unlink(missing_ok=True)
+                    removed.append(str(path.relative_to(self.root)))
+        # Remove stray .pyc files left behind
+        for pyc in self.root.rglob("*.pyc"):
+            try:
+                pyc.unlink(missing_ok=True)
+                removed.append(str(pyc.relative_to(self.root)))
+            except OSError:
+                pass
+        if removed:
+            logger.info("Cleaned up test artifacts: %s", "; ".join(removed))
+
     async def finalize(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("8. finalize", f"tests_passed={state.get('tests_passed', False)}")
         priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
@@ -1812,6 +1841,11 @@ class LangGraphSDLCWorkflow:
                     "pushed": False,
                     "pr_url": None,
                 }
+
+        # Clean up pytest-generated artifact directories before staging so
+        # test execution artifacts (pytest-of-*/, __pycache__/, .pytest_cache/)
+        # never get swept into a commit.
+        self._cleanup_test_artifacts()
 
         try:
             self._git("add", "--", *(p.file_path for p in patches))
