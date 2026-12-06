@@ -3,11 +3,13 @@
 **Contents:** [1. Pitch](#1-pitch) · [2. Key Numbers](#2-key-numbers) · [3. Design Decisions](#3-design-decisions) · [4. Architecture](#4-architecture) · [5. MCP and Auth](#5-mcp--auth) · [6. Security Controls](#6-security-controls) · [7. Model Evaluation](#7-model-evaluation-scoring--reporting) · [8. Quality Gate](#8-pre-commit--ci-quality-gate)
 ## 1. Pitch
 A production-style RAG and autonomous SDLC platform with **security enforced in the database**, not just in the app.
-- **Data layer:** PostgreSQL 16 + pgvector with `FORCE ROW LEVEL SECURITY` and GIN pre-filtering on roles.
-- **Identity:** Stateless OAuth 2.0 PKCE with HMAC-signed state and cookies.
-- **Retrieval:** Hybrid dense + keyword search (RRF) with grounding checks (RAG Triad).
-- **Tool gateway:** FastMCP server that fails closed on permissions and pins tool manifests.
-- **Agents:** LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step.
+| Layer | Implementation |
+|---|---|
+| **Data layer** | PostgreSQL 16 + pgvector with `FORCE ROW LEVEL SECURITY` and GIN pre-filtering on roles |
+| **Identity** | Stateless OAuth 2.0 PKCE with HMAC-signed state and cookies |
+| **Retrieval** | Hybrid dense + keyword search (RRF) with grounding checks (RAG Triad) |
+| **Tool gateway** | FastMCP server that fails closed on permissions and pins tool manifests |
+| **Agents** | LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -32,20 +34,24 @@ flowchart TB
 | SDLC inference cost | ~65% lower | Tiered models: strong architect, mid auditor, cheap triager |
 
 ## 3. Design Decisions
-- **PG16 `FORCE RLS` + GIN `jsonb_ops`** — *Why we chose it:* Access control lives in the database, so no app bug can bypass it; *Trade-off handled:* Pre-filter on roles before vector search avoids leaking data and wasted scans
-- **`halfvec(1536)` + Matryoshka dims** — *Why we chose it:* 75% RAM reduction, and HNSW supports up to 4,000 dims; *Trade-off handled:* NaN/Inf values are scrubbed to 0.0 before write
-- **Stateless HMAC PKCE + cookie** — *Why we chose it:* No Redis needed; works across multiple workers and load balancers; *Trade-off handled:* Short TTLs bound the attack window
-- **Hybrid RRF + RAG Triad** — *Why we chose it:* Dense (semantic) + sparse (keyword) search, then a grounding check; *Trade-off handled:* Ungrounded answers are refused, not guessed
-- **FastMCP gateway** — *Why we chose it:* Standard tool interface for AI clients; *Trade-off handled:* Origin checks, manifest hashing, and per-tool permission checks
-- **LangGraph + CrewAI** — *Why we chose it:* Repeatable, checkpointed agent loops; *Trade-off handled:* Recursion limit and stagnation breaker stop runaway agents
+| Decision | Why we chose it | Trade-off handled |
+|---|---|---|
+| **PG16 `FORCE RLS` + GIN `jsonb_ops`** | Access control lives in the database, so no app bug can bypass it | Pre-filter on roles before vector search avoids leaking data and wasted scans |
+| **`halfvec(1536)` + Matryoshka dims** | 75% RAM reduction, and HNSW supports up to 4,000 dims | NaN/Inf values are scrubbed to 0.0 before write |
+| **Stateless HMAC PKCE + cookie** | No Redis needed; works across multiple workers and load balancers | Short TTLs bound the attack window |
+| **Hybrid RRF + RAG Triad** | Dense (semantic) + sparse (keyword) search, then a grounding check | Ungrounded answers are refused, not guessed |
+| **FastMCP gateway** | Standard tool interface for AI clients | Origin checks, manifest hashing, and per-tool permission checks |
+| **LangGraph + CrewAI** | Repeatable, checkpointed agent loops | Recursion limit and stagnation breaker stop runaway agents |
 
 ### 3.1 Model Roles
-- **RAG generation** — *Model:* `gpt-4o-mini`; *Used for:* Answers, UI, token accounting
-- **SDLC coding** — *Model:* `gpt-4o`; *Used for:* Patch generation
-- **Embeddings** — *Model:* `text-embedding-3-small`; *Used for:* 1536-dim vectors
-- **Reranking** — *Model:* Cross-encoder (optional); *Used for:* Reorders retrieved chunks; falls back to RRF
-- **Independent judge** — *Model:* Gemini Pro; *Used for:* Verifies agent diffs (LLM-as-a-judge)
-- **Local** — *Model:* Ollama; *Used for:* Local model execution
+| Role | Model | Used for |
+|---|---|---|
+| **RAG generation** | `gpt-4o-mini` | Answers, UI, token accounting |
+| **SDLC coding** | `gpt-4o` | Patch generation |
+| **Embeddings** | `text-embedding-3-small` | 1536-dim vectors |
+| **Reranking** | Cross-encoder (optional) | Reorders retrieved chunks; falls back to RRF |
+| **Independent judge** | Gemini Pro | Verifies agent diffs (LLM-as-a-judge) |
+| **Local** | Ollama | Local model execution |
 
 ## 4. Architecture
 ### 4.1 Retrieval Path (In-Database RBAC)
@@ -175,8 +181,10 @@ flowchart TB
     style IdP fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style GW fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
 ```
-- **Gateway:** `SDLC-Harness-Gateway` exposes 12 tools (`search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, memory) over `stdio` (default) or HTTP (`http://127.0.0.1:8000/mcp`).
-- **Auth:** Tokens must match the app's OAuth client ID audience (`gcloud` tokens are rejected); static bearer tokens expire in 1 hour.
+| Component | Details |
+|---|---|
+| **Gateway** | `SDLC-Harness-Gateway` exposes 12 tools (`search_sdlc_context`, `propose_patch`, `run_sdlc_crew`, memory) over `stdio` (default) or HTTP (`http://127.0.0.1:8000/mcp`) |
+| **Auth** | Tokens must match the app's OAuth client ID audience (`gcloud` tokens are rejected); static bearer tokens expire in 1 hour |
 ## 6. Security Controls
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -251,14 +259,16 @@ flowchart TB
 
 ### 6.1 Pre-Commit and CI Gate
 Run locally before committing:
-```bash
-python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
+```powershell
+.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
 ```
 Exits `0` only when there are zero blocking findings. Checks: scope (protected paths), secrets, unsafe AST calls, and Ruff (`E,W,F,I,B,S`).
 ### 6.2 Per-Surface Auth
-- **REST API (queries, documents, memory, tokens)**: Bearer token (`get_current_user`)
-- **Health checks, metrics, GitHub webhook**: Public, but webhook requires HMAC signature
-- **MCP gateway (`/mcp`)**: Bearer token in header or `auth_token` argument
+| Surface | Auth mechanism |
+|---|---|
+| **REST API** (queries, documents, memory, tokens) | Bearer token (`get_current_user`) |
+| **Health checks, metrics, GitHub webhook** | Public, but webhook requires HMAC signature |
+| **MCP gateway (`/mcp`)** | Bearer token in header or `auth_token` argument |
 ### 6.3 Agentic Governance and 2026 CVE Hardening
 - **Dependency & CVE Floors (OWASP ASI04/ASI05):** Maintain `langgraph>=1.2.24` (`CVE-2026-14742` weak `_freeze` task-cache key; `CVE-2026-28277` checkpointer deserialization), `langgraph-api>=0.10.0` (`CVE-2026-55235` loopback webhook auth bypass; `CVE-2026-118668` cross-user store namespace isolation), `langgraph-sdk>=0.3.15` (`CVE-2026-48776` / `CVE-2026-118667` identifier path traversal), `langchain-core` patched for constructor revival (`CVE-2026-44843`), and `mcp` patched for WebSocket/session DoS (`CVE-2026-59950`, `CVE-2026-59951`, Go SDK `CVE-2026-34742` `>=1.4.0`).
 - **Machine-Speed Exposure & Least Privilege (AWS MadPot Dec 2026 / OWASP ASI02, ASI03, ASI07 / NIST CAISI AASI & IR 8596):** Never expose unauthenticated MCP or agent endpoints (`CVE-2026-143808`; AWS MadPot Dec 2026 observed an 800% surge in AI exploit probes and autonomous intrusions against decoy MCP servers in 12.7 min). Enforce `PolicyEngine.verify_safe_url_and_traversal()` + `AST009` (`CVE-2026-88713` internal-host SSRF), `guard_mcp_sampling_request()`, per-node tool allowlists (`NODE_ALLOWED_TOOLS`), `allow_subagent_delegation: false` in `policy://agbom`, and NIST AI RMF `Manage 2.4`/`Manage 4.1` kill switches (`TokenCircuitBreaker.set_blocked()`).
@@ -275,12 +285,30 @@ Exits `0` only when there are zero blocking findings. Checks: scope (protected p
 | Supply chain | Dependency version floors, AgBOM (`policy://agbom`), pre-commit/CI quality gate with SHA-256 attestation | [Section 6.1](#61-pre-commit-and-ci-gate), [Section 8](#8-pre-commit--ci-quality-gate) |
 ### 6.5 Verify It Yourself
 Run these commands to verify controls live:
-- **Safeguard tests** — *Command:* `pytest -q tests/test_safeguards_2026_daily.py tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py`; *Pass condition:* All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected
-- **Quality gate** — *Command:* `python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json`; *Pass condition:* Exit `0`, `blocking_count == 0`, attestation JSON written
-- **Dependency floors** — *Command:* `pip list | Select-String "langgraph|langchain|mcp|fastmcp"`; *Pass condition:* `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15` and `langgraph-api>=0.10.0` if deployed, patched `mcp`
-- **RAG Triad scoring** ([Section 7.1](#71-rag-triad-evaluation--appragevaluatorpy)) — *Command:* `pytest -q tests/test_deep_eval.py`; *Pass condition:* grounded answer scores PASS, hallucinated answer FAILs, "I don't know" with no context is faithful
-- **Incident agent replay evaluation** ([Section 7.8](#78-incident-agent-replay-evaluation--incident_agentevalpy)) — *Command:* `pytest -q tests/test_incident_investigator.py -k replay`; *Pass condition:* 30-case suite passes and a wrong root cause is graded as a failure
-- **Repo maturity score** ([Section 7.7](#77-repo-maturity-and-qc-reporting--agentworkflowpy-agentquality_controlpy)) — *Command:* `pytest -q tests/test_agent.py -k autonomy_maturity`; *Pass condition:* returns a 0–100 readiness report
+- **Safeguard tests** (*Pass condition:* All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected):
+```powershell
+.venv\Scripts\python.exe -m pytest -q tests/test_safeguards_2026_daily.py tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py
+```
+- **Quality gate** (*Pass condition:* Exit `0`, `blocking_count == 0`, attestation JSON written):
+```powershell
+.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
+```
+- **Dependency floors** (*Pass condition:* `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15` and `langgraph-api>=0.10.0` if deployed, patched `mcp`):
+```powershell
+.venv\Scripts\python.exe -m pip list | Select-String "langgraph|langchain|mcp|fastmcp"
+```
+- **RAG Triad scoring** ([Section 7.1](#71-rag-triad-evaluation--appragevaluatorpy)) (*Pass condition:* grounded answer scores PASS, hallucinated answer FAILs, "I don't know" with no context is faithful):
+```powershell
+.venv\Scripts\python.exe -m pytest -q tests/test_deep_eval.py
+```
+- **Incident agent replay evaluation** ([Section 7.8](#78-incident-agent-replay-evaluation--incident_agentevalpy)) (*Pass condition:* 30-case suite passes and a wrong root cause is graded as a failure):
+```powershell
+.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay
+```
+- **Repo maturity score** ([Section 7.7](#77-repo-maturity-and-qc-reporting--agentworkflowpy-agentquality_controlpy)) (*Pass condition:* returns a 0–100 readiness report):
+```powershell
+.venv\Scripts\python.exe -m pytest -q tests/test_agent.py -k autonomy_maturity
+```
 - **Score your own answer manually** — no CLI exists for these evaluators (`agent`'s CLI has `status`, `recall`, `crew`, `synthesize`, `checkpoints` only), so call them from Python in the project environment, e.g. `python -c` or a script run from the repo root:
 ```python
 from app.rag.evaluator import RAGTriadEvaluator
@@ -331,7 +359,15 @@ flowchart TB
     style Eval fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style Board fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
 ```
-30-case replay suite graded on tool selection, argument validity, root cause accuracy, and trajectory step cap.
+| Aspect | Details |
+|---|---|
+| **Purpose** | Benchmarks and regression-tests the incident investigation agent across 10 seeded incidents × 3 permutations × 3 runs (30 cases) on tool selection, argument validity, root-cause accuracy, and trajectory step cap, outputting a `Scoreboard` with pass rates and failure taxonomy |
+| **Test coverage** (`tests/test_incident_investigator.py`) | Fixed triage/routing, reason-act loop (step cap, error handling, truncation), 6 read-only MCP tools + RBAC/rate-limit dispatch, SQLite similarity memory, 3-analyst orchestrator synthesis, 30-case replay suite (`-k replay`), guardrails (token/time budgets, `tool_output` fencing), and webhook HMAC verification |
+| **Run on demand** | Not part of the pre-commit/CI quality gate; run via `pytest` or `ReplayEvaluator().run_suite()` below |
+```powershell
+.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay
+.venv\Scripts\python.exe -c "import asyncio; from incident_agent.eval import ReplayEvaluator; print(asyncio.run(ReplayEvaluator().run_suite()))"
+```
 ## 8. Pre-Commit & CI Quality Gate
 ### 8.1 Overview
 A pip-installable, multi-language **pre-commit and CI quality gate** that blocks risky code (secrets, unsafe calls, lint errors) and produces a verifiable proof the check passed.
