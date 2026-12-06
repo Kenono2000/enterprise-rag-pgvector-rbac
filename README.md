@@ -96,7 +96,6 @@ flowchart TB
 | Aspect | Details |
 |---|---|
 | **Role sanitization** | `sanitize_roles_for_query()` is the single source of truth for all backends; fails closed to an empty role list |
-| **Why GIN before HNSW** | Filtering roles first avoids *recall starvation* (vector search returning zero results because candidates are filtered out afterward) |
 | **Write locks** | Retrieval runs in `read_only` mode; the connection pool resets RLS context on release |
 
 **Ingestion and Hybrid RAG**
@@ -277,13 +276,7 @@ flowchart TB
 | 18. *HITL TOCTOU & trust exploitation (`ASI09`, `EU AI Act Art. 14`) | Swapping a patch after human approval | `ApprovalCard.patch_sha256` pinning + post-resume re-audit on high-risk targets | Agent loop |
 | 19. *EU AI Act & ISO 42001 / EN 18286 (`Art. 50`, `Art. 12`, `EN 18286:2026`) | Missing AI disclosure, audit trail, or QMS compliance | Art. 50 AI-interaction disclosure + synthetic output marking, >=6 mo tamper-evident `rag_access_audit_log`, ISO/IEC 42001 + `EN 18286:2026` QMS artifacts | UI, API, Database |
 
-### 3.2 Pre-Commit and CI Gate
-Run locally before committing:
-```powershell
-.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json
-```
-Exits `0` only when there are zero blocking findings. Checks: scope (protected paths), secrets, unsafe AST calls, and Ruff (`E,W,F,I,B,S`).
-### 3.3 Authentication by Entry Point (UI, API, MCP, Webhooks)
+### 3.2 Authentication by Entry Point (UI, API, MCP, Webhooks)
 Each entry point enforces its own tailored authentication rather than relying on a single perimeter check:
 
 | Entry Point | Auth Mechanism | Key Safeguards |
@@ -292,20 +285,7 @@ Each entry point enforces its own tailored authentication rather than relying on
 | **REST API (`app/main.py`)** | Bearer ID token (`get_current_user`) | JWKS RS256 signature + `aud` matching `GOOGLE_CLIENT_ID` |
 | **MCP Gateway (`/mcp`)** | Bearer token in header or `auth_token` argument | RFC 8707 `aud`/`resource` binding, Host/Origin allowlist, `TOOL_ACL` |
 | **Webhooks & Health** | Public health/metrics; HMAC-SHA256 on webhooks | Rejects unsigned or tampered GitHub/incident webhook payloads |
-### 3.4 30-Second Security Summary
-| Control area | What the project does | Where |
-|---|---|---|
-| Data access control | PostgreSQL 16 `FORCE ROW LEVEL SECURITY` + GIN role pre-filter before vector search | [Section 3](#3-design-decisions), [Section 4.1](#41-retrieval-path-in-database-rbac) |
-| Identity and sessions | Stateless OAuth 2.0 PKCE, HMAC-signed state/cookies, 300 s state TTL, 15 min idle / 12 h max session | [Section 2](#2-key-numbers), [Section 4.2](#42-login-flow-oauth-20-pkce) |
-| Tool gateway (MCP) | Bearer auth, token audience binding (RFC 8707), host/origin allowlist, SHA-256 tool-manifest pinning, 60 req/min | [Section 5](#5-mcp--auth), [Section 6.2](#62-per-surface-auth) |
-| Output safety | Grounding gate (RAG Triad), prompt-injection sanitizer, secret redaction | [Section 6](#6-security-controls), [Section 7](#7-model-evaluation-scoring--reporting) |
-| Agent safety | AST policy (`eval`/`exec`/`shell=True`), per-node tool allowlists, recursion/stagnation/token breakers (8k/50k), kill switch | [Section 6](#6-security-controls), [Section 6.3](#63-agentic-governance-and-2026-cve-hardening) |
-| Audit logging | Append-only `rag_access_audit_log`, >=6 months retention | `app/observability.py` |
-| Supply chain | Dependency version floors, AgBOM (`policy://agbom`), pre-commit/CI quality gate with SHA-256 attestation | [Section 6.1](#61-pre-commit-and-ci-gate), [Section 8](#8-pre-commit--ci-quality-gate) |
-
-Replay suite: `asyncio.run(ReplayEvaluator().run_suite())` (`incident_agent.eval`) returns a `Scoreboard`; maturity: `AutonomyMaturityEvaluator.evaluate_repository(Path("."))` (`agent`). `[UNVERIFIED]` these snippets were written from the source signatures, not executed.
-
-### 3.5 Model Evaluation, Scoring & Reporting
+### 3.3 Model Evaluation, Scoring & Reporting
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -327,12 +307,12 @@ flowchart TB
 ```
 > Embedded across all three workflows: **RAG** (`3.7–3.8`), **SDLC** (`3.9–3.10`), and **Incident Agent** (`3.11`).
 
-| Evaluator | Manual Command | Sample Output / Result | Where Stored |
-|---|---|---|---|
-| **RAG Triad (`3.7`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_deep_eval.py` | `RAGTriadScore(status='PASS', composite_score=0.88, context_relevance=0.92, faithfulness=0.90, answer_relevance=0.82)` | Ring buffer (cap `1000`), OTel spans (`rag.triad.*`), `rag_access_audit` |
-| **Repo Maturity (`3.10`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_agent.py -k autonomy_maturity` | `0–100` score, level `L1–L5` (`L3` = production-grade floor), 8-pillar breakdown | In-memory only (on-demand) |
-| **QC Reporting (`3.10`)** | `.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | `QUALITY_GATE_PASSED (audit_id=qc-..., files=..., warnings=0)` + `.pytest_cache/quality_proof.json` | Stdout by default; JSON at `--prove <PATH>` |
-| **Incident Replay (`3.11`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay` | `Scoreboard` across `30` cases (`10 × 3 × 3`): tool, args, root cause, trajectory pass rates + failure taxonomy | In-memory `Scoreboard` (on-demand) |
+| Evaluator | Sample Output / Result | Where Stored |
+|---|---|---|
+| **RAG Triad (`3.4`)** | `RAGTriadScore(status='PASS', composite_score=0.88, context_relevance=0.92, faithfulness=0.90, answer_relevance=0.82)` | Ring buffer (cap `1000`), OTel spans (`rag.triad.*`), `rag_access_audit` |
+| **Repo Maturity (`3.7`)** | `0–100` score, level `L1–L5` (`L3` = production-grade floor), 8-pillar breakdown | In-memory only (on-demand) |
+| **QC Reporting (`3.7`)** | `QUALITY_GATE_PASSED (audit_id=qc-..., files=..., warnings=0)` + `.pytest_cache/quality_proof.json` | Stdout by default; JSON at `--prove <PATH>` |
+| **Incident Replay (`3.8`)** | `Scoreboard` across `30` cases (`10 × 3 × 3`): tool, args, root cause, trajectory pass rates + failure taxonomy | In-memory `Scoreboard` (on-demand) |
 
 | Value | How Evaluation Results Are Used |
 |---|---|
@@ -340,7 +320,7 @@ flowchart TB
 | **Self-healing code (SDLC)** | `JudgeVerdict` + `TriageSummary` feed line-level errors back into `repair_patches`; `QualityControlPipeline` blocks unsafe commits |
 | **Lower cost (Hermes RL)** | `judge_score` and `repairs_used` compute RL reward and distill verified fixes into `SKILL.md` playbooks, cutting future repair loops |
 | **Audit & regression safety** | `rag_access_audit` + OTel spans provide traceability; `--prove` emits SHA-256 CI receipts; `ReplayEvaluator` catches regressions |
-### 3.6 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
+### 3.4 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -360,18 +340,18 @@ flowchart TB
 - **Metrics:** `Context Relevance` (`0.70 × term_coverage + 0.30 × avg_sim`), `Faithfulness` (`0.40 × citation_validity + 0.60 × sentence_support`), `Answer Relevance` (`0.80 × term_overlap + 0.20 × length_penalty`).
 - **Thresholds:** PASS ≥ 0.70 (composite and faithfulness); WARNING ≥ 0.45; else FAIL. `RAG_STRICT_GROUNDING_GATE=true` refuses FAILs or sub-floor similarity (`RAG_MIN_CONTEXT_SIMILARITY`).
 - **Reporting:** `get_metrics_summary()` aggregates pass rates; `rag_access_audit` logs caller, roles, query hash, doc IDs, chunk indices, and `triad_status`.
-### 3.7 Retrieval and Rerank Scoring
+### 3.5 Retrieval and Rerank Scoring
 RRF in `app/db/manager.py` fuses dense and sparse ranks into `rrf_score`. `rerank_candidates` (`libs/utilities.py`) uses a cross-encoder `rerank_score`, or the deterministic fallback `base_sim × 0.5 + term_overlap × 0.35 + rrf × 0.15`; this feeds citation `similarity_score`.
-### 3.8 Agent Diff Evaluation and RL Reward — `agent/workflow.py`
+### 3.6 Agent Diff Evaluation and RL Reward — `agent/workflow.py`
 - **Judge** (Gemini Pro, `JudgeVerdict`): `verdict`, `passed`, `score`, `line_references`, `findings`. Runs `PolicyEngine.evaluate_patch` (AST, secrets, scope) and forbidden-token scans (`eval(`, `exec(`, `__import__(`, secret patterns). `score = round(max(0.0, 1.0 − penalty), 2)`, 0.5 per violation. Runs in `audit_patches`, gating pass / repair / rollback.
 - **Triage** (Gemini Flash, `TriageSummary`): `failure_category` (none / compilation_error / assertion_failure / timeout), `failing_targets`, `concise_summary`; runs in `run_tests`.
 - **Trajectory** (`HermesTrajectoryRecord`, ShareGPT): `judge_score`, `repairs_used`, `reward = round(max(0.0, judge_score − repairs_used × 0.25), 3)`, `token_efficiency_score = round(max(0.2, 1.0 − repairs_used × 0.2), 2)`.
-### 3.9 Repo Maturity and QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
+### 3.7 Repo Maturity and QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
 | Component | Plain-English Purpose | Details |
 |---|---|---|
 | **Repo Maturity** (`AutonomyMaturityEvaluator.evaluate_repository()`) | *"Is this repo ready for an AI agent to work on?"* (on-demand home-inspection checklist) | Grades 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → `0–100` → levels `L1–L5` (`L3` = production-grade floor) |
 | **QC Reporting** (`QualityControlPipeline.evaluate_files()` + `--prove`) | *"Did this specific code change pass all safety checks?"* (pass/fail receipt per commit/CI run) | Emits `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`); `--prove` writes `QualityProofAttestation` (`diff_sha256`, `timestamp_utc`) |
-### 3.10 Incident Agent Replay Evaluation — `incident_agent/eval.py`
+### 3.8 Incident Agent Replay Evaluation — `incident_agent/eval.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
@@ -388,11 +368,7 @@ flowchart TB
 |---|---|
 | **Purpose** | Benchmarks and regression-tests the incident investigation agent across 10 seeded incidents × 3 permutations × 3 runs (30 cases) on tool selection, argument validity, root-cause accuracy, and trajectory step cap, outputting a `Scoreboard` with pass rates and failure taxonomy |
 | **Test coverage** (`tests/test_incident_investigator.py`) | Fixed triage/routing, reason-act loop (step cap, error handling, truncation), 6 read-only MCP tools + RBAC/rate-limit dispatch, SQLite similarity memory, 3-analyst orchestrator synthesis, 30-case replay suite (`-k replay`), guardrails (token/time budgets, `tool_output` fencing), and webhook HMAC verification |
-| **Run on demand** | Not part of the pre-commit/CI quality gate; run via `pytest` or `ReplayEvaluator().run_suite()` below |
-```powershell
-.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay
-.venv\Scripts\python.exe -c "import asyncio; from incident_agent.eval import ReplayEvaluator; print(asyncio.run(ReplayEvaluator().run_suite()))"
-```
+| **Run on demand** | Not part of the pre-commit/CI quality gate; see [Section 5](#5-verification-and-test-suite) |
 ## 4. Pre-Commit and CI Quality Gate
 - **Reusable Governance Toolkit (`quality-gate`):** Core **access-control enforcement** (`RolePolicy`, `AccessDecision`), **auditability** (`AuditLogger`, `AuditEvent`), and **agentic guardrails** (`SlidingWindowRateLimiter`, `TokenCircuitBreaker`, `StaticPolicyScanner`) are extracted into the standalone [`quality-gate`](https://github.com/Kenono2000/quality-gate) repository for multi-repo reuse. This repo consumes `SlidingWindowRateLimiter` from `quality_gate` in [`agent/guardrails.py`](agent/guardrails.py).
 - **Setup in a new repo:** See [`quality-gate`](https://github.com/Kenono2000/quality-gate) to install, then import `from quality_gate import RolePolicy, AuditLogger, SlidingWindowRateLimiter, TokenCircuitBreaker, StaticPolicyScanner`.
@@ -417,14 +393,8 @@ A pip-installable, multi-language **pre-commit and CI quality gate** that blocks
 - **Integration:** pre-commit hook, reusable GitHub Actions workflow, or CLI
 - **Output:** text, JSON, SARIF 2.1.0 (GitHub Code Scanning), attestation file
 - **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, `abyssium-studio`
-### 4.2 How It Works
-1. **Select files:** paths, `--staged`, or `--commit REF` (plus `.quality-gate.yaml` policy).
-2. **Scope check (`ScopeGuard`):** `SCP001`–`SCP004` path/size rules.
-3. **AST & secret gates:** `AST001`–`AST010` (syntax, `eval`/`exec`, `shell=True`, secrets, SSRF).
-4. **Ruff & Markdown:** `RuffStandardsGate` (`RUFF-*`) and Markdown/Mermaid fence checks (external `quality-gate` CLI also checks JS/TS `eval()` and `dart analyze`).
-5. **Result:** exit `0` with no blocking findings, else `1`.
 - **Diff-only mode (CI):** only changed lines are checked, so legacy debt doesn't block new work.
-### 4.3 Rules
+### 4.2 Rules
 All rules are **Blocking**:
 | Rule | What it blocks |
 |---|---|
@@ -449,14 +419,6 @@ Run these commands to verify controls live (if `.venv\Scripts\python.exe` is loc
 | 1 | **Safeguard Tests** | `.venv\Scripts\python.exe -m pytest -q tests/test_safeguards_2026_daily.py tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py` | All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected |
 | 2 | **Quality Gate CLI** | `.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | Exit `0`, `blocking_count == 0`, attestation JSON written |
 | 3 | **Dependency Floors** | `.venv\Scripts\python.exe -m pip list \| Select-String "langgraph\|langchain\|mcp\|fastmcp"` | `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15`, `langgraph-api>=0.10.0`, patched `mcp` |
-| 4 | **RAG Triad Scoring** | `.venv\Scripts\python.exe -m pytest -q tests/test_deep_eval.py` | Grounded answer PASSes, hallucinated FAILs, `"I don't know"` with no context is faithful |
-| 5 | **Incident Agent Replay** | `.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay` | 30-case suite passes; wrong root cause graded as failure |
+| 4 | **Incident Agent Replay** | `.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay` | 30-case suite passes; wrong root cause graded as failure |
+| 5 | **RAG Triad Scoring** | `.venv\Scripts\python.exe -m pytest -q tests/test_deep_eval.py` | Grounded answer PASSes, hallucinated FAILs, `"I don't know"` with no context is faithful |
 | 6 | **Repo Maturity Score** | `.venv\Scripts\python.exe -m pytest -q tests/test_agent.py -k autonomy_maturity` | Returns `0–100` readiness report (`L1–L5`) |
-
-- **Score your own answer manually** — no CLI exists for these evaluators (`agent`'s CLI has `status`, `recall`, `crew`, `synthesize`, `checkpoints` only), so call them from Python at the repo root:
-```python
-from app.rag.evaluator import RAGTriadEvaluator
-chunks = [{"id": "1", "chunk_index": 0, "title": "Security Architecture", "text": "All database access requires zero-trust RBAC role evaluation.", "document_id": "d1", "metadata": {}}]
-s = RAGTriadEvaluator.evaluate_triad("What are the RBAC requirements?", "All database access requires RBAC role evaluation [Doc: Security Architecture, Chunk 0].", chunks)
-print(s.status, s.composite_score, s.faithfulness, s.diagnostics)
-```
