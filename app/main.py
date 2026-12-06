@@ -1412,7 +1412,7 @@ async def memory_list_threads(
 
 
 # ---------------------------------------------------------------------------
-# Autonomous SDLC GitHub Webhook Endpoint (Policy: never_ask_approval)
+# Autonomous SDLC GitHub Webhook Endpoint (Policy: autonomous_pr_review)
 # ---------------------------------------------------------------------------
 
 SDLC_WEBHOOK_TIMEOUT = float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0"))
@@ -1477,14 +1477,14 @@ async def github_webhook(
             return {
                 "status": "timeout",
                 "message": f"SDLC workflow timed out after {SDLC_WEBHOOK_TIMEOUT}s",
-                "policy": "never_ask_approval",
+                "policy": "autonomous_pr_review",
                 "suggestion": "Increase SDLC_WEBHOOK_TIMEOUT or simplify the issue",
             }
         except Exception as e:
             return {
                 "status": "error",
                 "message": str(e),
-                "policy": "never_ask_approval",
+                "policy": "autonomous_pr_review",
             }
 
     return {"status": "ignored", "event": x_github_event}

@@ -39,7 +39,7 @@
 - When generating or auditing code in this repository, strictly adhere to `code-reviewer` standards and verify RAG retrieval/prompts using `rag-evaluator`.
 - When coordinating multi-step or multi-agent workflows, follow `fleet-planner` patterns.
 - When authoring or refactoring architecture or workflow diagrams, apply `mermaid-diagram-optimizer` and adhere strictly to the MDHero (Mermaid 11.17.2) Compatibility Specification below. For multi-subgraph diagrams, prefer `flowchart TB` so subgraphs stack into a compact vertical square layout.
-- **SDLC Autonomy (`never_ask_approval`)**: Never introduce `requires_human_approval` or mid-workflow HITL pause gates in the SDLC agent; human oversight occurs only at final Pull Request review.
+- **SDLC Autonomy (`autonomous_pr_review`)**: Never introduce `requires_human_approval` or mid-workflow HITL pause gates in the SDLC agent; human oversight occurs only at final Pull Request review.
 - **Declarative Quality Gate**: Keep `.quality-gate.yaml` aligned with `agent/quality_control.py` rule IDs (`AST001`–`AST010`, `SCP001`–`SCP004`, `RUFF`).
 
 ## Instruction: MDHero-Compatible Mermaid Output (Mermaid 11.17.2)

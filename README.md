@@ -64,9 +64,11 @@ flowchart TB
     style HNSW fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style RLS fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-- **Role sanitization:** one function (`sanitize_roles_for_query()`) is the single source of truth for all backends; it fails closed to an empty role list.
-- **Why GIN before HNSW:** filtering roles first avoids *recall starvation*, where a vector search returns zero results because most candidates are filtered out afterward.
-- **Write locks:** retrieval runs in `read_only` mode; the connection pool resets RLS context on release.
+| Aspect | Details |
+|---|---|
+| **Role sanitization** | `sanitize_roles_for_query()` is the single source of truth for all backends; fails closed to an empty role list |
+| **Why GIN before HNSW** | Filtering roles first avoids *recall starvation* (vector search returning zero results because candidates are filtered out afterward) |
+| **Write locks** | Retrieval runs in `read_only` mode; the connection pool resets RLS context on release |
 ### 4.2 Login Flow (OAuth 2.0 PKCE)
 ```mermaid
 %%{init: {'sequence': {'messageMargin': 22, 'actorMargin': 30, 'boxMargin': 6}}}%%
@@ -84,11 +86,11 @@ sequenceDiagram
     IdP-->>App: Signed ID token (RS256)
     App-->>Browser: Set session cookie
 ```
-**The three PKCE terms:**
-
-- **`code_verifier`** — *What it is:* Random secret the app generates; *Stays private?:* **Yes**, only sent in the back-channel token exchange
-- **`code_challenge`** — *What it is:* SHA-256 hash of the verifier; *Stays private?:* No, sent in the browser redirect
-- **`code`** — *What it is:* One-time code from the IdP; *Stays private?:* No, comes back through the browser
+| PKCE Term | What it is | Stays private? |
+|---|---|---|
+| **`code_verifier`** | Random secret the app generates | **Yes**, only sent in the back-channel token exchange |
+| **`code_challenge`** | SHA-256 hash of the verifier | No, sent in the browser redirect |
+| **`code`** | One-time code from the IdP | No, comes back through the browser |
 
 **Why it's secure:** an attacker who intercepts the `code` can't redeem it without the verifier, and they can't derive the verifier from the challenge because hashes are one-way.
 **Other safeguards:** `state` is HMAC-signed (300 s TTL); the ID token is verified with leeway of 60 s for clock skew; user claims are validated with strict schemas that reject unknown fields.
@@ -102,9 +104,11 @@ flowchart TB
     style Fence fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style Triad fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-- **Ingestion:** de-duplicate with SHA-256, scan for poisoned content and secrets before embedding, and tag each chunk with provenance (`verified` or `quarantined`).
-- **Prompt injection defense:** detects hidden Unicode, encoded payloads, and delimiter escapes; untrusted text is wrapped in explicit `<<<UNTRUSTED_DATA>>>` markers. Applied at ingestion to retrieved document chunks (quarantined/fenced) and at query time to the user's search request text before it reaches the LLM prompt.
-- **Grounding gate:** answers below a context-similarity threshold are refused and a `guardrail` event is sent to the client.
+| Stage | Details |
+|---|---|
+| **Ingestion** | SHA-256 dedupe, poison & secret scan before embedding, provenance tag (`verified` or `quarantined`) |
+| **Prompt injection defense** | Detects hidden Unicode, encoded payloads, and delimiter escapes; wraps untrusted chunks and query text in `<<<UNTRUSTED_DATA>>>` markers |
+| **Grounding gate** | Refuses answers below the context-similarity threshold and emits a `guardrail` SSE event |
 ### 4.4 Agent Gateway and SDLC Loop
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -168,7 +172,7 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 - **`synthesize_hermes_skill`:** after tests pass, writes the skill (if enabled) and exports the trajectory.
 - **Closed loop:** prior skills → faster correct patches → fewer repairs → higher reward → lower cost.
 #### Approval and Human-in-the-Loop
-`finalize` builds an `ApprovalCard` (`risk_tier`, `patch_sha256`), though the active SDLC GitHub webhook endpoint (`app/main.py`) enforces the `never_ask_approval` policy and never pauses for HITL approval; human oversight occurs only at final Pull Request review.
+`finalize` builds an `ApprovalCard` (`risk_tier`, `patch_sha256`), though the active SDLC GitHub webhook endpoint (`app/main.py`) enforces the `autonomous_pr_review` policy and never pauses for HITL approval; human oversight occurs only at final Pull Request review.
 ## 5. MCP & Auth
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -319,7 +323,39 @@ print(s.status, s.composite_score, s.faithfulness, s.diagnostics)
 Replay suite: `asyncio.run(ReplayEvaluator().run_suite())` (`incident_agent.eval`) returns a `Scoreboard`; maturity: `AutonomyMaturityEvaluator.evaluate_repository(Path("."))` (`agent`). `[UNVERIFIED]` these snippets were written from the source signatures, not executed.
 
 ## 7. Model Evaluation, Scoring & Reporting
-> Evaluation and scoring are embedded in request/response and agent-loop lifecycles (no separate nightly benchmark).
+> Embedded across all three workflows: **RAG** (`7.1–7.4`), **SDLC** (`7.5–7.7`), and **Incident Agent** (`7.8`).
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart TB
+    subgraph RAG ["RAG Workflow (7.1-7.4)"]
+        direction TB
+        R1["Retrieve + RRF &amp; Rerank (7.4)"] --> R2["Generate Answer"] --> R3["RAGTriadEvaluator (7.1)"] --> R4["enforce_grounding_gate (7.2)"] --> R5["OTel + rag_access_audit (7.3)"]
+    end
+    subgraph SDLC ["SDLC Workflow (7.5-7.7)"]
+        direction TB
+        S1["propose_patches"] --> S2["audit_patches: JudgeVerdict (7.5)"] --> S3["run_tests: TriageSummary (7.5)"] --> S4["synthesize_hermes: RL Reward (7.6)"] --> S5["QualityControlPipeline (7.7)"]
+    end
+    subgraph INC ["Incident Agent (7.8)"]
+        direction TB
+        I1["On-Demand: ReplayEvaluator (30 cases)"]
+    end
+    style RAG fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style SDLC fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+    style INC fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
+```
+| Evaluator | Manual Command | Sample Output / Result | Where Stored |
+|---|---|---|---|
+| **RAG Triad (`7.1`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_deep_eval.py` | `RAGTriadScore(status='PASS', composite_score=0.88, context_relevance=0.92, faithfulness=0.90, answer_relevance=0.82)` | Ring buffer (cap `1000`), OTel spans (`rag.triad.*`), `rag_access_audit` |
+| **Repo Maturity (`7.7`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_agent.py -k autonomy_maturity` | `0–100` score, level `L1–L5` (`L3` = production-grade floor), 8-pillar breakdown | In-memory only (on-demand) |
+| **QC Reporting (`7.7`)** | `.venv\Scripts\python.exe -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` | `QUALITY_GATE_PASSED (audit_id=qc-..., files=..., warnings=0)` + `.pytest_cache/quality_proof.json` | Stdout by default; JSON at `--prove <PATH>` |
+| **Incident Replay (`7.8`)** | `.venv\Scripts\python.exe -m pytest -q tests/test_incident_investigator.py -k replay` | `Scoreboard` across `30` cases (`10 × 3 × 3`): tool, args, root cause, trajectory pass rates + failure taxonomy | In-memory `Scoreboard` (on-demand) |
+
+| Value | How Evaluation Results Are Used |
+|---|---|
+| **Stop hallucinations (RAG)** | `RAGTriadEvaluator` + `enforce_grounding_gate()` block ungrounded answers (`SAFE_REFUSAL_TEXT`) before delivery |
+| **Self-healing code (SDLC)** | `JudgeVerdict` + `TriageSummary` feed line-level errors back into `repair_patches`; `QualityControlPipeline` blocks unsafe commits |
+| **Lower cost (Hermes RL)** | `judge_score` and `repairs_used` compute RL reward and distill verified fixes into `SKILL.md` playbooks, cutting future repair loops |
+| **Audit & regression safety** | `rag_access_audit` + OTel spans provide traceability; `--prove` emits SHA-256 CI receipts; `ReplayEvaluator` catches regressions |
 ### 7.1–7.3 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -347,9 +383,10 @@ RRF in `app/db/manager.py` fuses dense and sparse ranks into `rrf_score`. `reran
 - **Triage** (Gemini Flash, `TriageSummary`): `failure_category` (none / compilation_error / assertion_failure / timeout), `failing_targets`, `concise_summary`; runs in `run_tests`.
 - **Trajectory** (`HermesTrajectoryRecord`, ShareGPT): `judge_score`, `repairs_used`, `reward = round(max(0.0, judge_score − repairs_used × 0.25), 3)`, `token_efficiency_score = round(max(0.2, 1.0 − repairs_used × 0.2), 2)`.
 ### 7.7 Repo Maturity and QC Reporting — `agent/workflow.py`, `agent/quality_control.py`
-- `AutonomyMaturityEvaluator.evaluate_repository()`: 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → 0–100 → levels L1–L5 (L3 = production-grade floor).
-- `QualityControlPipeline.evaluate_files()` → `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`) with `QUALITY_GATE_PASSED` / `QUALITY_GATE_FAILED` feedback.
-- `QualityProofAttestation` (via `--prove`): `audit_id`, `passed`, `risk_tier`, `target_ref`, `diff_sha256`, `checked_files`, counts, `standards`, `timestamp_utc`.
+| Component | Plain-English Purpose | Details |
+|---|---|---|
+| **Repo Maturity** (`AutonomyMaturityEvaluator.evaluate_repository()`) | *"Is this repo ready for an AI agent to work on?"* (on-demand home-inspection checklist) | Grades 8 pillars (style, build, testing, docs, dev env, code quality, observability, security) → `0–100` → levels `L1–L5` (`L3` = production-grade floor) |
+| **QC Reporting** (`QualityControlPipeline.evaluate_files()` + `--prove`) | *"Did this specific code change pass all safety checks?"* (pass/fail receipt per commit/CI run) | Emits `QualityControlReport` (`passed`, `risk_tier`, `audit_id`, `findings`, `blocking_count`, `warning_count`, `checked_files`); `--prove` writes `QualityProofAttestation` (`diff_sha256`, `timestamp_utc`) |
 ### 7.8 Incident Agent Replay Evaluation — `incident_agent/eval.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
