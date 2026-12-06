@@ -14,7 +14,7 @@ A production-style RAG and autonomous SDLC platform with **security enforced in 
 - **Agents:** LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step.
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     Auth["Identity<br/>OAuth PKCE + HMAC"] --> GW["MCP Gateway<br/>Fail-Closed RBAC"]
     GW --> RAG["In-DB RAG<br/>RLS + GIN + RRF"]
     RAG --> SDLC["Autonomous SDLC<br/>LangGraph + CrewAI"]
@@ -55,7 +55,7 @@ flowchart LR
 ### 4.1 Retrieval Path (In-Database RBAC)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     San["Sanitize roles"] --> GIN["GIN pre-filter<br/>(allowed_roles ?| roles)"] --> HNSW["HNSW search<br/>(iterative scan)"] --> RLS["FORCE RLS<br/>+ audit log"]
     style San fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style GIN fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
@@ -93,7 +93,7 @@ sequenceDiagram
 ### 4.3 Ingestion and Hybrid RAG
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     Ing["Ingest<br/>dedupe + headers"] --> Ret["Dense + BM25<br/>RRF"] --> Fence["Sanitize<br/>+ secret scan"] --> Triad["Grounding<br/>check"]
     style Ing fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style Ret fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
@@ -106,7 +106,7 @@ flowchart LR
 ### 4.4 Agent Gateway and SDLC Loop
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     MCP["Permission check<br/>+ manifest hash"] --> Gate["Rate + token limits<br/>+ code policy gate"] --> SDLC["LangGraph + CrewAI"] --> OTel["Tracing<br/>(OpenTelemetry)"]
     style MCP fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style Gate fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
@@ -122,7 +122,7 @@ flowchart LR
 A **stateful LangGraph state machine** orchestrates three CrewAI role agents, with Hermes skill memory for self-improvement. Each task runs on the cheapest model that can do it well.
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     GH["GitHub<br/>webhook issue"] --> Init["initialize<br/>sanitize + recall skills"] --> Propose["propose_patches<br/>architect (inherit)"] --> Apply["apply_patches<br/>sandbox write"]
     Apply --> Audit["audit_patches<br/>auditor (pro) + AST gate"] --> Test["run_tests<br/>triager (flash) + pytest"]
     Test -->|"passed"| Hermes["synthesize_hermes_skill<br/>SKILL.md + RL trajectory"]
@@ -170,7 +170,7 @@ Bound in `SDLCCrewOrchestrator` (`agent/workflow.py`); tiers are published in th
 ## 5. MCP & Auth
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     Client["AI Client"] -->|"1. Discover"| Meta["/.well-known/oauth-protected-resource<br/>(RFC 9728)"]
     Meta -->|"2. Mint token"| IdP["OAuth IdP<br/>(app client ID audience)"]
     IdP -->|"3. Bearer (1 h TTL)"| GW["SDLC-Harness-Gateway<br/>(stdio or /mcp, 12 tools)"]
@@ -184,18 +184,52 @@ flowchart LR
 ## 6. Security Controls
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
-    API["1. API &amp; Auth<br/>PKCE + HMAC cookies<br/>Bearer + webhook HMAC"] --> GW["2. MCP Gateway<br/>Host/Origin + RFC 8707<br/>Manifest pin + 60 req/min"]
-    API --> ING["3. Ingestion &amp; RAG<br/>Secret scan + quarantine<br/>UNTRUSTED_DATA + RAG Triad"]
-    ING --> DB["4. PostgreSQL 16<br/>GIN role pre-filter<br/>FORCE RLS + audit log"]
-    GW --> AGT["5. SDLC Agent &amp; CI<br/>AST/SSRF + NODE_ALLOWED_TOOLS<br/>Token breaker + HMAC ckpt"]
-    AGT --> CI["6. Pre-Commit &amp; CI<br/>agent_quality_gate<br/>SHA-256 attestation"]
-    style API fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
-    style GW fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
-    style ING fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
-    style DB fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
-    style AGT fill:#fee2e2,stroke:#dc2626,stroke-width:1.5px
-    style CI fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
+flowchart TB
+    subgraph S1 ["1. API &amp; Auth"]
+        direction TB
+        A1["OAuth 2.0 PKCE + HMAC Cookies"]
+        A2["Bearer Auth + Webhook HMAC"]
+        A3["Rate Limit + Secret Redaction"]
+    end
+    subgraph S2 ["2. MCP Gateway"]
+        direction TB
+        G1["Host &amp; Origin Allowlist"]
+        G2["RFC 8707 Token Audience"]
+        G3["SHA-256 Manifest Pin + AgBOM"]
+        G4["Sampling Guard + 60 req/min"]
+    end
+    subgraph S3 ["3. Ingestion &amp; RAG"]
+        direction TB
+        R1["Poison Scan + Quarantine"]
+        R2["Sanitizer + UNTRUSTED_DATA"]
+        R3["RAG Triad Grounding Gate"]
+    end
+    subgraph S4 ["4. PostgreSQL 16"]
+        direction TB
+        D1["sanitize_roles_for_query()"]
+        D2["GIN Role Pre-Filter + HNSW"]
+        D3["FORCE RLS + Audit Log"]
+    end
+    subgraph S5 ["5. SDLC Agent"]
+        direction TB
+        L1["Identifier &amp; SSRF / AST009"]
+        L2["NODE_ALLOWED_TOOLS + AST Gate"]
+        L3["Token Breaker + Kill Switch"]
+        L4["HMAC Checkpointer + patch_sha256"]
+    end
+    subgraph S6 ["6. Pre-Commit &amp; CI"]
+        direction TB
+        C1["agent_quality_gate"]
+        C2["SHA-256 Proof Attestation"]
+    end
+    S1 --> S2 --> S5 --> S6
+    S1 --> S3 --> S4
+    style S1 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
+    style S2 fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
+    style S3 fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
+    style S4 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
+    style S5 fill:#fee2e2,stroke:#dc26d3,stroke-width:1.5px
+    style S6 fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
 ```
 | Threat | Control | Where it lives |
 |---|---|---|
@@ -266,7 +300,7 @@ Replay suite: `asyncio.run(ReplayEvaluator().run_suite())` (`incident_agent.eval
 ### 7.1–7.3 RAG Triad, Grounding Gate & Reporting — `app/rag/evaluator.py`, `app/main.py`, `app/observability.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     In["Query + Chunks + Answer"] --> Triad["RAGTriadEvaluator<br/>CR (1.0x) + Faith (1.5x) + AR (1.0x)"]
     Triad --> Gate{"enforce_grounding_gate()<br/>comp &gt;= 0.70 &amp; faith &gt;= 0.70?"}
     Gate -->|"PASS"| Out["Deliver Answer"]
@@ -296,7 +330,7 @@ RRF in `app/db/manager.py` fuses dense and sparse ranks into `rrf_score`. `reran
 ### 7.8 Incident Agent Replay Evaluation — `incident_agent/eval.py`
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     Seed["10 Seeded Incidents<br/>x 3 permutations x 3 runs"] --> Eval["ReplayEvaluator.run_suite()<br/>Tools + Args + Root Cause + Steps"] --> Board["Scoreboard<br/>Pass rates + failure taxonomy"]
     style Seed fill:#f1f5f9,stroke:#475569,stroke-width:1.5px
     style Eval fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
@@ -309,7 +343,7 @@ A pip-installable, multi-language **pre-commit and CI quality gate** that blocks
 - **Languages:** Python, JS/TS, Dart, plus language-agnostic secret checks. **Integration:** pre-commit hook, reusable GitHub Actions workflow, or CLI. **Output:** text, JSON, SARIF 2.1.0 (GitHub Code Scanning), attestation file. **Consumers:** `enterprise-rag-pgvector-rbac`, `poc`, `abyssium-studio`.
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
-flowchart LR
+flowchart TB
     A["Files / git diff"] --> B["Scope check"] --> C["Universal checks<br/>(secrets, conflicts)"]
     C --> D["Language analyzers"] --> E["Report"]
     E --> F["Text / JSON / SARIF"]

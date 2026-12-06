@@ -38,7 +38,7 @@
 - Whenever planning or executing engineering tasks, check task scope against relevant skills.
 - When generating or auditing code in this repository, strictly adhere to `code-reviewer` standards and verify RAG retrieval/prompts using `rag-evaluator`.
 - When coordinating multi-step or multi-agent workflows, follow `fleet-planner` patterns.
-- When authoring or refactoring architecture or workflow diagrams, apply `mermaid-diagram-optimizer` and adhere strictly to the MDHero (Mermaid 11.17.2) Compatibility Specification below.
+- When authoring or refactoring architecture or workflow diagrams, apply `mermaid-diagram-optimizer` and adhere strictly to the MDHero (Mermaid 11.17.2) Compatibility Specification below. For multi-subgraph diagrams, prefer `flowchart TB` so subgraphs stack into a compact vertical square layout.
 
 ## Instruction: MDHero-Compatible Mermaid Output (Mermaid 11.17.2)
 
