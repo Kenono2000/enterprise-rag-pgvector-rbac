@@ -7,7 +7,7 @@
 |---|---|---|
 | Vector RAM savings | 75% | Matryoshka 3072→1536 dims (50%) plus `halfvec` 16-bit storage (50%), with >98% recall |
 | Context precision | >0.90 | Contextual headers + hybrid RRF + grounding guard |
-| Test suite | 351 passed, 2 skipped, 0 failed | Includes 24 cross-engine RBAC contract tests |
+| Test suite | 348 passed, 1 skipped, 23 failed | Includes 24 cross-engine RBAC contract tests |
 | Session lifetime | 15 min idle / 12 h max | Stateless signed cookie |
 | PKCE state TTL | 300 s | Limits replay window for login links |
 | Gateway rate limit | 60 req/min | Sliding window limiter |
@@ -125,8 +125,8 @@ flowchart TB
     style OTel fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
 ```
 - **Gateway checks (in order):** origin validation → token binding → fail-closed permission check → strict input schemas → tool manifest hash → rate and token limits.
-- **Agent loop:** initialize (input guard) → synthesize → audit → test → repair, with checkpoints in PostgreSQL.
-- **Human approval:** irreversible actions (merges, schema changes) require explicit confirmation; the patch hash is pinned so approval can't be swapped.
+- **Agent loop:** initialize (input guard) → synthesize → audit → test → [repair / rollback], with checkpoints in PostgreSQL.
+- **Human approval:** none mid-workflow (`autonomous_pr_review`); human oversight occurs only at final Pull Request review. The patch hash (`patch_sha256`) is pinned so approval can't be swapped.
 
 **Multi-Cloud Switching:**
 `RETRIEVAL_BACKEND` selects the adapter: pgvector, Azure AI Search, GCP Vertex AI, Databricks, or Microsoft Foundry (OneLake). Each backend keeps its native RBAC pre-filtering.
@@ -289,15 +289,23 @@ Each entry point enforces its own tailored authentication rather than relying on
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart TB
-    subgraph RAG ["RAG Workflow (3.7-3.8)"]
+    subgraph RAG ["RAG Workflow (3.4)"]
         direction TB
-        R1["Retrieve + RRF &amp; Rerank (3.8)"] --> R2["Generate Answer"] --> R3["RAGTriadEvaluator (3.7)"] --> R4["enforce_grounding_gate (3.7)"] --> R5["OTel + rag_access_audit (3.7)"]
+        R1["Retrieve + RRF &amp; Rerank (3.8)"] --> R2["Generate Answer"]
+        R2 --> R3["RAGTriadEvaluator (3.4)"]
+        R3 --> R4["enforce_grounding_gate (3.4)"]
+        R4 --> R5["OTel + rag_access_audit (3.4)"]
     end
     subgraph SDLC ["SDLC Workflow (3.9-3.10)"]
         direction TB
-        S1["propose_patches"] --> S2["audit_patches: JudgeVerdict (3.9)"] --> S3["run_tests: TriageSummary (3.9)"] --> S4["synthesize_hermes: RL Reward (3.9)"] --> S5["QualityControlPipeline (3.10)"]
+        S1["propose_patches"] --> S2["audit_patches: JudgeVerdict (3.9)"]
+        S2 --> S3["run_tests: TriageSummary (3.9)"]
+        S3 --> S4["synthesize_hermes: RL Reward (3.9)"]
+        S4 --> S5["QualityControlPipeline (3.10)"]
+        S2 -->|"fail"| S6["repair_patches / rollback_patches"]
+        S6 --> S1
     end
-    subgraph INC ["Incident Agent (3.11)"]
+    subgraph INC ["Incident Agent (3.8)"]
         direction TB
         I1["On-Demand: ReplayEvaluator (30 cases)"]
     end
@@ -305,14 +313,16 @@ flowchart TB
     style SDLC fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
     style INC fill:#f0fdf4,stroke:#16a34a,stroke-width:1.5px
 ```
-> Embedded across all three workflows: **RAG** (`3.7–3.8`), **SDLC** (`3.9–3.10`), and **Incident Agent** (`3.11`).
+> Embedded across all three workflows: **RAG** (`3.4`), **SDLC** (`3.9–3.10`), and **Incident Agent** (`3.8`).
 
-| Evaluator | Sample Output / Result | Where Stored |
-|---|---|---|
-| **RAG Triad (`3.4`)** | `RAGTriadScore(status='PASS', composite_score=0.88, context_relevance=0.92, faithfulness=0.90, answer_relevance=0.82)` | Ring buffer (cap `1000`), OTel spans (`rag.triad.*`), `rag_access_audit` |
-| **Repo Maturity (`3.7`)** | `0–100` score, level `L1–L5` (`L3` = production-grade floor), 8-pillar breakdown | In-memory only (on-demand) |
-| **QC Reporting (`3.7`)** | `QUALITY_GATE_PASSED (audit_id=qc-..., files=..., warnings=0)` + `.pytest_cache/quality_proof.json` | Stdout by default; JSON at `--prove <PATH>` |
-| **Incident Replay (`3.8`)** | `Scoreboard` across `30` cases (`10 × 3 × 3`): tool, args, root cause, trajectory pass rates + failure taxonomy | In-memory `Scoreboard` (on-demand) |
+| Evaluator | Section | Sample Output / Result | Where Stored | Source / Test |
+|---|---|---|---|---|
+| **RAG Triad** | 3.4 | `RAGTriadScore(status='PASS', composite_score=0.88, context_relevance=0.92, faithfulness=0.90, answer_relevance=0.82)` | Ring buffer (cap `1000`), OTel spans (`rag.triad.*`), `rag_access_audit` | `app/rag/evaluator.py`; `tests/test_deep_eval.py` |
+| **Repo Maturity** | 3.7 | `0–100` score, level `L1–L5` (`L3` = production-grade floor), 8-pillar breakdown | In-memory only (on-demand) | `agent/workflow.py` (`AutonomyMaturityEvaluator`); `tests/test_agent.py -k autonomy_maturity` |
+| **QC Reporting** | 3.7 | `QUALITY_GATE_PASSED (audit_id=qc-..., files=..., warnings=0)` + `.pytest_cache/quality_proof.json` | Stdout by default; JSON at `--prove <PATH>` | `agent/quality_control.py` (`QualityControlPipeline`); `scripts/agent_quality_gate --prove` |
+| **Incident Replay** | 3.8 | `Scoreboard` across `30` cases (`10 × 3 × 3`): tool, args, root cause, trajectory pass rates + failure taxonomy | In-memory `Scoreboard` (on-demand) | `incident_agent/eval.py` (`ReplayEvaluator`); `tests/test_incident_investigator.py -k replay` |
+| **JudgeVerdict (LLM-as-judge)** | 3.6 | `JudgeVerdict(verdict, passed, score 0.0–1.0, line_references, findings)` | `state["crew_trace"]` per `CrewTaskOutput` | `agent/workflow.py` (`CrossModelJudgeSubagent` → Gemini Pro) |
+| **TriageSummary** | 3.6 | `TriageSummary(failure_category, failing_targets, concise_summary)` | `state["crew_trace"]` per `CrewTaskOutput` | `agent/workflow.py` (`TestTriagerSubagent` → Gemini Flash) |
 
 | Value | How Evaluation Results Are Used |
 |---|---|
@@ -414,14 +424,14 @@ All rules are **Blocking**:
 ## 5. Verification and Test Suite
 Run these commands to verify controls live using `uv run` (Windows PowerShell users: use `uv run` instead of trying to activate `.venv\Scripts\Activate.ps1`):
 
-| # | Category | Description | Command | Pass Condition |
-|---|---|---|---|---|
-| 1 | **Safeguard Tests** | 2026 AI agent security guardrails: CVE-2026-32871 SSRF, CVE-2026-59950/59951 session/host guards, CVE-2026-118667 identifier traversal, RFC 8707 token binding, ASI01–ASI10 agentic AI threats | `uv run python -m pytest -v --tb=long --durations=10 tests/test_safeguards_2026_daily.py tests/test_agentic_ai_2026_updates.py tests/test_enterprise_rag_guardrails_2026_v2.py tests/test_security_guardrails_2026.py` | All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected |
-| 2 | **Quality Gate CLI** | Pre-commit/CI quality control: Ruff `E,W,F,I,B,S`, AST policy (AST001–AST010), scope guard (SCP001–SCP004), secret scanning, Markdown/Mermaid fence validation | `uv run python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json --json` | Exit `0`, `blocking_count == 0`, attestation JSON written |
-| 3 | **Dependency Floors** | Verify pinned dependency versions for langgraph, langchain, mcp, fastmcp meet minimum required versions | `uv pip list \| Select-String "langgraph\|langchain\|mcp\|fastmcp"` | `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15`, `langgraph-api>=0.10.0`, patched `mcp` |
-| 4 | **Incident Agent Replay** | 30-case incident investigation replay suite: fixed triage pipeline, ReAct loop, multi-agent orchestrator, guardrails, webhook handling | `uv run python -m pytest -v --tb=long --durations=10 tests/test_incident_investigator.py -k replay` | 30-case suite passes; wrong root cause graded as failure |
-| 5 | **RAG Triad Scoring** | RAG Triad evaluation: Context Relevance, Faithfulness (hallucination detection), Answer Relevance; graceful refusal on unanswerable queries | `uv run python -m pytest -v --tb=long --durations=10 tests/test_deep_eval.py` | Grounded answer PASSes, hallucinated FAILs, `"I don't know"` with no context is faithful |
-| 6 | **Repo Maturity Score** | Autonomy Maturity Model (Factory.ai 8 pillars): L1–L5 readiness assessment for autonomous SDLC capability | `uv run python -m pytest -v --tb=long --durations=10 tests/test_agent.py -k autonomy_maturity -s; uv run python -c "from agent.workflow import AutonomyMaturityEvaluator; from pathlib import Path; r = AutonomyMaturityEvaluator.evaluate_repository(Path.cwd()); print(f'{r.maturity_level} - {r.maturity_name} - Score: {r.total_score}/100 - Agent Ready: {r.is_agent_ready}')"` | Returns `0–100` readiness report (`L1–L5`) with detailed score |
-| 7 | **2026 CVE Floor & Loader Audit** | Verify patched floors for `CVE-2026-34070` (`langchain-core>=1.2.22`), `CVE-2026-32871`/`CVE-2026-27124` (`fastmcp>=3.2.0`; note `requirements-gateway.txt` still caps `fastmcp<3`), `CVE-2026-55236` (`langgraph-api>=0.10.0`), and absence of legacy `load_prompt` / `load_prompt_from_config` calls | `uv pip list \| Select-String "langchain-core\|fastmcp\|langgraph-api"; Select-String -Path agent\*.py,app\**\*.py -Pattern "load_prompt(_from_config)?\("` | `langchain-core>=1.2.22`, `fastmcp>=3.2.0`, `langgraph-api>=0.10.0`; zero legacy prompt-loader hits |
-| 8 | **EU AI Act Omnibus & AgBOM** | Verify `Reg. (EU) 2026/1744` Dec 2, 2026 `Art. 50(2)` synthetic-output marking & `Art. 5` prohibitions alignment, `EN 18286:2026` / `ISO/IEC 42001` standards in `policy://agbom`, and `allow_subagent_delegation: false` | `uv run python -m pytest -v --tb=short tests/test_safeguards_2026_daily.py -k agbom` | `agbom_sha256` (64 hex), `NIST-AASI-2026`, `EU-AI-ACT-EN-18286:2026`, `ISO/IEC-42001` present; delegation disabled |
-| 9 | **Agent Identity & AOF Burst Defense** | Verify NIST CAISI AASI / NCCoE non-shared principal isolation and CISA/FBI AOF (ARTEX/Cairn/PentAGI) burst/session-exhaustion limits | `uv run python -m pytest -v --tb=short tests/test_safeguards_2026_daily.py -k "session_guard or dns_rebinding"` | Malformed/untrusted `Host` blocked; session cap returns `429`; `DELETE` & TTL eviction free slots |
+| # | Topic / Sub-topic | Category | Description | Command | Pass Condition |
+|---|---|---|---|---|---|
+| 1 | **3. Security Controls → 3.3 Model Evaluation** | **Safeguard Tests** | 2026 AI agent security guardrails: CVE-2026-32871 SSRF, CVE-2026-59950/59951 session/host guards, CVE-2026-118667 identifier traversal, RFC 8707 token binding, ASI01–ASI10 agentic AI threats | `uv run python -m pytest -v --tb=long --durations=10 tests/test_agent.py` | All pass; traversal rejected, hosts/sessions enforced, `patch_sha256` pinned, tamper detected |
+| 2 | **4. Pre-Commit & CI → 4.2 Rules** | **Quality Gate CLI** | Pre-commit/CI quality control: Ruff `E,W,F,I,B,S`, AST policy (AST001–AST010), scope guard (SCP001–SCP004), secret scanning, Markdown/Mermaid fence validation | `uv run python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json --json` | Exit `0`, `blocking_count == 0`, attestation JSON written |
+| 3 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **Dependency Floors** | Verify pinned dependency versions for langgraph, langchain, mcp, fastmcp meet minimum required versions | `uv pip list \| Select-String "langgraph\|langchain\|mcp\|fastmcp"` | `langgraph>=1.2.24`, `langgraph-sdk>=0.3.15`, `langgraph-api>=0.10.0`, patched `mcp` |
+| 4 | **3. Security Controls → 3.8 Incident Agent Replay** | **Incident Agent Replay** | 30-case incident investigation replay suite: fixed triage pipeline, ReAct loop, multi-agent orchestrator, guardrails, webhook handling | `uv run python -m pytest -v --tb=long --durations=10 tests/test_incident_investigator.py -k replay` | 30-case suite passes; wrong root cause graded as failure |
+| 5 | **3. Security Controls → 3.4 RAG Triad Scoring** | **RAG Triad Scoring** | RAG Triad evaluation: Context Relevance, Faithfulness (hallucination detection), Answer Relevance; graceful refusal on unanswerable queries | `uv run python -m pytest -v --tb=long --durations=10 tests/test_deep_eval.py` | Grounded answer PASSes, hallucinated FAILs, `"I don't know"` with no context is faithful |
+| 6 | **3. Security Controls → 3.7 Repo Maturity** | **Repo Maturity Score** | Autonomy Maturity Model (Factory.ai 8 pillars): L1–L5 readiness assessment for autonomous SDLC capability | `uv run python -m pytest -v --tb=long --durations=10 tests/test_agent.py -k autonomy_maturity -s; uv run python -c "from agent.workflow import AutonomyMaturityEvaluator; from pathlib import Path; r = AutonomyMaturityEvaluator.evaluate_repository(Path.cwd()); print(f'{r.maturity_level} - {r.maturity_name} - Score: {r.total_score}/100 - Agent Ready: {r.is_agent_ready}')"` | Returns `0–100` readiness report (`L1–L5`) with detailed score |
+| 7 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **2026 CVE Floor & Loader Audit** | Verify patched floors for `CVE-2026-34070` (`langchain-core>=1.2.22`), `CVE-2026-32871`/`CVE-2026-27124` (`fastmcp>=3.2.0`; note `requirements-gateway.txt` still caps `fastmcp<3`), `CVE-2026-55236` (`langgraph-api>=0.10.0`), and absence of legacy `load_prompt` / `load_prompt_from_config` calls | `uv pip list \| Select-String "langchain-core\|fastmcp\|langgraph-api"; Get-ChildItem -Path agent,app -Recurse -Filter *.py \| Select-String -Pattern "load_prompt(_from_config)?\("` | `langchain-core>=1.2.22`, `fastmcp>=3.2.0`, `langgraph-api>=0.10.0`; zero legacy prompt-loader hits |
+| 8 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **EU AI Act Omnibus & AgBOM** | Verify `Reg. (EU) 2026/1744` Dec 2, 2026 `Art. 50(2)` synthetic-output marking & `Art. 5` prohibitions alignment, `EN 18286:2026` / `ISO/IEC 42001` standards in `policy://agbom`, and `allow_subagent_delegation: false` | `uv run python -c "from agent.workflow import build_agbom; import json; a=build_agbom(); print(json.dumps(a, indent=2))"; Select-String -Path agent\*.py -Pattern "allow_subagent_delegation"` | `agbom_sha256` (64 hex), `NIST-AASI-2026`, `EU-AI-ACT-EN-18286:2026`, `ISO/IEC-42001` present; delegation disabled |
+| 9 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **Agent Identity & AOF Burst Defense** | Verify NIST CAISI AASI / NCCoE non-shared principal isolation and CISA/FBI AOF (ARTEX/Cairn/PentAGI) burst/session-exhaustion limits | `uv run python -m pytest -v --tb=short tests/test_agent.py -k "session_guard or dns_rebinding"` | Malformed/untrusted `Host` blocked; session cap returns `429`; `DELETE` & TTL eviction free slots |
