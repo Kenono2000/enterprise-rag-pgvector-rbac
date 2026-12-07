@@ -131,9 +131,10 @@ async def test_shared_memory_store_fact_blocks_raw_secrets():
 
 
 @pytest.mark.asyncio
-async def test_langgraph_checkpoint_hmac_tamper_detection_and_serde():
+async def test_langgraph_checkpoint_hmac_tamper_detection_and_serde(monkeypatch):
     import secrets
 
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     saver = PostgresCheckpointSaver(db_url=None, hmac_secret=secrets.token_hex(16))
     assert saver.serde.pickle_fallback is False
 
