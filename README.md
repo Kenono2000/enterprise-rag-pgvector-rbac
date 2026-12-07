@@ -136,7 +136,7 @@ python -m agent status                                                    # 6. R
 python -m agent checkpoints "<thread_id>"                                 # 7. Inspect Time-Travel Checkpoint Lineage
 ```
 ### 🚀 Runtime Environment & Key Optimizations
-* **Local Endpoints:** Streamlit UI (`http://localhost:8501`) · Swagger Docs (`http://localhost:8000/docs`) · FastMCP 4 Streamable HTTP Gateway (`http://localhost:8001/mcp`, deployed as `enterprise-rag-gateway`, or co-hosted at `http://localhost:8000/mcp` in dev) · SSE Stream (`/api/v1/query/stream`) · Document Catalog (`/api/v1/documents`) · Health Probes (`/healthz`, `/readyz`) · Token Budget Controls (`/api/v1/tokens/usage`, `/api/v1/tokens/limit`) · Telemetry (`/api/v1/metrics/observability`) · Jaeger UI (`http://localhost:16686`).
+* **Local Endpoints:** Streamlit UI (`http://localhost:8501`) · Swagger Docs (`http://localhost:8000/docs`) · FastMCP 4 Streamable HTTP Gateway (`http://localhost:8001/mcp`, deployed as `enterprise-rag-gateway`, or co-hosted at `http://localhost:8000/mcp` in dev) · SSE Stream (`/api/v1/query/stream`) · Document Catalog (`/api/v1/documents`) · SDLC HITL Approval (`/api/v1/sdlc/approve`) · Health Probes (`/healthz`, `/readyz`) · Token Budget Controls (`/api/v1/tokens/usage`, `/api/v1/tokens/limit`) · Telemetry (`/api/v1/metrics/observability`) · Jaeger UI (`http://localhost:16686`).
 * **Loop-Scoped Async Concurrency:** `DatabaseManager` and `get_openai_client()` scope connection pools to `asyncio.get_running_loop()`, preventing `RuntimeError: Event loop is closed` across Streamlit threads.
 * **Centralized Pool Sizing Under Settings:** `DB_POOL_MIN_SIZE` (default 5), `DB_POOL_MAX_SIZE` (default 20), and `DB_POOL_COMMAND_TIMEOUT` (default 60) are governed via `app/config.Settings` (`get_db_pool_config()`), replacing hard-coded literals.
 * **Hermetic Testing & Strict Warning Gate:** `conftest.py` pins deterministic environment variables (`OTEL_ENABLED=false`, blank `DATABASE_URL` / `GITHUB_TOKEN`, `SDLC_PUSH=false`, `USE_CREWAI_SDK=false`) *before* app import, and CI enforces `python -m pytest -W error` with zero warnings tolerated.
@@ -232,13 +232,13 @@ flowchart LR
 ### Core Protections & Subsystems
 * **Zero-Trust FastMCP 4 Gateway (`app/mcp/gateway.py`):** Implements Streamable HTTP transport (MCP 2025-03-26 spec) with `Mcp-Method` / `Mcp-Name` header reflection, RFC 9728 Protected Resource Metadata discovery, RFC 8707 tool-level RBAC (`check_tool_permission`), strict Pydantic `extra="forbid"` schemas, `SlidingWindowRateLimiter` (60 req/min), and `TokenCircuitBreaker` (8,000 tokens/request, 50,000 tokens/issue) backed by `token_consumption_ledger` and the `is_blocked` emergency kill switch.
 * **Full-Stack OpenTelemetry (`app/observability.py`):** Dual exporters for Jaeger Badger LSM (`:4317` gRPC, 7-day persistence, non-root UID 10001) and Azure Application Insights, plus a thread-safe 1,000-event in-memory ring buffer fallback.
-* **Tri-Paradigm SDLC Workflow (`agent/workflow.py`):** Combines LangGraph (`PostgresCheckpointSaver` on `sdlc_workflow_checkpoints` for time-travel replay), CrewAI tiered roles (`arch-synthesizer` on `inherit`, `cross-model-judge` on `pro`, `test-triager` on `flash`, opting into full SDK via `USE_CREWAI_SDK=true` or defaulting to zero-overhead `native_pydantic`), and Hermes lifelong learning (`.agent/skills/*.md` distillation + Atropos GRPO trajectory export). Operates under `never_ask_approval` with hard `asyncio.wait_for` timeouts (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) and opt-in parallel verification (`SDLC_PARALLEL_VERIFY=true`).
+* **Tri-Paradigm SDLC Workflow (`agent/workflow.py`):** Combines LangGraph (`PostgresCheckpointSaver` on `sdlc_workflow_checkpoints` for time-travel replay), CrewAI tiered roles (`arch-synthesizer` on `inherit`, `cross-model-judge` on `pro`, `test-triager` on `flash`, opting into full SDK via `USE_CREWAI_SDK=true` or defaulting to zero-overhead `native_pydantic`), and Hermes lifelong learning (`.agent/skills/*.md` distillation + Atropos GRPO trajectory export). Operates under `autonomous_pr_review` with hard `asyncio.wait_for` timeouts (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) and opt-in parallel verification (`SDLC_PARALLEL_VERIFY=true`).
 * **Defense-in-Depth Guardrails (`agent/guardrails.py`):** `PolicyEngine` runs static AST analysis blocking `exec`, `eval`, `__import__`, `compile`, `shell=True`, and path traversals mapped to STRIDE categories, paired with secret regex filters and `GroundingGuardrail.verify_grounding()`.
 * **Factory.ai Autonomy Maturity Model (AMM):** Built-in `AutonomyMaturityEvaluator` scores the repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**.
 * **Shared Chat + Agent Memory (`app/memory/store.py`):** Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints, and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 23 tests).
 <details>
 <summary><strong>Implementation Details & Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)</strong></summary>
-#### 1. Autonomous SDLC Workflow (`never_ask_approval`)
+#### 1. Autonomous SDLC Workflow (`autonomous_pr_review`)
 ```python
 async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) -> dict:
     """Run SDLC workflow in autonomous mode without HITL interruption."""
@@ -253,15 +253,15 @@ async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) ->
             "branch": result.get("branch"),
             "pushed": result.get("pushed", False),
             "pull_request_url": result.get("pull_request_url"),
-            "policy_applied": "never_ask_approval",
+            "policy_applied": "autonomous_pr_review",
             "approval_card": None,
             "triage_summary": result.get("triage_summary"),
             "judge_verdict": result.get("judge_verdict"),
         }
     except asyncio.TimeoutError:
-        return {"status": "timeout", "policy": "never_ask_approval", "approval_card": None}
+        return {"status": "timeout", "policy": "autonomous_pr_review", "approval_card": None}
     except Exception as e:
-        return {"status": "error", "message": str(e), "policy": "never_ask_approval", "approval_card": None}
+        return {"status": "error", "message": str(e), "policy": "autonomous_pr_review", "approval_card": None}
 ```
 #### 2. CrewAI Multi-Tier Orchestrator & AST/Grounding Guardrails
 ```python
@@ -385,7 +385,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
    Layered brakes: 60 req/min sliding-window rate limits, per-request (8K) and per-issue (50K) token budgets backed by a PostgreSQL ledger and `is_blocked` emergency kill switch, a 12-step loop cap, per-tool repeat guards, and hard `asyncio.wait_for` timeouts.
 6. **How do you govern AI coding agents so they don't introduce security regressions?**
    Generated patches are treated as untrusted input. Before merge, they must pass AST static analysis (`PolicyEngine` blocking `eval`/`exec`/`__import__`), `quality-gate` secret/lint checks, and `pytest -W error` including `test_architectural_invariants.py`, which pins RBAC, schema, and `extra="forbid"` rules.
-7. **Why use `never_ask_approval` in the SDLC webhook vs. HITL in the Incident Investigator?**
+7. **Why use `autonomous_pr_review` in the SDLC webhook vs. HITL in the Incident Investigator?**
    Different risk profiles. The SDLC webhook runs in an isolated branch/PR workflow bounded by hard timeouts, AST checks, and automated tests before any PR opens. Production incident remediation modifies live state, so the Incident Investigator defaults to read-only MCP tools and gates rollback/flag-flip actions behind an explicit `oncall-lead` approval step.
 8. **How do you defend against indirect prompt injection inside retrieved RAG documents?**
    Retrieved chunks are treated as untrusted data: `ContextAssembler` wraps each chunk in explicit source-tagged boundaries (`[Doc, Chunk]`) with context fencing, while `GroundingGuardrail` and the RAG Triad reject ungrounded or instruction-hijacked outputs that lack verifiable citations.

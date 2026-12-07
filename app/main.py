@@ -1490,6 +1490,33 @@ async def github_webhook(
     return {"status": "ignored", "event": x_github_event}
 
 
+class SDLCApproveRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str
+    human_approved: bool = True
+    expected_patch_sha256: Optional[str] = None
+
+
+@app.post("/api/v1/sdlc/approve", tags=["SDLC"])
+async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
+    """Resume a paused HITL SDLC workflow checkpoint with human approval."""
+    from agent.workflow import LangGraphSDLCWorkflow
+
+    try:
+        workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=True)
+        result = await workflow.resume_from_checkpoint(
+            thread_id=payload.thread_id,
+            human_approved=payload.human_approved,
+            expected_patch_sha256=payload.expected_patch_sha256,
+        )
+        return {"status": "ok", "result": result}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e)) from e
+
+
 # Mount the FastMCP 4 Streamable HTTP sub-application as the catch-all route.
 # MUST be registered after every FastAPI endpoint above: Starlette matches
 # routes in registration order, so this catch-all Mount would otherwise shadow
