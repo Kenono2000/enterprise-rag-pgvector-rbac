@@ -1,6 +1,6 @@
 # Enterprise Zero-Trust RAG and Autonomous SDLC
 - **Purpose:** Reference architecture & interview study guide for an enterprise **Zero-Trust RAG + Autonomous SDLC** platform (access-control enforcement, auditability, and agentic guardrails). Verify live test counts with `pytest`.
-- **Contents:** [1. Overview and Design Decisions](#1-overview-and-design-decisions) · [2. Architecture](#2-architecture) · [3. Security Controls and Evaluation](#3-security-controls-and-evaluation) · [4. Pre-Commit and CI Quality Gate](#4-pre-commit-and-ci-quality-gate) · [5. Verification and Test Suite](#5-verification-and-test-suite)
+- **Contents:** [1. Overview and Design Decisions](#1-overview-and-design-decisions) · [2. Architecture](#2-architecture) · [3. Security Controls and Evaluation](#3-security-controls-and-evaluation) · [4. Pre-Commit and CI Quality Gate](#4-pre-commit-and-ci-quality-gate) · [5. Verification and Test Suite](#5-verification-and-test-suite) · [6. Interview Q and A](#6-interview-q-and-a)
 ## 1. Overview and Design Decisions
 ### 1.1 Key Numbers
 | Metric | Value | What it shows |
@@ -33,7 +33,19 @@
 | **Reranking** | Cross-encoder (optional) | Reorders retrieved chunks; falls back to RRF |
 | **Independent judge** | Gemini Pro | Verifies agent diffs (LLM-as-a-judge) |
 | **Local** | Ollama | Local model execution |
-
+### 1.4 AI Governance and Control Matrix
+| Governance Risk | Enforcement Mechanism in Code | Exact File / Symbol | Interview Soundbite |
+|---|---|---|---|
+| **Unauthorized Data Exposure** | Fail-closed role sanitization + SQL `allowed_roles ?\| $2::text[]` pre-filter before retrieval | `app/auth/role_mapper.py::sanitize_roles_for_query`, `app/db/manager.py` | "RBAC is enforced in PostgreSQL before vector search, never as an app-layer post-filter." |
+| **Hallucination / Ungrounded Claims** | Citation-tagged context assembly + regex grounding check + RAG Triad eval | `app/rag/context.py::ContextAssembler`, `agent/guardrails.py::GroundingGuardrail` | "Every chunk carries a source tag, and answers without verifiable `[Doc, Chunk]` citations are rejected." |
+| **Runaway Agent Loops / Spend** | Sliding-window rate limit (60/min), token circuit breakers (8K/50K), 12-step cap, DB kill switch | `app/mcp/gateway.py`, `token_managed_limits.is_blocked`, `incident_agent/loop.py` | "Agents hit hard token, step, and rate ceilings plus a DB kill switch before cost or loops can spiral." |
+| **Unsafe Tool Calls / Prompt Drift** | Strict Pydantic `extra="forbid"`, tool-level OAuth/RBAC mapping, read-only default tools | `app/mcp/gateway.py::check_tool_permission`, `incident_agent/tools.py` | "Every tool contract rejects unknown fields and defaults to least-privilege read-only access." |
+| **Unverified AI-Generated Code** | AST static analysis (`exec`/`eval`), secret/quality gate, hermetic `pytest -W error`, HITL approval | `agent/guardrails.py::PolicyEngine`, `quality-gate`, `agent/workflow.py` | "Generated patches are treated as untrusted until they pass AST checks, tests, and human approval." |
+### 1.5 Architectural Invariants and Engineering Ownership
+| Area | Details |
+|---|---|
+| **6 Non-Negotiable Invariants (`tests/test_architectural_invariants.py`)** | (1) Fail-closed SQL `FORCE RLS` + `allowed_roles ?\|` pre-filtering; (2) Cross-adapter role sanitization (`tests/test_role_sanitization_contract.py`); (3) Grounding-enforced citations; (4) Strict `extra="forbid"` MCP tool schemas; (5) Token/step circuit breakers + DB kill switch; (6) AST `exec`/`eval` bans + hermetic `pytest -W error` gates. |
+| **Engineering Ownership & Verification** | I designed the core security boundaries, fail-closed auth/RBAC contracts, FastMCP gateway, token circuit breakers, and AST/pytest gates. Where coding agents drafted deeper retrieval or context-assembly helpers, those invariants are pinned in CI (`tests/test_architectural_invariants.py` and `tests/test_role_sanitization_contract.py`) so no generated diff can silently weaken RBAC, introduce `eval`/`exec`, or break cross-adapter role sanitization. |
 ## 2. Architecture
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
@@ -57,6 +69,10 @@ A production-style RAG and autonomous SDLC platform with **security enforced in 
 | **Retrieval** | Hybrid dense + keyword search (RRF) with grounding checks (RAG Triad) |
 | **Tool gateway** | FastMCP server that fails closed on permissions and pins tool manifests |
 | **Agents** | LangGraph + CrewAI workflow that can self-heal code, with guardrails on every step |
+- **Interview Talking Points (Problem -> Choice -> Trade-off):**
+  - **In-DB RBAC & Iterative HNSW:** *Problem:* Post-filtering top-k results starves narrow roles of recall. *Choice:* Push `allowed_roles ?|` into SQL with `jsonb_ops` GIN + `hnsw.iterative_scan='relaxed_order'`. *Trade-off:* Higher scan budget (`max_scan_tuples=20000`) on narrow roles in exchange for zero recall starvation and no post-filter leakage.
+  - **Context Assembly & Prefix Caching:** *Problem:* Dynamic chunk ordering breaks provider KV prompt caches and buries key facts mid-context. *Choice:* Canonical header normalization + extremity reordering (`[rank_1, rank_3, ..., rank_4, rank_2]`). *Trade-off:* Slightly stricter formatting rules in exchange for higher cache hit rates and better multi-hop recall.
+  - **Multi-Agent SDLC & Incident Triage:** *Problem:* Full multi-agent loops are slow and expensive for simple issues. *Choice:* Run a deterministic triage pipeline first and escalate to a 12-step bounded loop + parallel analysts only when confidence is low. *Trade-off:* Two execution paths to maintain, but far lower latency and token spend on routine cases.
 ### 2.1 Identity, OAuth 2.0 PKCE & MCP Auth
 ```mermaid
 %%{init: {'sequence': {'messageMargin': 22, 'actorMargin': 30, 'boxMargin': 6}}}%%
@@ -435,3 +451,19 @@ Run these commands to verify controls live using `uv run` (Windows PowerShell us
 | 7 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **2026 CVE Floor & Loader Audit** | Verify patched floors for `CVE-2026-34070` (`langchain-core>=1.2.22`), `CVE-2026-32871`/`CVE-2026-27124` (`fastmcp>=3.2.0`; note `requirements-gateway.txt` still caps `fastmcp<3`), `CVE-2026-55236` (`langgraph-api>=0.10.0`), and absence of legacy `load_prompt` / `load_prompt_from_config` calls | `uv pip list \| Select-String "langchain-core\|fastmcp\|langgraph-api"; Get-ChildItem -Path agent,app -Recurse -Filter *.py \| Select-String -Pattern "load_prompt(_from_config)?\("` | `langchain-core>=1.2.22`, `fastmcp>=3.2.0`, `langgraph-api>=0.10.0`; zero legacy prompt-loader hits |
 | 8 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **EU AI Act Omnibus & AgBOM** | Verify `Reg. (EU) 2026/1744` Dec 2, 2026 `Art. 50(2)` synthetic-output marking & `Art. 5` prohibitions alignment, `EN 18286:2026` / `ISO/IEC 42001` standards in `policy://agbom`, and `allow_subagent_delegation: false` | `uv run python -c "from agent.workflow import build_agbom; import json; a=build_agbom(); print(json.dumps(a, indent=2))"; Select-String -Path agent\*.py -Pattern "allow_subagent_delegation"` | `agbom_sha256` (64 hex), `NIST-AASI-2026`, `EU-AI-ACT-EN-18286:2026`, `ISO/IEC-42001` present; delegation disabled |
 | 9 | **3. Security Controls → 3.6 Agent Diff Evaluation** | **Agent Identity & AOF Burst Defense** | Verify NIST CAISI AASI / NCCoE non-shared principal isolation and CISA/FBI AOF (ARTEX/Cairn/PentAGI) burst/session-exhaustion limits | `uv run python -m pytest -v --tb=short tests/test_agent.py -k "session_guard or dns_rebinding"` | Malformed/untrusted `Host` blocked; session cap returns `429`; `DELETE` & TTL eviction free slots |
+
+## 6. Interview Q and A
+- **Q1: Why enforce RBAC in PostgreSQL (`FORCE RLS` + `allowed_roles ?|`) instead of filtering retrieved chunks in Python?**
+  Post-filtering top-k results in the application layer leaks restricted documents into the candidate pool and starves narrow roles of recall. Pushing `allowed_roles ?| $2::text[]` into SQL with `jsonb_ops` GIN and `hnsw.iterative_scan='relaxed_order'` guarantees zero post-filter leakage and preserves recall.
+- **Q2: Why use `halfvec(1536)` with Matryoshka embeddings instead of full 3072-dim `float32` vectors?**
+  Cutting 3072 to 1536 dims saves 50% RAM, and `halfvec` 16-bit storage saves another 50% (75% total RAM reduction) while keeping >98% recall. NaN/Inf values are scrubbed to `0.0` before write so index builds never fail.
+- **Q3: How does Hybrid RRF improve over pure dense vector search?**
+  Dense embeddings miss exact identifiers (error codes, CVE IDs, symbol names), while BM25/keyword search misses semantic paraphrases. Reciprocal Rank Fusion (RRF) merges both ranked lists without requiring score normalization, and optional cross-encoder reranking refines the top candidates.
+- **Q4: Why normalize canonical headers and reorder chunks to the extremities (`[rank_1, rank_3, ..., rank_4, rank_2]`)?**
+  Canonical header normalization stabilizes the prompt prefix for higher provider KV cache hit rates, while extremity reordering mitigates the "lost in the middle" effect by placing the highest-ranked chunks at the start and end of the context window.
+- **Q5: How do you secure the FastMCP tool gateway against prompt injection and unauthorized tool calls?**
+  Every tool contract uses strict Pydantic `extra="forbid"` schemas, defaults to read-only access, pins tool manifests, validates origins, and enforces fail-closed per-tool OAuth/RBAC checks (`app/mcp/gateway.py::check_tool_permission`) before execution.
+- **Q6: How do you prevent runaway agent loops and unbounded LLM spend?**
+  The gateway enforces a 60 req/min sliding-window rate limit, token circuit breakers (8K per request / 50K per issue) with a DB kill switch (`token_managed_limits.is_blocked`), and a 12-step recursion cap with stagnation detection in the incident loop.
+- **Q7: How do you govern AI-generated code and coding-agent contributions?**
+  Generated patches are treated as untrusted: they must pass AST static analysis (`exec`/`eval` bans), secret and quality gates (`quality-gate`), hermetic `pytest -W error` runs—including `tests/test_architectural_invariants.py` and `tests/test_role_sanitization_contract.py`—and human-in-the-loop (HITL) approval before merge.
