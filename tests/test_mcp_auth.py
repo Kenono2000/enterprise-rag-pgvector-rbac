@@ -495,3 +495,44 @@ class TestMcpSecurityGuardrails2026:
 
         out = await memory_cleanup(older_than_days=30, auth_token=bearer_jwt)
         assert '"deleted": 3' in out
+
+    @pytest.mark.asyncio
+    @patch("urllib.request.urlopen")
+    @patch("subprocess.run")
+    @patch("app.mcp.gateway.verify_google_token")
+    async def test_propose_patch_commits_and_creates_pr(
+        self, mock_verify, mock_subproc, mock_urlopen, monkeypatch
+    ):
+        import io
+        import json
+
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
+        monkeypatch.setenv("ROLE_MAP_engineer", "@acme.com")
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_test_token")
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/repo")
+        mock_verify.return_value = {"email": "dev@acme.com"}
+
+        resp_mock = io.BytesIO(json.dumps({"html_url": "https://github.com/acme/repo/pull/42"}).encode("utf-8"))
+        resp_mock.__enter__ = lambda s: s
+        resp_mock.__exit__ = lambda s, *args: None
+        mock_urlopen.return_value = resp_mock
+
+        diff_payload = (
+            "--- a/app/example.py\n"
+            "+++ b/app/example.py\n"
+            "@@ -1 +1 @@\n"
+            "-x = 1\n"
+            "+x = 2\n"
+        )
+        result = await propose_patch(
+            branch_name="feature/pr-test",
+            patch_content=diff_payload,
+            auth_token="valid.token.here",  # noqa: S106
+        )
+        assert "dev@acme.com" in result
+        assert "https://github.com/acme/repo/pull/42" in result
+        assert mock_subproc.call_count == 5  # checkout, apply, add, commit, push
+        req_arg = mock_urlopen.call_args[0][0]
+        body = json.loads(req_arg.data.decode("utf-8"))
+        assert "### Affected Files" in body["body"]
+        assert "`app/example.py`" in body["body"]

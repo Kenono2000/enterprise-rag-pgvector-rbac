@@ -768,6 +768,72 @@ async def search_sdlc_context(
     return result_text
 
 
+def _commit_and_create_pr(
+    branch_name: str,
+    patch_content: str,
+    submitter: str,
+    affected_files: List[str],
+    repository: Optional[str] = None,
+) -> Optional[str]:
+    """Commit patch to remote branch and open a GitHub PR when configured."""
+    token = os.getenv("GITHUB_TOKEN")
+    repo = repository or os.getenv("GITHUB_REPOSITORY")
+    if not token or not repo or not affected_files:
+        return None
+    import json as _json
+    import shutil as _shutil
+    import subprocess as _subprocess
+    import tempfile as _tempfile
+    from urllib import request as _request
+
+    git_exe = _shutil.which("git") or "git"
+    repo_root = os.getenv("SDLC_REPO_ROOT") or os.getcwd()
+    try:
+        _subprocess.run([git_exe, "checkout", "-B", branch_name], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+        with _tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False, encoding="utf-8") as tmp:
+            tmp.write(patch_content)
+            tmp_path = tmp.name
+        try:
+            _subprocess.run([git_exe, "apply", "--whitespace=nowarn", tmp_path], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        _subprocess.run([git_exe, "add", *affected_files], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+        _subprocess.run(  # noqa: S603
+            [git_exe, "commit", "-m", f"MCP propose_patch on {branch_name} by {submitter}"],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        _subprocess.run([git_exe, "push", "-u", "origin", branch_name], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+    except Exception as exc:
+        logger.warning("MCP propose_patch git commit/push failed: %s", exc)
+        return None
+
+    files_section = "\n\n### Affected Files\n" + "\n".join(f"- `{f}`" for f in affected_files)
+    body = _json.dumps({
+        "title": f"MCP Patch: {branch_name}",
+        "head": branch_name,
+        "base": os.getenv("GITHUB_BASE_BRANCH", "main"),
+        "body": f"Automated patch submitted via MCP `propose_patch` by `{submitter}`.{files_section}",
+    }).encode("utf-8")
+    req = _request.Request(
+        f"https://api.github.com/repos/{repo}/pulls",
+        data=body,
+        method="POST",
+        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+    )
+    try:
+        with _request.urlopen(req, timeout=15) as resp:  # noqa: S310
+            return _json.loads(resp.read().decode()).get("html_url")
+    except Exception as exc:
+        logger.warning("MCP propose_patch GitHub PR creation failed: %s", exc)
+        return None
+
+
 @mcp.tool(annotations=TOOL_ANNOTATIONS["propose_patch"])
 async def propose_patch(
     branch_name: str,
@@ -881,7 +947,8 @@ async def propose_patch(
     if PromptInjectionSanitizer.detect(validated.patch_content):
         patch_violations.append("Indirect prompt injection pattern detected in patch_content.")
     patch_violations.extend(PolicyEngine.verify_protected_path(validated.branch_name))
-    for diff_target in _extract_diff_target_paths(validated.patch_content):
+    diff_targets = _extract_diff_target_paths(validated.patch_content)
+    for diff_target in diff_targets:
         patch_violations.extend(PolicyEngine.verify_protected_path(diff_target))
     patch_violations.extend(PolicyEngine.verify_safe_url_and_traversal(validated.patch_content))
     patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
@@ -903,7 +970,15 @@ async def propose_patch(
         )
         return err_msg
 
+    pr_url = _commit_and_create_pr(
+        branch_name=validated.branch_name,
+        patch_content=validated.patch_content,
+        submitter=submitter,
+        affected_files=diff_targets,
+    )
     res = f"Patch submitted to {validated.branch_name} by {submitter}"
+    if pr_url:
+        res += f" | PR: {pr_url}"
     duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_mcp_tool_execution(
         tool_name="propose_patch",
