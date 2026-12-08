@@ -208,7 +208,9 @@ def main(argv: List[str] | None = None) -> int:
             warning_count=report.warning_count,
             timestamp_utc=datetime.now(timezone.utc).isoformat(),
         )
-        Path(args.prove).write_text(proof.model_dump_json(indent=2), encoding="utf-8")
+        prove_path = Path(args.prove)
+        prove_path.parent.mkdir(parents=True, exist_ok=True)
+        prove_path.write_text(proof.model_dump_json(indent=2), encoding="utf-8")
         log(f"[EVENT] QualityProofAttestation written -> {args.prove}")
 
     log("[STEP] Checking Markdown/Mermaid fences")

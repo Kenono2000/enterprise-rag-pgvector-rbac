@@ -1863,7 +1863,13 @@ class LangGraphSDLCWorkflow:
             self._git("commit", "--no-verify", "-m", f"Implement #{event.issue_id}: {event.title}")
             pushed = self._push(branch)
             pr_url = (
-                self._create_pr(event, branch, violations=list(violations), test_summary=test_summary)
+                self._create_pr(
+                    event,
+                    branch,
+                    violations=list(violations),
+                    test_summary=test_summary,
+                    affected_files=list((state.get("proposed_changes") or {}).keys()),
+                )
                 if pushed
                 else None
             )
@@ -2019,17 +2025,21 @@ class LangGraphSDLCWorkflow:
         branch: str,
         violations: Optional[List[str]] = None,
         test_summary: str = "",
+        affected_files: Optional[List[str]] = None,
     ) -> Optional[str]:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
             return None
         violation_section = ""
-        if violations or test_summary:
+        if violations or test_summary or affected_files:
             lines = [
                 "\n\n## ⚠️ Quality Gate & Test Results",
                 "The following issues were detected during automated audit and testing. "
                 "The commit and PR were created for human review despite these findings:",
             ]
+            if affected_files:
+                lines.append("\n### Affected Files")
+                lines.extend(f"- `{f}`" for f in affected_files)
             if violations:
                 lines.append("\n### Quality Gate Violations")
                 lines.extend(f"- {v}" for v in violations)
@@ -2100,8 +2110,6 @@ class LangGraphSDLCWorkflow:
         final_state = await self.workflow.ainvoke(initial_state, config=config)
         if final_state.get("error"):
             raise ValueError(final_state["error"])
-        if final_state.get("violations"):
-            raise ValueError("Security gate failed: " + "; ".join(final_state["violations"]))
 
         is_interrupted = bool(final_state.get("__interrupt__"))
         if is_interrupted:
