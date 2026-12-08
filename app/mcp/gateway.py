@@ -283,20 +283,23 @@ class MCPSessionGuard:
             else float(os.getenv("MCP_SESSION_TTL_SECONDS", "1800"))
         )
         self._sessions: Dict[str, float] = {}
+        self._principals: Dict[str, str] = {}
 
     def _evict_expired(self, now: float) -> None:
         expired = [sid for sid, exp in self._sessions.items() if exp <= now]
         for sid in expired:
             self._sessions.pop(sid, None)
+            self._principals.pop(sid, None)
 
     def check_and_track(
         self,
         session_id: Optional[str],
         *,
         method: str = "POST",
+        principal_id: Optional[str] = None,
         now: Optional[float] = None,
     ) -> Tuple[bool, Optional[str], int]:
-        """Validate ``Mcp-Session-Id`` format and enforce bounded active session capacity."""
+        """Validate ``Mcp-Session-Id`` format, principal binding (CVE-2026-52869), and bounded capacity."""
         ts = now if now is not None else time.monotonic()
         self._evict_expired(ts)
 
@@ -308,10 +311,17 @@ class MCPSessionGuard:
             return False, "; ".join(violations), 400
 
         if method.upper() == "DELETE":
+            if principal_id and session_id in self._principals and self._principals[session_id] != principal_id:
+                return False, "MCP session principal mismatch (CVE-2026-52869 guard).", 403
             self._sessions.pop(session_id, None)
+            self._principals.pop(session_id, None)
             return True, None, 200
 
         if session_id in self._sessions:
+            if principal_id and session_id in self._principals and self._principals[session_id] != principal_id:
+                return False, "MCP session principal mismatch (CVE-2026-52869 guard).", 403
+            if principal_id and session_id not in self._principals:
+                self._principals[session_id] = principal_id
             self._sessions[session_id] = ts + self.ttl_seconds
             return True, None, 200
 
@@ -322,6 +332,8 @@ class MCPSessionGuard:
                 429,
             )
         self._sessions[session_id] = ts + self.ttl_seconds
+        if principal_id:
+            self._principals[session_id] = principal_id
         return True, None, 200
 
     def active_count(self, now: Optional[float] = None) -> int:
@@ -330,6 +342,7 @@ class MCPSessionGuard:
 
     def reset(self) -> None:
         self._sessions.clear()
+        self._principals.clear()
 
 
 mcp_session_guard = MCPSessionGuard()

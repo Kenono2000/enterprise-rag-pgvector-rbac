@@ -394,7 +394,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 10. **How do you prevent privilege escalation or confused-deputy attacks in tool-calling agents?**
     Every MCP tool uses strict Pydantic `extra="forbid"` schemas, defaults to least-privilege read-only access, and runs fail-closed per-tool OAuth/RBAC checks (`check_tool_permission`) bound to the caller's sanitized principal—never a shared service account.
 11. **How do you align agentic systems with OWASP ASI01–ASI10 and EU AI Act / AgBOM requirements?**
-    Each OWASP Agentic Security Initiative risk maps to a concrete control (RBAC pre-filter, tool-manifest pinning, token/step circuit breakers, AST policy engine). `build_agbom()` emits a `policy://agbom` artifact with `agbom_sha256`, `NIST-AASI-2026`, `EU-AI-ACT-EN-18286:2026` (`Art. 50(2)` synthetic-output marking), and `allow_subagent_delegation: false`.
+    Each OWASP Agentic Security Initiative risk maps to a concrete control (RBAC pre-filter, tool-manifest pinning, token/step circuit breakers, AST policy engine). `build_agbom()` emits a `policy://agbom` artifact with `agbom_sha256`, `NIST-AASI-2026`, `NIST-SP-2400-102e2026`, `EU-AI-ACT-EN-18286:2026` (`EU-2026/2274`, `Art. 50(2)` synthetic-output marking), and `allow_subagent_delegation: false`.
 12. **Why enforce both pre-commit hooks and CI quality gates instead of just one?**
     Layered defense: pre-commit gives fast local feedback, while CI enforces checks that cannot be bypassed with `--no-verify`.
 13. **Why run quality gates in diff-only mode on PRs?**

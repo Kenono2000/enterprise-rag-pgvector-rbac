@@ -110,7 +110,9 @@ async def test_agbom_and_gateway_metadata_compliance():
     assert agbom["delegation_policy"]["allow_subagent_delegation"] is False
     assert agbom["delegation_policy"]["node_tool_isolation"] is True
     assert "NIST-AASI-2026" in agbom["standards"]
+    assert "NIST-SP-2400-102e2026" in agbom["standards"]
     assert "EU-AI-ACT-EN-18286:2026" in agbom["standards"]
+    assert "EU-2026/2274" in agbom["standards"]
     assert "ISO/IEC-42001" in agbom["standards"]
 
     resource_fn = _unwrap_mcp_tool(get_agbom_resource)
@@ -161,3 +163,14 @@ def test_context_assembler_fences_and_downranks_quarantined_chunks():
         max_context_tokens=4000,
     )
     assert full.quarantined_chunks == 1
+
+
+def test_mcp_session_principal_binding_blocks_hijacking():
+    """CVE-2026-52869: Mcp-Session-Id must remain bound to the creating principal."""
+    guard = MCPSessionGuard(max_sessions=4, ttl_seconds=60.0)
+    assert guard.check_and_track("sess-bound", principal_id="user-a", now=10.0) == (True, None, 200)
+    assert guard.check_and_track("sess-bound", principal_id="user-a", now=11.0) == (True, None, 200)
+    ok_hijack, err_hijack, code_hijack = guard.check_and_track("sess-bound", principal_id="user-b", now=12.0)
+    assert not ok_hijack and code_hijack == 403 and "CVE-2026-52869" in (err_hijack or "")
+    ok_del, _, code_del = guard.check_and_track("sess-bound", method="DELETE", principal_id="user-b", now=13.0)
+    assert not ok_del and code_del == 403

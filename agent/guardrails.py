@@ -294,7 +294,9 @@ class PolicyEngine:
                 "OWASP-ASI-2026",
                 "OWASP-LLM08",
                 "NIST-AASI-2026",
+                "NIST-SP-2400-102e2026",
                 "EU-AI-ACT-EN-18286:2026",
+                "EU-2026/2274",
                 "ISO/IEC-42001",
             ],
             "delegation_policy": {
