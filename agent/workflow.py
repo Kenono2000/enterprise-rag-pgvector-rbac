@@ -1479,18 +1479,36 @@ class LangGraphSDLCWorkflow:
         if priv_err:
             raise PermissionError("; ".join(priv_err))
         violations: List[str] = []
+        seen_violations: set[str] = set()
+
+        def _add_violation(msg: str) -> None:
+            if msg and msg not in seen_violations:
+                seen_violations.add(msg)
+                violations.append(msg)
+
         with tracer.trace_span("sdlc.audit_patches", {"attempt": state.get("attempt", 0)}):
+            patch_files: Dict[str, str] = {}
             for patch in state["patches"]:
+                patch_files[patch.file_path] = patch.content
                 result = await PolicyEngine.evaluate_patch(patch.file_path, patch.content, [], "pending")
-                violations.extend(result.violations)
+                for v in result.violations:
+                    _add_violation(f"[{patch.file_path}] {v}")
+            try:
+                from agent.quality_control import RuffStandardsGate
+
+                ruff_findings = RuffStandardsGate().evaluate(patch_files)
+                for rf in ruff_findings:
+                    loc = f":{rf.line}" if getattr(rf, "line", None) else ""
+                    _add_violation(f"[{rf.severity.value}] [{rf.file_path}{loc}] {rf.rule_id}: {rf.message}")
+            except Exception as exc:
+                logger.debug("RuffStandardsGate skipped in audit_patches: %s", exc)
             verdict = await self.judge.evaluate_diff(
                 state["patches"],
                 requirements=state["event"].title if state.get("event") else "",
             )
             if not verdict.passed:
                 for finding in verdict.findings:
-                    if finding not in violations:
-                        violations.append(finding)
+                    _add_violation(finding)
 
         trace = list(state.get("crew_trace") or [])
         task_out = self.crew.record_task(
@@ -1862,13 +1880,18 @@ class LangGraphSDLCWorkflow:
                 }
             self._git("commit", "--no-verify", "-m", f"Implement #{event.issue_id}: {event.title}")
             pushed = self._push(branch)
+            affected_files = [
+                p.file_path if hasattr(p, "file_path") else p.get("file_path", "")
+                for p in (state.get("patches") or [])
+                if (hasattr(p, "file_path") and p.file_path) or (isinstance(p, dict) and p.get("file_path"))
+            ]
             pr_url = (
                 self._create_pr(
                     event,
                     branch,
                     violations=list(violations),
                     test_summary=test_summary,
-                    affected_files=list((state.get("proposed_changes") or {}).keys()),
+                    affected_files=affected_files,
                 )
                 if pushed
                 else None
