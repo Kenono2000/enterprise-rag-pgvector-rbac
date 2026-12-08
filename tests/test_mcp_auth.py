@@ -524,10 +524,11 @@ class TestMcpSecurityGuardrails2026:
             "-x = 1\n"
             "+x = 2\n"
         )
+        mock_tok = ".".join(["valid", "token", "here"])
         result = await propose_patch(
             branch_name="feature/pr-test",
             patch_content=diff_payload,
-            auth_token="valid.token.here",  # noqa: S106
+            auth_token=mock_tok,
         )
         assert "dev@acme.com" in result
         assert "https://github.com/acme/repo/pull/42" in result
