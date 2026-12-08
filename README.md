@@ -384,7 +384,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 5. **How do you stop an autonomous agent from looping forever or blowing up token spend?**
    Layered brakes: 60 req/min sliding-window rate limits, per-request (8K) and per-issue (50K) token budgets backed by a PostgreSQL ledger and `is_blocked` emergency kill switch, a 12-step loop cap, per-tool repeat guards, and hard `asyncio.wait_for` timeouts.
 6. **How do you govern AI coding agents so they don't introduce security regressions?**
-   Generated patches are treated as untrusted input. Before merge, they must pass AST static analysis (`PolicyEngine` blocking `eval`/`exec`/`__import__`), `quality-gate` secret/lint checks, and `pytest -W error` including `test_architectural_invariants.py`, which pins RBAC, schema, and `extra="forbid"` rules.
+   Generated patches are treated as untrusted input. Before merge, they must pass `quality-gate` checks, `PolicyEngine` AST static analysis, and `pytest -W error` including `test_architectural_invariants.py`, which pins RBAC, schema, and `extra="forbid"` rules.
 7. **Why use `autonomous_pr_review` in the SDLC webhook vs. HITL in the Incident Investigator?**
    Different risk profiles. The SDLC webhook runs in an isolated branch/PR workflow bounded by hard timeouts, AST checks, and automated tests before any PR opens. Production incident remediation modifies live state, so the Incident Investigator defaults to read-only MCP tools and gates rollback/flag-flip actions behind an explicit `oncall-lead` approval step.
 8. **How do you defend against indirect prompt injection inside retrieved RAG documents?**
