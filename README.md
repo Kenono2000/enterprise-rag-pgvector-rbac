@@ -379,7 +379,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 2. **Why use `jsonb_ops` instead of `jsonb_path_ops` on `allowed_roles`?**
    `jsonb_path_ops` only supports containment (`@>`) and JSONPath operators—it does not accelerate the array overlap operator `?|`. Using default `jsonb_ops` ensures PostgreSQL actually uses a Bitmap Index Scan for multi-role checks.
 3. **How do you combine semantic and keyword search without score-scale distortion?**
-   Dense cosine similarity (`halfvec(1536)`) and sparse full-text rank (`tsvector`) sit on incompatible numeric scales. Reciprocal Rank Fusion ($\frac{\text{dense\_weight}}{k + \text{rank}} + \frac{\text{sparse\_weight}}{k + \text{rank}}$, $k=60$) merges both lists by ordinal rank inside a single-pass SQL CTE, capturing both conceptual matches and exact identifiers.
+   Dense cosine similarity (`halfvec(1536)`) and sparse full-text rank (`tsvector`) sit on incompatible numeric scales. Reciprocal Rank Fusion ($\frac{\text{dense weight}}{k + \text{rank}} + \frac{\text{sparse weight}}{k + \text{rank}}$, $k=60$) merges both lists by ordinal rank inside a single-pass SQL CTE, capturing both conceptual matches and exact identifiers.
 4. **How do you prevent multi-cloud adapter drift across pgvector, Azure, GCP, and Databricks?**
    All four adapters implement the runtime-checked `VectorSearchProvider` protocol and delegate role parsing to one canonical function (`sanitize_roles_for_query()`). A 24-test contract suite pins identical fail-closed behavior across every backend.
 5. **How do you stop an autonomous agent from looping forever or blowing up token spend?**
