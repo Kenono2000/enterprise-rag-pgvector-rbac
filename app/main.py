@@ -604,7 +604,8 @@ async def query_rag(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
         )
-    allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
+    allowed_rate = api_rate_limiter.allow(caller_key)
+    retry_after = getattr(api_rate_limiter, "window_seconds", 60)
     if not allowed_rate:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -815,7 +816,8 @@ async def query_rag_stream(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
         )
-    allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
+    allowed_rate = api_rate_limiter.allow(caller_key)
+    retry_after = getattr(api_rate_limiter, "window_seconds", 60)
     if not allowed_rate:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

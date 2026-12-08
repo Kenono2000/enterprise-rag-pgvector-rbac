@@ -42,7 +42,6 @@ from dotenv import load_dotenv, find_dotenv
 load_dotenv(find_dotenv(), override=False)
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 from app.auth import (
     KNOWN_ROLES,
@@ -151,26 +150,25 @@ def _is_google_auth_required() -> bool:
 
 
 
+_BG_LOOP: Optional[asyncio.AbstractEventLoop] = None
+
+
+def _get_bg_loop() -> asyncio.AbstractEventLoop:
+    global _BG_LOOP
+    if _BG_LOOP is None or _BG_LOOP.is_closed():
+        import threading
+        _BG_LOOP = asyncio.new_event_loop()
+        t = threading.Thread(target=_BG_LOOP.run_forever, daemon=True)
+        t.start()
+    return _BG_LOOP
+
+
 def run_async(coro):
     """
-    Thread-safe async runner preventing event loop collision in Streamlit worker threads.
-    If current thread's loop is already running, executes in an isolated worker thread pool.
+    Thread-safe async runner using a single persistent background event loop
+    so asyncpg connection pools remain bound to a live loop across reruns.
     """
-    import concurrent.futures
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-                return executor.submit(asyncio.run, coro).result()
-        elif loop.is_closed():
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            return loop.run_until_complete(coro)
-        else:
-            return loop.run_until_complete(coro)
-    except RuntimeError:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            return executor.submit(asyncio.run, coro).result()
+    return asyncio.run_coroutine_threadsafe(coro, _get_bg_loop()).result()
 
 
 @st.cache_resource
@@ -508,7 +506,7 @@ def _render_session_tracker_component() -> None:
             }}
         """
 
-    components.html(
+    st.iframe(
         f"""
         <script>
         (function() {{
@@ -553,8 +551,8 @@ def _render_session_tracker_component() -> None:
         }})();
         </script>
         """,
-        height=0,
-        width=0,
+        height=1,
+        width=1,
     )
 
 
@@ -567,7 +565,7 @@ def _render_sign_in_page() -> None:
     """Show the sign-in card when the user is not authenticated."""
     # Clear cookie in browser if sign-out or session expiration occurred
     if st.session_state.pop("_cookie_to_clear", None):
-        components.html(
+        st.iframe(
             f"""
             <script>
             (function() {{
@@ -582,8 +580,8 @@ def _render_sign_in_page() -> None:
             }})();
             </script>
             """,
-            height=0,
-            width=0,
+            height=1,
+            width=1,
         )
 
     # Check if user was signed out by SessionIdleManager
@@ -640,7 +638,7 @@ def _render_sign_in_page() -> None:
                 "🔐 Sign in with Google",
                 auth_url,
                 type="primary",
-                use_container_width=True,
+                width="stretch",
             )
     else:
         # Development / Permissive RBAC Simulator mode
@@ -686,7 +684,7 @@ def _render_sign_in_page() -> None:
                 submitted = st.form_submit_button(
                     "🚀 Enter Knowledge Workspace",
                     type="primary",
-                    use_container_width=True,
+                    width="stretch",
                 )
 
                 if submitted:
@@ -791,7 +789,7 @@ def _render_user_header() -> None:
 
         if st.session_state.get("refresh_token"):
             st.caption("• **Refresh Token**: Stored (Offline Access)")
-            if st.button("🔄 Silent Token Refresh", use_container_width=True):
+            if st.button("🔄 Silent Token Refresh", width="stretch"):
                 with st.spinner("Exchanging refresh token for fresh ID token..."):
                     refreshed = _refresh_id_token_sync(st.session_state["refresh_token"])
                     if refreshed and "id_token" in refreshed:
@@ -868,7 +866,7 @@ def _render_user_header() -> None:
                 ))
                 st.rerun()
 
-            if st.button("🔄 Reset Token Counter", use_container_width=True):
+            if st.button("🔄 Reset Token Counter", width="stretch"):
                 run_async(DatabaseManager.reset_token_usage(caller_key))
                 st.success("Token usage reset to 0.")
                 st.rerun()
@@ -897,7 +895,7 @@ def _render_user_header() -> None:
                         }
                         for r in ledger_rows
                     ],
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
                 _audited_total = sum(int(r.get("total_tokens") or 0) for r in ledger_rows)
@@ -908,7 +906,7 @@ def _render_user_header() -> None:
                 st.caption("No token consumption events recorded for this caller yet.")
 
         st.divider()
-        if st.button("Sign out", use_container_width=True):
+        if st.button("Sign out", width="stretch"):
             _clear_auth()
             st.rerun()
 
@@ -1117,9 +1115,12 @@ def _render_rag_interface() -> None:
     if "messages" not in st.session_state:
         try:
             checkpoint = run_async(
-                DatabaseManager.load_workflow_checkpoint(
-                    thread_id=thread_id,
-                    checkpoint_ns="advisory_chat",
+                asyncio.wait_for(
+                    DatabaseManager.load_workflow_checkpoint(
+                        thread_id=thread_id,
+                        checkpoint_ns="advisory_chat",
+                    ),
+                    timeout=3.0,
                 )
             )
             if checkpoint and isinstance(checkpoint.get("checkpoint_payload"), dict):
@@ -1127,8 +1128,7 @@ def _render_rag_interface() -> None:
             else:
                 st.session_state.messages = []
         except Exception as exc:
-            logger.warning("Could not load persisted chat history: %s", exc)
-            st.warning(f"Could not load persisted chat history: {exc}")
+            logger.warning("Could not load persisted chat history: %s: %s", type(exc).__name__, exc)
             st.session_state.messages = []
 
     st.subheader("📖 Faith & Knowledge Advisory Consultation")
@@ -1144,7 +1144,7 @@ def _render_rag_interface() -> None:
     )
 
     with st.sidebar:
-        if st.button("🗑️ Clear Chat History", key="clear_chat_sidebar_btn", use_container_width=True):
+        if st.button("🗑️ Clear Chat History", key="clear_chat_sidebar_btn", width="stretch"):
             st.session_state.messages = []
             try:
                 run_async(
@@ -1173,6 +1173,13 @@ def _render_rag_interface() -> None:
         )
         if st.session_state.shared_memory_enabled:
             st.caption("Shared memory is backed by the same PostgreSQL + pgvector database (free, self-hosted) and is RBAC-pre-filtered to your roles.")
+            _sm_status = st.session_state.get("shared_memory_status")
+            if _sm_status:
+                kind, msg = _sm_status
+                if kind == "ok":
+                    st.caption(msg)
+                else:
+                    st.warning(msg)
 
     # Render chat history
     for msg in st.session_state.messages:
@@ -1211,7 +1218,7 @@ def _render_rag_interface() -> None:
     # Clear button right above question textbox
     _, col_clear = st.columns([5, 1])
     with col_clear:
-        if st.button("🗑️ Clear", key="clear_chat_above_input", help="Reset and clear consultation conversation", use_container_width=True):
+        if st.button("🗑️ Clear", key="clear_chat_above_input", help="Reset and clear consultation conversation", width="stretch"):
             st.session_state.messages = []
             try:
                 run_async(
@@ -1487,12 +1494,13 @@ def _render_rag_interface() -> None:
                         metadata={"caller_id": caller_key, "messages_count": len(st.session_state.messages)},
                         checkpoint_ns="advisory_chat",
                     ),
-                    timeout=10.0,
+                    timeout=30.0,
                 )
             )
         except Exception as exc:
-            logger.warning("Could not persist conversation history: %s", exc)
-            st.warning(f"Could not persist conversation history: {exc}")
+            detail = str(exc) or "database operation timed out after 30s (check DB connectivity or locks)"
+            logger.warning("Could not persist conversation history: %s (%s)", type(exc).__name__, detail)
+            st.warning(f"Could not persist conversation history: {type(exc).__name__}: {detail}")
 
         # Opt-in shared team memory: persist this exchange to a shared thread
         # visible to the caller's roles, so the team (and other agents) can
@@ -1534,16 +1542,21 @@ def _render_rag_interface() -> None:
                     return tid
 
                 shared_tid = run_async(
-                    asyncio.wait_for(_persist_shared_memory(shared_tid), timeout=15.0)
+                    asyncio.wait_for(_persist_shared_memory(shared_tid), timeout=30.0)
                 )
                 if shared_tid:
-                    st.session_state["shared_thread_id"] = shared_tid
-                    st.caption(f"🧠 Saved to shared team memory (`{shared_tid[:8]}...`)")
+                    shared_tid_str = str(shared_tid)
+                    st.session_state["shared_thread_id"] = shared_tid_str
+                    st.session_state["shared_memory_status"] = ("ok", f"🧠 Saved to shared team memory (`{shared_tid_str[:8]}...`)")
                 else:
-                    st.warning("Shared team memory: could not create or locate a shared thread (check server logs for `create_thread` details).")
+                    st.session_state["shared_memory_status"] = (
+                        "warn",
+                        "Shared team memory: could not create or locate a shared thread (check server logs for `create_thread` details).",
+                    )
             except Exception as exc:
-                logger.warning("Could not persist to shared team memory: %s", exc)
-                st.warning(f"Could not persist to shared team memory: {exc}")
+                detail = str(exc) or type(exc).__name__
+                logger.warning("Could not persist to shared team memory: %s", detail)
+                st.session_state["shared_memory_status"] = ("warn", f"Could not persist to shared team memory: {type(exc).__name__}: {detail}")
         st.rerun()
 
     # Centered Page Footer placed cleanly at the bottom
