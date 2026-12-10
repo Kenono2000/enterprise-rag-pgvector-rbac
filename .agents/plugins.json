@@ -1,0 +1,7 @@
+{
+  "plugins": [
+    {
+      "path": "../quality-gate/.agents/plugins/python-standards"
+    }
+  ]
+}
