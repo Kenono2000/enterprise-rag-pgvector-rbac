@@ -739,6 +739,11 @@ def _render_user_header() -> None:
             st.image(picture, width=64)
         st.markdown(f"**{name}**")
         st.caption(email)
+        st.selectbox(
+            "Quality Gate Context",
+            options=["default", "customer_support", "sales_marketing", "internal_hr", "medical", "legal"],
+            key="quality_gate_context",
+        )
         st.divider()
         st.markdown("**Application Roles**")
         google_auth_required = _is_google_auth_required()
