@@ -48,7 +48,7 @@ flowchart LR
 ### 🛡️ AI Governance & Control Matrix (60-Second Interview Cheat Sheet)
 | Governance Risk | Enforcement Mechanism in Code | Exact File / Symbol | Plain-Spoken Interview Answer |
 | :--- | :--- | :--- | :--- |
-| **Unauthorized Data Exposure** | Fail-closed role sanitization + SQL `allowed_roles ?\| $2::text[]` pre-filter before vector ranking | `app/auth/role_mapper.py::sanitize_roles_for_query`, `app/db/manager.py` | "Permissions are enforced in SQL before vectors are ranked, so restricted chunks never enter the prompt." |
+| **Unauthorized Data Exposure** | Fail-closed role sanitization + SQL `allowed_roles ?| $2::text[]` pre-filter before vector ranking | `app/auth/role_mapper.py::sanitize_roles_for_query`, `app/db/manager.py` | "Permissions are enforced in SQL before vectors are ranked, so restricted chunks never enter the prompt." |
 | **Hallucination / Ungrounded Claims** | Citation-tagged context assembly (`[Doc: <Title>, Chunk <N>]`) + regex grounding check + RAG Triad eval | `app/rag/context.py::ContextAssembler`, `agent/guardrails.py::GroundingGuardrail`, `app/rag/evaluator.py` | "Every chunk carries a source tag, and answers without verifiable `[Doc, Chunk]` citations are rejected." |
 | **Runaway Agent Loops / Spend** | Sliding-window rate limit (60/min), token circuit breakers (8K/50K), 12-step cap, DB kill switch (`is_blocked`), webhook timeout | `app/mcp/gateway.py`, `token_managed_limits.is_blocked`, `incident_agent/loop.py` | "Agents hit hard token, step, and rate ceilings plus a DB kill switch before cost or loops can spiral." |
 | **Unsafe Tool Calls / Prompt Drift** | Strict Pydantic v2 `extra="forbid"`, JWT `UserClaims` validation, read-only default tools | `app/auth/claims.py::UserClaims`, `app/mcp/gateway.py`, `incident_agent/tools.py` | "Every REST and MCP contract rejects unknown fields with 422 and defaults to least-privilege read-only access." |
@@ -237,7 +237,8 @@ flowchart LR
 * **Factory.ai Autonomy Maturity Model (AMM):** Built-in `AutonomyMaturityEvaluator` scores the repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**.
 * **Shared Chat + Agent Memory (`app/memory/store.py`):** Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints, and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 23 tests).
 <details>
-<summary><strong>Implementation Details & Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)</strong></summary>
+<summary><strong>Implementation Details &amp; Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)</strong></summary>
+
 #### 1. Autonomous SDLC Workflow (`autonomous_pr_review`)
 ```python
 async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) -> dict:
@@ -288,6 +289,7 @@ class GroundingGuardrail:
 * **Starlette Registration Order (`app/main.py`):** In local co-hosted dev mode, `mcp.http_app(path="/mcp")` is mounted at `"/"` **after all REST routes** (so catch-all mounting does not shadow `/api/v1/*`), and the parent `lifespan` enters `mcp_http_app.router.lifespan_context` so FastMCP's `StreamableHTTPSessionManager` task group initializes cleanly (pinned by `tests/test_mcp_auth.py::TestFastMcpHttpMount`). Production deployments install `requirements-gateway.txt` independently so CrewAI stays decoupled from FastMCP.
 * **Checkpointer Naming Note:** `PostgresSaver` / `BadgerSaver` / `BadgerLSMCheckpointSaver` in `agent/workflow.py` are compatibility aliases for `PostgresCheckpointSaver` (`sdlc_workflow_checkpoints`); Badger LSM is used specifically for Jaeger OTel storage.
 * **Scheduled Refinement:** A daily 5:00 AM `America/Chicago` DSH task (`schedule-94bcc368-a7fc-463d-9227-2a210f436b25`) runs architectural audits, `pytest -W error`, and README sync checks.
+
 </details>
 
 ## 8. Multi-Cloud Strategy & Runbook
@@ -314,7 +316,7 @@ flowchart LR
 ```
 | Backend (`RETRIEVAL_BACKEND`) | Vector & Hybrid Engine | In-Database RBAC Pre-Filter | LLM & Observability |
 | :--- | :--- | :--- | :--- |
-| **`pgvector`** (Local/Default) | PG16 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?\| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + Jaeger OTel |
+| **`pgvector`** (Local/Default) | PG16 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + Jaeger OTel |
 | **`azure`** (Microsoft Azure) | Azure AI Search + Semantic Ranker | OData `allowed_roles/any(r: ...)` | Azure OpenAI `gpt-4o` + App Insights |
 | **`gcp`** (Google Cloud) | Vertex AI ScaNN + Ranking API | ScaNN `restricts` (`allowList`) | Gemini Pro + Cloud Trace |
 | **`databricks`** (Databricks) | Mosaic AI Vector Search (Delta Sync) | Unity Catalog `filters_json` (`OR`) | Llama 3.1 70B + MLflow Tables |
