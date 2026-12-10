@@ -175,3 +175,51 @@ def test_mcp_session_principal_binding_blocks_hijacking():
     assert not ok_hijack and code_hijack == 403 and "CVE-2026-52869" in (err_hijack or "")
     ok_del, _, code_del = guard.check_and_track("sess-bound", method="DELETE", principal_id="user-b", now=13.0)
     assert not ok_del and code_del == 403
+
+
+@pytest.mark.asyncio
+async def test_dec_2026_ipv6_redirect_ssrf_bind_posture_and_approval_ttl(tmp_path):
+    """CVE-2026-148943, CVE-2026-77625, CVE-2026-95858, CVE-2026-82400, NIST-SI-RMF-2.0."""
+    import secrets
+
+    from agent.workflow import PostgresCheckpointSaver
+    from app.mcp.gateway import validate_mcp_auth_bind_posture
+
+    # 1. Bracketed/expanded/mapped IPv6 & redirect-chain SSRF
+    for bad_url in (
+        "http://[0:0:0:0:0:0:0:1]/admin",
+        "http://[::ffff:7f00:1]/admin",
+        "http://[fe80::1]/meta",
+        "http://[fc00::1]/internal",
+    ):
+        assert PolicyEngine.verify_safe_url_and_traversal(bad_url)
+    assert PolicyEngine.verify_safe_url_and_traversal(
+        "https://api.github.com/repos/org/repo",
+        redirect_chain=["http://169.254.169.254/latest/meta-data/"],
+    )
+
+    # 2. Non-loopback MCP bind without auth blocked (CVE-2026-95858)
+    validate_mcp_auth_bind_posture(bind_host="127.0.0.1", require_google_auth=False)
+    validate_mcp_auth_bind_posture(bind_host="0.0.0.0", require_google_auth=True)  # noqa: S104
+    with pytest.raises(RuntimeError, match="CVE-2026-95858"):
+        validate_mcp_auth_bind_posture(bind_host="0.0.0.0", require_google_auth=False)  # noqa: S104
+
+    # 3. Expired approval_card blocked on checkpoint resume (CVE-2026-82400)
+    saver = PostgresCheckpointSaver(db_url=None, hmac_secret=secrets.token_hex(16))
+    wf = LangGraphSDLCWorkflow(sandbox_root=str(tmp_path), checkpointer=saver)
+    await saver.save_checkpoint(
+        thread_id="thread-expired-1",
+        checkpoint_id="ckpt-1",
+        state={
+            "branch": "feature/ok",
+            "patches": [],
+            "approval_card": {"status": "pending_human_approval", "expires_at": 1.0},
+        },
+        metadata={"status": "pending_approval"},
+    )
+    with pytest.raises(ValueError, match="CVE-2026-82400"):
+        await wf.resume_from_checkpoint("thread-expired-1", human_approved=True)
+    PostgresCheckpointSaver._shared_store.pop("thread-expired-1", None)
+
+    # 4. NIST SI RMF 2.0 in AgBOM
+    assert "NIST-SI-RMF-2.0" in generate_agbom()["standards"]

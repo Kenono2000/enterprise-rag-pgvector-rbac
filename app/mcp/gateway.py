@@ -471,6 +471,24 @@ def _extract_bearer_token_from_headers() -> Optional[str]:
     return None
 
 
+def validate_mcp_auth_bind_posture(
+    bind_host: Optional[str] = None,
+    require_google_auth: Optional[bool] = None,
+) -> None:
+    """Fail closed if MCP remote transport binds non-loopback without auth (CVE-2026-95858)."""
+    host = (bind_host if bind_host is not None else os.getenv("MCP_BIND_HOST", "127.0.0.1")).strip().lower()
+    auth_enabled = (
+        require_google_auth
+        if require_google_auth is not None
+        else os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
+    )
+    if host not in ("127.0.0.1", "localhost", "::1", "[::1]") and not auth_enabled:
+        raise RuntimeError(
+            f"CVE-2026-95858 guard: refusing unauthenticated MCP bind on non-loopback host '{host}' "
+            "with REQUIRE_GOOGLE_AUTH=false."
+        )
+
+
 def _resolve_tool_roles(
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,

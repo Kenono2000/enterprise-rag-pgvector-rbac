@@ -16,6 +16,7 @@ import re
 import secrets
 import shlex
 import sys
+import time
 import json
 import logging
 import subprocess
@@ -2209,6 +2210,11 @@ class LangGraphSDLCWorkflow:
         saved_state = dict(record.get("checkpoint_payload") or {})
         raw_patches = saved_state.get("patches") or []
         approval_meta = saved_state.get("approval_card") or {}
+        expires_at = approval_meta.get("expires_at")
+        if expires_at is not None and time.time() >= float(expires_at):
+            raise ValueError(
+                "Checkpoint resume blocked by CVE-2026-82400: approval_card expired."
+            )
         expected_patch_sha = approval_meta.get("patch_sha256")
         if expected_patch_sha:
             actual_patch_sha = self._compute_patches_sha256(raw_patches)

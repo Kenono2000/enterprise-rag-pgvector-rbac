@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import ipaddress
 import json
 import logging
 import os
 import re
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict
 
@@ -240,20 +242,55 @@ class PolicyEngine:
                 violations.append(f"Protected path modification blocked: '{file_path}'")
         return violations
 
+    @staticmethod
+    def _is_non_public_ip_host(host: str) -> bool:
+        """Return True if `host` (including bracketed/mapped IPv6) is non-public (CVE-2026-148943)."""
+        cleaned = (host or "").strip().strip("[]").split("%", 1)[0].lower()
+        if not cleaned:
+            return False
+        try:
+            ip_obj = ipaddress.ip_address(cleaned)
+            if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+                ip_obj = ip_obj.ipv4_mapped
+            return (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_multicast
+                or ip_obj.is_reserved
+                or ip_obj.is_unspecified
+            )
+        except ValueError:
+            return False
+
     @classmethod
-    def verify_safe_url_and_traversal(cls, content: str) -> List[str]:
+    def verify_safe_url_and_traversal(
+        cls,
+        content: str,
+        *,
+        redirect_chain: Optional[Iterable[str]] = None,
+    ) -> List[str]:
         """
-        Block SSRF targets (cloud metadata, loopback, RFC 1918 private networks,
-        dangerous URI schemes) and URL-encoded path traversal sequences (CVE-2026-32871 / ASI02).
+        Block SSRF targets (cloud metadata, loopback, RFC 1918, bracketed/mapped IPv6
+        per CVE-2026-148943, redirect hops per CVE-2026-77625, dangerous URI schemes)
+        and URL-encoded path traversal sequences (CVE-2026-32871 / ASI02).
         """
-        if not content:
-            return []
+        candidates = [content, *(redirect_chain or ())]
         violations: List[str] = []
-        for pattern in cls.SSRF_URL_PATTERNS:
-            if pattern.search(content):
-                violations.append(f"Blocked SSRF/internal target or unsafe URI scheme: {pattern.pattern}")
-        if cls.ENCODED_TRAVERSAL_PATTERN.search(content):
-            violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
+        for item in candidates:
+            if not item:
+                continue
+            for pattern in cls.SSRF_URL_PATTERNS:
+                if pattern.search(item):
+                    violations.append(f"Blocked SSRF/internal target or unsafe URI scheme: {pattern.pattern}")
+            if cls.ENCODED_TRAVERSAL_PATTERN.search(item):
+                violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
+            for url_match in re.finditer(r"https?://[^\s'\"<>]+", item, re.IGNORECASE):
+                parsed = urlsplit(url_match.group(0))
+                if parsed.hostname and cls._is_non_public_ip_host(parsed.hostname):
+                    violations.append(
+                        f"Blocked non-public IP literal '{parsed.hostname}' in URL (CVE-2026-148943)."
+                    )
         return violations
 
     @classmethod
@@ -295,6 +332,7 @@ class PolicyEngine:
                 "OWASP-LLM08",
                 "NIST-AASI-2026",
                 "NIST-SP-2400-102e2026",
+                "NIST-SI-RMF-2.0",
                 "EU-AI-ACT-EN-18286:2026",
                 "EU-2026/2274",
                 "ISO/IEC-42001",
