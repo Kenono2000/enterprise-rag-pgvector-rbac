@@ -114,6 +114,7 @@ async def test_agbom_and_gateway_metadata_compliance():
     assert "EU-AI-ACT-EN-18286:2026" in agbom["standards"]
     assert "EU-2026/2274" in agbom["standards"]
     assert "ISO/IEC-42001" in agbom["standards"]
+    assert "ISO/IEC-27090:2026" in agbom["standards"]
 
     resource_fn = _unwrap_mcp_tool(get_agbom_resource)
     resource_payload = json.loads(resource_fn())

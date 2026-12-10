@@ -298,6 +298,7 @@ class PolicyEngine:
                 "EU-AI-ACT-EN-18286:2026",
                 "EU-2026/2274",
                 "ISO/IEC-42001",
+                "ISO/IEC-27090:2026",
             ],
             "delegation_policy": {
                 "allow_subagent_delegation": False,

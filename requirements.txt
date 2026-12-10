@@ -6,7 +6,7 @@ crewai==1.15.45
 crewai-core==1.15.45
 crewai-tools==1.15.45
 fastapi>=0.165.0
-fastmcp>=2.0.0
+fastmcp>=3.2.0
 firebase_admin==7.7.0
 google-auth>=2.30.0
 google-cloud-aiplatform>=1.60.0
