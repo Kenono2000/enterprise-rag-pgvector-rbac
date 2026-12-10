@@ -38,6 +38,12 @@ _DOMAIN_DISCLAIMERS: dict[str, str] = {
 }
 
 
+_DEFAULT_BLOCKED_MESSAGE = (
+    "Your request or response was blocked by the active quality gate policy. "
+    "Please rephrase or contact an administrator."
+)
+
+
 @dataclass(frozen=True)
 class GovernanceCheckResult:
     allowed: bool
@@ -45,6 +51,7 @@ class GovernanceCheckResult:
     grounded: bool = True
     blocked: bool = False
     disclaimer: str | None = None
+    blocked_message: str | None = None
 
 
 def provenance_headers(model_id: str = "gemini-2.5-flash") -> dict[str, str]:
@@ -92,6 +99,7 @@ def evaluate_rag_response(
             sanitized_text="[BLOCKED_BY_MODERATION]",
             grounded=False,
             blocked=True,
+            blocked_message=_DEFAULT_BLOCKED_MESSAGE,
         )
 
     safe_chunks = [sanitize_untrusted_chunk(c) for c in authorized_chunks]

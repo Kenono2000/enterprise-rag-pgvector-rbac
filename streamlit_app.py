@@ -1260,6 +1260,17 @@ def _render_rag_interface() -> None:
             st.error(f"⛔ AST security violation: {'; '.join(ast_violations)}")
             st.stop()
 
+        from quality_gate.governance import GovernancePipeline
+
+        _qg_ctx = st.session_state.get("quality_gate_context", "default")
+        _gov_res = GovernancePipeline().evaluate_output(
+            prompt_input,
+            context=None if _qg_ctx == "default" else _qg_ctx,
+        )
+        if not _gov_res.allowed:
+            st.error(f"⛔ {_gov_res.blocked_message}")
+            st.stop()
+
         t_start_chat = time.perf_counter()
         st.session_state.messages.append({"role": "user", "content": prompt_input})
         with st.chat_message("user"):
