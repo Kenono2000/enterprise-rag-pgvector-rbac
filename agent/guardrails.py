@@ -181,6 +181,15 @@ class PolicyEngine:
 
     ENCODED_TRAVERSAL_PATTERN = re.compile(r"(?i)(?:%2e%2e|%252e%252e|\.\./|\.\.\\)")
     SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    PUBLIC_RELAY_HOSTS = frozenset(
+        {"httpbin.org", "webhook.site", "interact.sh", "oast.fun", "bit.ly", "tinyurl.com", "ngrok.io", "ngrok-free.app"}
+    )
+    _SHELL_PARAM_TRANSFORM_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}")
+    _SHELL_CMD_SUB_RE = re.compile(r"\$\([^)]+\)|`[^`]+`")
+    _SHELL_CHAIN_EXEC_RE = re.compile(
+        r"(?:;|&&|\|\||\|)\s*(?:sh|bash|dash|zsh|pwsh|powershell|cmd|python|curl|wget|nc)\b",
+        re.IGNORECASE,
+    )
 
     HIGH_RISK_PREFIXES = (
         "schema.sql",
@@ -287,10 +296,30 @@ class PolicyEngine:
                 violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
             for url_match in re.finditer(r"https?://[^\s'\"<>]+", item, re.IGNORECASE):
                 parsed = urlsplit(url_match.group(0))
-                if parsed.hostname and cls._is_non_public_ip_host(parsed.hostname):
+                host = (parsed.hostname or "").strip().strip("[]").lower()
+                if host and cls._is_non_public_ip_host(host):
                     violations.append(
                         f"Blocked non-public IP literal '{parsed.hostname}' in URL (CVE-2026-148943)."
                     )
+                elif host and any(host == r or host.endswith(f".{r}") for r in cls.PUBLIC_RELAY_HOSTS):
+                    violations.append(
+                        f"Blocked public egress relay/sandbox-escape host '{host}' (Zenity Dec 2026)."
+                    )
+        return violations
+
+    @classmethod
+    def validate_shell_command(cls, command: str) -> List[str]:
+        """Block shell auto-approval bypasses (${var@P}, $(), backticks, chained shells; CVE-2026-149833)."""
+        raw = str(command or "")
+        violations: List[str] = []
+        if cls._SHELL_PARAM_TRANSFORM_RE.search(raw):
+            violations.append(
+                "Blocked bash parameter transformation (${var@P}/${var@Q}) in command (CVE-2026-149833)."
+            )
+        if cls._SHELL_CMD_SUB_RE.search(raw):
+            violations.append("Blocked command substitution ($() or backticks) in command.")
+        if cls._SHELL_CHAIN_EXEC_RE.search(raw):
+            violations.append("Blocked chained shell/interpreter execution in command.")
         return violations
 
     @classmethod
@@ -331,6 +360,7 @@ class PolicyEngine:
                 "OWASP-ASI-2026",
                 "OWASP-LLM08",
                 "NIST-AASI-2026",
+                "NIST-SP-2400-101.ipd",
                 "NIST-SP-2400-102e2026",
                 "NIST-SI-RMF-2.0",
                 "EU-AI-ACT-EN-18286:2026",
@@ -359,6 +389,7 @@ class PolicyEngine:
                 "patch_sha256_pinning",
                 "high_risk_approval_card",
                 "post_resume_policy_reaudit",
+                "human_override_telemetry",
             ],
             "mcp_manifest_sha256": manifest_sha256 or "",
             "mcp_tools": mcp_tools or [],

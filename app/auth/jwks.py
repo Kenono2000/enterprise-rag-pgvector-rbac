@@ -15,14 +15,12 @@ JWKS are cached in memory and refreshed on key-miss (handles Google's key rotati
 
 from __future__ import annotations
 
-import os
-import time
 import logging
-from typing import Any, Dict, List, Optional
+import os
+from typing import Any, Dict, Optional
 
-import httpx
 import jwt  # PyJWT
-from jwt import PyJWKClient, InvalidTokenError, ExpiredSignatureError
+from jwt import InvalidTokenError, PyJWKClient
 
 logger = logging.getLogger(__name__)
 
@@ -160,6 +158,7 @@ def verify_jwt_token(
         signing_key.key,
         algorithms=["RS256"],
         audience=audience,
+        issuer=iss,
         leeway=60,  # 60s tolerance for clock skew between IdP servers and local machine
         options={"require": ["exp", "iat", "sub", "iss"]},
     )

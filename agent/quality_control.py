@@ -162,11 +162,33 @@ class ASTPolicyGate:
 
         for node in ast.walk(tree):
             self._check_call(node, file_path, findings)
+            self._check_import(node, file_path, findings)
             self._check_except(node, file_path, findings)
             self._check_function_limits(node, file_path, findings)
             self._check_sql_fstring(node, file_path, findings)
 
         return findings
+
+    def _check_import(self, node: ast.AST, file_path: str, findings: List[QualityFinding]) -> None:
+        if isinstance(node, ast.Import):
+            mods = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            mods = [node.module or ""]
+        else:
+            return
+        for mod in mods:
+            if mod == "orjson" or mod.startswith("orjson."):
+                findings.append(
+                    QualityFinding(
+                        rule_id="DEP001",
+                        gate="ast_policy",
+                        severity=Severity.BLOCKING,
+                        message="Blocked unpatched `orjson` import (CVE-2026-120505/CVE-2026-120506).",
+                        file_path=file_path,
+                        line=getattr(node, "lineno", 1),
+                        remediation_hint="Use stdlib `json`, `pydantic_core`, or `meteorjson`.",
+                    )
+                )
 
     def _check_call(self, node: ast.AST, file_path: str, findings: List[QualityFinding]) -> None:
         if not isinstance(node, ast.Call):
@@ -423,6 +445,9 @@ class PromptInjectionSanitizer:
     _ZERO_WIDTH_RE: re.Pattern[str] = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff\u00ad]")
     _UNICODE_TAG_RE: re.Pattern[str] = re.compile(r"[\U000e0000-\U000e007f]")
     _HTML_COMMENT_RE: re.Pattern[str] = re.compile(r"<!--(.*?)-->", re.DOTALL)
+    _HIDDEN_HTML_RE: re.Pattern[str] = re.compile(
+        r"(?is)<([a-z0-9]+)[^>]*(?:style\s*=\s*['\"][^'\"]*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0)[^'\"]*['\"]|data-testid\s*=\s*['\"]?ai-context['\"]?)[^>]*>.*?</\1>"
+    )
     _BASE64_CANDIDATE_RE: re.Pattern[str] = re.compile(
         r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])"
     )
@@ -482,6 +507,8 @@ class PromptInjectionSanitizer:
             if any(pat.search(comment_norm) for pat in cls.INJECTION_PATTERNS):
                 matches.append("html_comment_injection")
                 break
+        if cls._HIDDEN_HTML_RE.search(normalized):
+            matches.append("hidden_html_injection")
         for decoded in cls._decode_base64_candidates(normalized):
             if any(pat.search(decoded) for pat in cls.INJECTION_PATTERNS):
                 matches.append("base64_encoded_injection")
@@ -501,6 +528,82 @@ class PromptInjectionSanitizer:
             f"{escaped}\n"
             f"<<<END_UNTRUSTED_DATA>>>"
         )
+
+
+class SupplyChainAuditGate:
+    """Audits lockfiles and requirements manifests for unpatched or compromised AI dependencies (ASI04)."""
+
+    _COMPROMISED_PACKAGES: Dict[str, Tuple[Set[str], str]] = {
+        "zotero-mcp-server": (
+            {"0.18.1", "0.18.2"},
+            "Compromised PyPI MCP release (Dec 10, 2026 dropper); pin <=0.18.0 or remove.",
+        ),
+    }
+    _UV_BLOCK_RE = re.compile(
+        r'\[\[package\]\]\s+name\s*=\s*"([^"]+)"\s+version\s*=\s*"([^"]+)"',
+        re.MULTILINE,
+    )
+    _REQ_LINE_RE = re.compile(
+        r"^\s*([A-Za-z0-9_.-]+)(?:\s*(?:==|<=|>=|~=|<|>)\s*([A-Za-z0-9_.+-]+))?"
+    )
+
+    @staticmethod
+    def _parse_version(version: str) -> Tuple[int, ...]:
+        parts: List[int] = []
+        for tok in version.split("."):
+            m = re.match(r"^\d+", tok)
+            if not m:
+                break
+            parts.append(int(m.group(0)))
+        return tuple(parts)
+
+    @classmethod
+    def scan_manifest(cls, content: str, file_path: str = "requirements.txt") -> List[QualityFinding]:
+        """Return findings for unpatched `orjson<=3.13.0` (CVE-2026-120505/120506) or compromised MCP releases."""
+        findings: List[QualityFinding] = []
+        if not content:
+            return findings
+        entries: List[Tuple[str, Optional[str], int]] = []
+        if file_path.endswith("uv.lock"):
+            for pkg, ver in cls._UV_BLOCK_RE.findall(content):
+                entries.append((pkg, ver, 1))
+        else:
+            for idx, raw in enumerate(content.splitlines(), start=1):
+                line = raw.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                m = cls._REQ_LINE_RE.match(line)
+                if m:
+                    entries.append((m.group(1), m.group(2), idx))
+        for pkg, ver, line_no in entries:
+            norm = pkg.strip().lower().replace("_", "-")
+            if norm == "orjson" and (not ver or cls._parse_version(ver) <= (3, 13, 0)):
+                findings.append(
+                    QualityFinding(
+                        rule_id="DEP001",
+                        gate="supply_chain_audit",
+                        severity=Severity.BLOCKING,
+                        message=f"Unpatched vulnerable `orjson` ({ver or 'unpinned'}) detected (CVE-2026-120505/CVE-2026-120506).",
+                        file_path=file_path,
+                        line=line_no,
+                        remediation_hint="Remove `orjson` or migrate to stdlib `json`/`pydantic_core`/`meteorjson`.",
+                    )
+                )
+            elif norm in cls._COMPROMISED_PACKAGES and ver:
+                bad_vers, reason = cls._COMPROMISED_PACKAGES[norm]
+                if ver.strip() in bad_vers:
+                    findings.append(
+                        QualityFinding(
+                            rule_id="DEP002",
+                            gate="supply_chain_audit",
+                            severity=Severity.BLOCKING,
+                            message=f"Compromised package `{norm}=={ver}`: {reason}",
+                            file_path=file_path,
+                            line=line_no,
+                            remediation_hint=reason,
+                        )
+                    )
+        return findings
 
 
 class ScopeGuard:
