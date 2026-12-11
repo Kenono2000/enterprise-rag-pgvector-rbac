@@ -318,6 +318,8 @@ flowchart LR
     style Engines fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style Runbook fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
 ```
+<details>
+<summary>Multi-Cloud Adapter Matrix &amp; SRE Incident Runbook</summary>
 | Backend (`RETRIEVAL_BACKEND`) | Vector & Hybrid Engine | In-Database RBAC Pre-Filter | LLM & Observability |
 | :--- | :--- | :--- | :--- |
 | **`pgvector`** (Local/Default) | PG16 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + Jaeger OTel |
@@ -326,6 +328,7 @@ flowchart LR
 | **`databricks`** (Databricks) | Mosaic AI Vector Search (Delta Sync) | Unity Catalog `filters_json` (`OR`) | Llama 3.1 70B + MLflow Tables |
 * **Unified Protocol & Factory (`app/db/protocols.py`, `app/db/adapters.py`):** All four adapters satisfy the runtime-checked `VectorSearchProvider` protocol, resolve through `get_vector_search_adapter()`, delegate role validation to `sanitize_roles_for_query()`, and short-circuit empty role lists to `[]` without network/DB calls.
 * **SRE Incident Runbook:** Switch `RETRIEVAL_BACKEND` in `.env` (`pgvector | azure | gcp | databricks`) for zero-downtime failover; restart the auth worker on JWKS key rotation to flush `JWKSClient`; verify `idx_documents_allowed_roles_gin` uses `jsonb_ops` (`Bitmap Index Scan` in `EXPLAIN`) if filtered query latency spikes.
+</details>
 ## 9. Incident Investigator Agent (7-Step Agentic Roadmap)
 Implemented in `incident_agent/` and verified by `tests/test_incident_investigator.py` (53 hermetic tests) plus a 30-case replay suite (`1.000` pass rate across tool selection, argument validity, root-cause accuracy, and bounded trajectory).
 ```mermaid
@@ -366,6 +369,8 @@ flowchart LR
     style S5 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style S67 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
+<details>
+<summary>7-Step Roadmap Table &amp; CLI Commands</summary>
 | Step | Roadmap Concept | Implementation | Module |
 | :--- | :--- | :--- | :--- |
 | **1** | Workflow vs. agent (autonomy spectrum) | Deterministic triage pipeline first; escalates only on deploy/multi-change ambiguity | `incident_agent/loop.py::fixed_triage_pipeline` |
@@ -379,7 +384,10 @@ flowchart LR
 python -m incident_agent.mcp_server --transport streamable-http --port 8001  # Six read-only incident tools over FastMCP
 python -m pytest tests/test_incident_investigator.py -v                        # 53 hermetic tests + 30-case replay suite
 ```
+</details>
 ## 10. Interview Q&A (Quick Reference)
+<details>
+<summary>15 Architectural &amp; Security Q&amp;A Items</summary>
 1. **Why enforce RBAC inside PostgreSQL instead of filtering vector results in Python?**
    Post-filtering top-k results in Python causes recall starvation when a user's role only matches a small slice of documents, and it brings restricted chunks into application memory. Pushing `allowed_roles ?| $2::text[]` into SQL with a `jsonb_ops` GIN index and `hnsw.iterative_scan = 'relaxed_order'` ensures unauthorized rows are excluded before ranking and prompt assembly.
 2. **Why use `jsonb_ops` instead of `jsonb_path_ops` on `allowed_roles`?**
@@ -410,3 +418,4 @@ python -m pytest tests/test_incident_investigator.py -v                        #
     Require explicit inline suppression on the specific line to preserve a code-review audit trail rather than using blanket ignores, and output SARIF for native GitHub Code Scanning line-level tracking.
 15. **What is the security risk of letting an AI agent run its own quality gate, and what does the attestation prove?**
     An agent might add inline suppressions to hide findings (mitigated by flagging new suppressions in diffs). The attestation JSON hashes the exact files checked along with the result and timestamp so reviewers can verify the gate ran on the merged content.
+</details>
