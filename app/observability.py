@@ -128,13 +128,19 @@ class ObservabilityTracer:
             "status": "ok",
         }
         otel_span = None
+        otel_ctx = None
         if self._otel_tracer:
             try:
+                from opentelemetry import trace
+
                 otel_span = self._otel_tracer.start_span(operation)
                 for k, v in attrs.items():
                     otel_span.set_attribute(str(k), str(v))
+                otel_ctx = trace.use_span(otel_span, end_on_exit=True)
+                otel_ctx.__enter__()
             except Exception:
                 otel_span = None
+                otel_ctx = None
 
         try:
             yield span_data
@@ -146,7 +152,9 @@ class ObservabilityTracer:
             logger.error("Span error in operation '%s': %s", operation, exc)
             raise
         finally:
-            if otel_span:
+            if otel_ctx:
+                otel_ctx.__exit__(None, None, None)
+            elif otel_span:
                 otel_span.end()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             span_data["duration_ms"] = elapsed_ms
