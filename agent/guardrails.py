@@ -29,8 +29,11 @@ except ModuleNotFoundError:  # pragma: no cover - optional external package
             self.max_requests = max_requests
             self.window_seconds = window_seconds
 
-        def allow(self, key: str = "default") -> bool:
-            return True
+        def allow_request(self, key: str = "default") -> Tuple[bool, int, float]:
+            return True, self.max_requests, 0.0
+
+        def reset(self) -> None:
+            return None
 
 logger = logging.getLogger(__name__)
 
