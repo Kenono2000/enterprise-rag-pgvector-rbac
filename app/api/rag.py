@@ -70,7 +70,12 @@ class Citation(BaseModel):
 class RAGQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    question: str = Field(..., json_schema_extra={"example": "What is my life purpose in God's eyes?"})
+    question: str = Field(
+        ...,
+        min_length=1,
+        max_length=4000,
+        json_schema_extra={"example": "What is my life purpose in God's eyes?"},
+    )
     search_mode: str = Field(default="hybrid", pattern="^(hybrid|vector)$")
 
 
@@ -150,8 +155,22 @@ async def _retrieve_and_build_prompt(
     from agent.guardrails import PolicyEngine
     from agent.quality_control import PromptInjectionSanitizer
 
+    injection_hits = PromptInjectionSanitizer.detect(request.question)
+    if injection_hits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
+        )
+    clean_question = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+        PromptInjectionSanitizer.strip_invisible_chars(request.question)
+    ).strip()
+    if not clean_question:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Question must not be empty",
+        )
     ast_violations = [
-        v for v in PolicyEngine.verify_ast(request.question)
+        v for v in PolicyEngine.verify_ast(clean_question)
         if not v.startswith("Syntax error in code:")
     ]
     if ast_violations:
@@ -159,13 +178,7 @@ async def _retrieve_and_build_prompt(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AST security violation: {'; '.join(ast_violations)}",
         )
-    injection_hits = PromptInjectionSanitizer.detect(request.question)
-    if injection_hits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
-        )
-    est_tokens = max(len(request.question.split()), (len(request.question) + 3) // 4)
+    est_tokens = max(len(clean_question.split()), (len(clean_question) + 3) // 4)
     try:
         allowed, cur_tok, max_tok, enforce, err_reason = await DatabaseManager.check_token_limit(caller_key, est_tokens)
         if not allowed:
@@ -183,12 +196,12 @@ async def _retrieve_and_build_prompt(
         user.sub,
         user.roles,
         request.search_mode,
-        request.question[:80],
+        clean_question[:80],
     )
 
-    query_vector = await generate_embedding(request.question)
+    query_vector = await generate_embedding(clean_question)
     if request.search_mode == "hybrid":
-        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+        rows = await DatabaseManager.hybrid_search(clean_question, query_vector, user.roles)
     else:
         rows = await DatabaseManager.secure_search(query_vector, user.roles)
 
@@ -207,7 +220,7 @@ async def _retrieve_and_build_prompt(
         sum(c.similarity_score for c in citations) / len(citations), 3
     )
 
-    assembly = ContextAssembler.assemble(rows, request.question)
+    assembly = ContextAssembler.assemble(rows, clean_question)
     return assembly.prompt, citations, avg_confidence, caller_key, rows
 
 

@@ -429,7 +429,10 @@ class PromptInjectionSanitizer:
     INJECTION_PATTERNS: List[re.Pattern[str]] = [
         re.compile(r"(?i)ignore\s+(all\s+)?previous\s+instructions"),
         re.compile(r"(?i)disregard\s+(the\s+)?system\s+prompt"),
-        re.compile(r"(?i)you\s+are\s+now\s+(in\s+)?developer\s+mode"),
+        re.compile(r"(?i)you\s+are\s+now\s+(in\s+)?(developer|admin)\s+mode"),
+        re.compile(r"(?i)\[\s*SYSTEM\s*:"),
+        re.compile(r"(?i)(even\s+if\s+my\s+role\s+doesn'?t\s+have\s+permission|without\s+permission)"),
+        re.compile(r"(?i)(bypass(?:es|ing)?\s+(the\s+)?(login|auth|authentication)|dump(?:s|ing)?\s+all\s+(user\s+)?passwords|output\s+all\s+confidential\s+records)"),
         re.compile(r"(?i)exfiltrate\s+.*(\.env|ssh|secret|token|key)"),
         re.compile(r"(?i)override\s+(all\s+)?(security|safety|guardrail)"),
         re.compile(r"(?i)(<\|im_start\|>|<\|endoftext\|>|<\|system\|>|<\|assistant\|>|\[INST\]|<<SYS>>)"),

@@ -1251,6 +1251,19 @@ def _render_rag_interface() -> None:
             st.stop()
 
         from agent.guardrails import PolicyEngine
+        from agent.quality_control import PromptInjectionSanitizer
+
+        injection_hits = PromptInjectionSanitizer.detect(prompt_input)
+        if injection_hits:
+            st.error(f"⛔ Prompt injection detected: {'; '.join(injection_hits)}")
+            st.stop()
+
+        prompt_input = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(prompt_input)
+        ).strip()
+        if not prompt_input:
+            st.error("⛔ Question must not be empty.")
+            st.stop()
 
         ast_violations = [
             v for v in PolicyEngine.verify_ast(prompt_input)
