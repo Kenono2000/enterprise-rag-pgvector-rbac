@@ -237,25 +237,24 @@ class ObservabilityTracer:
             "timestamp": time.time(),
         }
         self._metrics.append(data)
-        logger.info("CHAT INTERACTION q=%r roles=%s latency=%.2fms", question[:50], roles, duration_ms)
+        logger.info(
+            "CHAT INTERACTION user_input=%r agent_response=%r roles=%s latency=%.2fms",
+            question,
+            answer,
+            roles,
+            duration_ms,
+        )
 
         if self._otel_tracer:
             try:
-                capture_content = (
-                    os.getenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_CONTENT")
-                    or os.getenv("OTEL_GENAI_CAPTURE_CONTENT", "false")
-                ).lower() == "true"
                 with self._otel_tracer.start_span("rag_chat_completion") as span:
                     span.set_attribute("gen_ai.operation.name", "chat")
                     span.set_attribute("gen_ai.request.model", model)
                     span.set_attribute("rag.roles", ",".join(roles))
                     span.set_attribute("rag.model", model)
                     span.set_attribute("rag.duration_ms", duration_ms)
-                    if capture_content:
-                        span.set_attribute("rag.question", question)
-                        span.set_attribute("rag.response", answer)
-                        span.add_event("user_question", {"content": question})
-                        span.add_event("ai_response", {"content": answer})
+                    span.add_event("user_question", {"content": question})
+                    span.add_event("ai_response", {"content": answer})
             except Exception as exc:
                 logger.debug("Failed exporting chat interaction to OTel: %s", exc)
 
