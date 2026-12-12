@@ -149,6 +149,7 @@ class ContextAssembler:
         question: str,
         max_context_tokens: Optional[int] = None,
         optimize_attention: bool = False,
+        audience_type: Optional[str] = None,
     ) -> ContextAssemblyResult:
         budget = int(max_context_tokens) if max_context_tokens is not None else cls.DEFAULT_MAX_CONTEXT_TOKENS
         kept = [dict(c) for c in (context_chunks or []) if c]
@@ -173,7 +174,11 @@ class ContextAssembler:
             if SecretScanner.redact_secrets(str(c.get("content") or c.get("text") or ""))
             != str(c.get("content") or c.get("text") or "")
         )
-        bundle = GroundingGuardrail.build_prefix_cached_prompt(context_chunks_text=context_text, user_question=question)
+        bundle = GroundingGuardrail.build_prefix_cached_prompt(
+            context_chunks_text=context_text,
+            user_question=question,
+            audience_type=audience_type,
+        )
         return ContextAssemblyResult(
             context_chunks=kept,
             context_text=context_text,

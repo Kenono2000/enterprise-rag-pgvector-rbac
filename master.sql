@@ -4,9 +4,10 @@ SELECT * FROM public.shared_chat_messages;
 SELECT * FROM public.shared_chat_threads;
 SELECT * FROM public.rag_access_audit_log;
 
-/*
 SELECT * FROM public.documents;
 SELECT * FROM public.document_chunks;
+
+/*
 SELECT * FROM public.sdlc_outbox_events;
 SELECT * FROM public.token_consumption_ledger;
 SELECT * FROM public.token_managed_limits;

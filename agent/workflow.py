@@ -570,6 +570,15 @@ class PayloadPatchAgent:
             return []
 
 
+def _load_crew_agent_spec(agent_name: str) -> CrewAgentSpec:
+    import json
+    from pathlib import Path
+
+    prompts_path = Path(__file__).with_name("prompts.json")
+    data = json.loads(prompts_path.read_text(encoding="utf-8"))["crew_agents"][agent_name]
+    return CrewAgentSpec(**data)
+
+
 class SDLCCrewOrchestrator:
     """
     CrewAI-style role-based multi-agent crew orchestrator (`Role + Goal + Backstory + Tasks`).
@@ -577,27 +586,9 @@ class SDLCCrewOrchestrator:
     LangGraph state machine.
     """
 
-    ARCHITECT = CrewAgentSpec(
-        name="arch-synthesizer",
-        role="Principal SDLC Architect",
-        goal="Synthesize minimal, zero-trust code patches that resolve the issue without breaking contracts.",
-        backstory="Staff distributed-systems engineer specializing in FastAPI, pgvector RBAC, and deterministic diffs.",
-        model_tier="inherit",
-    )
-    AUDITOR = CrewAgentSpec(
-        name="cross-model-judge",
-        role="Lead Security & AST Auditor",
-        goal="Enforce zero-trust AST safety, secret hygiene, and strict requirement alignment on every diff.",
-        backstory="Principal application security reviewer who blocks eval/exec, credential leaks, and schema drift.",
-        model_tier="pro",
-    )
-    TRIAGER = CrewAgentSpec(
-        name="test-triager",
-        role="Site Reliability & Pytest Triager",
-        goal="Compress noisy pytest traces into high-signal failure categories and failing target lists.",
-        backstory="High-speed mechanical CI/CD diagnostician optimized for low-latency failure classification.",
-        model_tier="flash",
-    )
+    ARCHITECT = _load_crew_agent_spec("arch-synthesizer")
+    AUDITOR = _load_crew_agent_spec("cross-model-judge")
+    TRIAGER = _load_crew_agent_spec("test-triager")
 
     @classmethod
     def get_crew_specs(cls) -> Dict[str, CrewAgentSpec]:

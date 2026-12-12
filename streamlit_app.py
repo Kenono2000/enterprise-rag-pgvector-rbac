@@ -741,7 +741,7 @@ def _render_user_header() -> None:
         st.caption(email)
         st.selectbox(
             "Quality Gate Context",
-            options=["default", "customer_support", "sales_marketing", "internal_hr", "medical", "legal"],
+            options=["default", "customer_support", "sales_marketing", "internal_hr", "medical", "legal", "Christian"],
             key="quality_gate_context",
         )
         st.divider()
@@ -916,6 +916,103 @@ def _render_user_header() -> None:
             st.rerun()
 
 
+def _format_human_title(slug: str) -> str:
+    """Convert a document slug like 'the-treadmill' into a human-readable title 'The Treadmill'."""
+    cleaned = (slug or "").replace("-", " ").replace("_", " ").strip()
+    return cleaned.title() if cleaned else "Untitled Document"
+
+
+def _format_citations_display(text: str, citations: list) -> str:
+    """Replace raw '[Doc: <slug>, Chunk <n>]' markers with human-readable '(Source: <Title>)'."""
+    import re
+
+    def _repl(match: re.Match) -> str:
+        doc_title = match.group(1).strip()
+        return f"*(Source: {_format_human_title(doc_title)})*"
+
+    return re.sub(r"\[Doc:\s*([^,\]]+),\s*Chunk\s*(\d+)\]", _repl, text or "")
+
+
+def _get_ui_copy(context_key: str) -> dict:
+    """Return UI title, headers, and greeting copy tailored to the selected audience/context type."""
+    key = (context_key or "default").strip().lower()
+    mapping = {
+        "christian": {
+            "title": "🕊️ Christian Faith & Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & Pastoral Access",
+            "dev_identity_header": "👤 1. Identity & Pastoral Access",
+            "system_name": "Christian Faith & Knowledge Advisory System",
+            "consultation_header": "📖 Faith & Knowledge Advisory Consultation",
+            "advisor_role": "Christian Knowledge Advisor",
+            "greeting_body": "I am here to provide thoughtful, well-researched, and spiritually grounded insights drawn from authorized scriptures, theological documents, and discipleship teachings.",
+            "greeting_prompt": "How may I assist you in your journey of faith, purpose, or study today?",
+        },
+        "customer_support": {
+            "title": "🎧 Customer Support Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & Support Access",
+            "dev_identity_header": "👤 1. Identity & Support Access",
+            "system_name": "Customer Support Knowledge Advisory System",
+            "consultation_header": "💬 Customer Support Consultation",
+            "advisor_role": "Customer Support Advisor",
+            "greeting_body": "I am here to provide empathetic, accurate, and actionable answers drawn from your authorized support documentation and troubleshooting guides.",
+            "greeting_prompt": "How may I help resolve your question or support case today?",
+        },
+        "sales_marketing": {
+            "title": "📣 Sales & Marketing Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & Commercial Access",
+            "dev_identity_header": "👤 1. Identity & Commercial Access",
+            "system_name": "Sales & Marketing Knowledge Advisory System",
+            "consultation_header": "📊 Sales & Marketing Consultation",
+            "advisor_role": "Sales & Marketing Advisor",
+            "greeting_body": "I am here to provide clear, compelling, and accurate insights drawn from your authorized product briefs, playbooks, and market materials.",
+            "greeting_prompt": "What campaign, positioning, or product question can I assist you with today?",
+        },
+        "internal_hr": {
+            "title": "🤝 Internal HR Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & HR Access",
+            "dev_identity_header": "👤 1. Identity & HR Access",
+            "system_name": "Internal HR Knowledge Advisory System",
+            "consultation_header": "📋 HR Policy & People Consultation",
+            "advisor_role": "Internal HR Knowledge Advisor",
+            "greeting_body": "I am here to provide supportive, clear, and policy-aware guidance drawn from your authorized HR handbooks and workplace documents.",
+            "greeting_prompt": "How may I assist you with workplace policies or people guidance today?",
+        },
+        "medical": {
+            "title": "🩺 Medical Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & Clinical Access",
+            "dev_identity_header": "👤 1. Identity & Clinical Access",
+            "system_name": "Medical Knowledge Advisory System",
+            "consultation_header": "🔬 Medical Knowledge Consultation",
+            "advisor_role": "Medical Knowledge Advisor",
+            "greeting_body": "I am here to provide precise, calm, and compassionate insights drawn from your authorized clinical and medical reference documents.",
+            "greeting_prompt": "What medical or clinical reference question may I assist you with today?",
+        },
+        "legal": {
+            "title": "⚖️ Legal Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & Legal Access",
+            "dev_identity_header": "👤 1. Identity & Legal Access",
+            "system_name": "Legal Knowledge Advisory System",
+            "consultation_header": "📜 Legal & Compliance Consultation",
+            "advisor_role": "Legal Knowledge Advisor",
+            "greeting_body": "I am here to provide careful, precise, and objective insights drawn from your authorized legal, regulatory, and compliance documents.",
+            "greeting_prompt": "What legal or compliance question may I assist you with today?",
+        },
+    }
+    return mapping.get(
+        key,
+        {
+            "title": "🛡️ Enterprise Zero-Trust Knowledge Advisory RAG",
+            "identity_header": "🔐 1. Identity & RBAC Access",
+            "dev_identity_header": "👤 1. Identity & RBAC Access",
+            "system_name": "Enterprise Knowledge Advisory System",
+            "consultation_header": "📚 Knowledge Advisory Consultation",
+            "advisor_role": "Enterprise Knowledge Advisor",
+            "greeting_body": "I am here to provide warm, thoughtful, and well-grounded insights drawn from your authorized knowledge base.",
+            "greeting_prompt": "How may I assist you with your question or research today?",
+        },
+    )
+
+
 def _render_rag_interface() -> None:
     """Main RAG search UI — only shown when authenticated."""
     roles: list[str] = st.session_state.get("app_roles", [])
@@ -1084,12 +1181,13 @@ def _render_rag_interface() -> None:
         unsafe_allow_html=True,
     )
 
-    st.title("🕊️ Christian Faith & Knowledge Advisory RAG")
+    ui_copy = _get_ui_copy(st.session_state.get("quality_gate_context", "default"))
+    st.title(ui_copy["title"])
     google_auth_required = _is_google_auth_required()
     if google_auth_required:
-        with st.expander("🔐 1. Identity & Pastoral Access", expanded=False):
+        with st.expander(ui_copy["identity_header"], expanded=False):
             st.markdown(
-                "Welcome to the **Christian Faith & Knowledge Advisory System**. "
+                f"Welcome to the **{ui_copy['system_name']}**. "
                 "Authenticated via Google OAuth 2.0 PKCE. Your role claims (e.g. `disciple`, `engineer`) "
                 "are enforced **inside the SQL query** — the advisory AI only accesses documents within your authorized domain."
             )
@@ -1098,7 +1196,7 @@ def _render_rag_interface() -> None:
                 f"📋 **Active Role Claims:** `{roles}`"
             )
     else:
-        with st.expander("👤 1. Identity & Pastoral Access", expanded=False):
+        with st.expander(ui_copy["dev_identity_header"], expanded=False):
             st.markdown(
                 "Running in **Development Advisory Simulation Mode** (`REQUIRE_GOOGLE_AUTH=false`). "
                 "Your simulated role claims are enforced **inside the SQL query** — the advisory AI only retrieves "
@@ -1136,13 +1234,12 @@ def _render_rag_interface() -> None:
             logger.warning("Could not load persisted chat history: %s: %s", type(exc).__name__, exc)
             st.session_state.messages = []
 
-    st.subheader("📖 Faith & Knowledge Advisory Consultation")
+    st.subheader(ui_copy["consultation_header"])
     st.markdown(
-        """
+        f"""
         <div style="margin-bottom: 1.5rem;">
-            I am your <b>Christian Knowledge Advisor</b>. I am here to provide thoughtful, well-researched, 
-            and spiritually grounded insights drawn from authorized scriptures, theological documents, and discipleship teachings.<br/><br/>
-            How may I assist you in your journey of faith, purpose, or study today?
+            I am your <b>{ui_copy["advisor_role"]}</b>. {ui_copy["greeting_body"]}<br/><br/>
+            {ui_copy["greeting_prompt"]}
         </div>
         """,
         unsafe_allow_html=True,
@@ -1196,8 +1293,18 @@ def _render_rag_interface() -> None:
                 st.markdown(msg["content"])
             if msg.get("citations"):
                 with st.expander("📚 Sources & Citations", expanded=False):
-                    for cit in msg["citations"]:
-                        st.markdown(f"- **{cit.get('title', 'Document')}** (Confidence: `{float(cit.get('similarity', 0.0)):.2f}`)")
+                    st.caption("RRF Score (combining vector similarity + full-text keyword rank)")
+                    for cit in sorted(
+                        msg["citations"],
+                        key=lambda r: float(r.get("rrf_score", r.get("similarity", 0.0))),
+                        reverse=True,
+                    ):
+                        score_str = (
+                            f"RRF Score: `{float(cit['rrf_score']):.4f}`"
+                            if "rrf_score" in cit
+                            else f"Similarity: `{float(cit.get('similarity', 0.0)):.2f}`"
+                        )
+                        st.markdown(f"- **{_format_human_title(cit.get('title', 'Document'))}** ({score_str})")
                         st.caption(cit.get("content", "")[:250] + "...")
 
     # Check token limits and emergency kill-switch state before rendering chat input
@@ -1377,17 +1484,10 @@ def _render_rag_interface() -> None:
                         f"[Doc: {r['title']}, Chunk {r.get('chunk_index', 0)}]:\n{r['content']}"
                         for r in rows
                     )
-                    system_prompt = (
-                        "You are a wise, compassionate Christian Knowledge Advisor and pastoral scholar.\n"
-                        "Your mission is to provide deeply thoughtful, well-reasoned, and thorough answers to spiritual, theological, "
-                        "and life-purpose inquiries by synthesizing insights from the authorized knowledge context below.\n\n"
-                        "Guidelines for your response:\n"
-                        "1. Conversational Continuity: Maintain seamless conversational memory. The prior dialogue history is provided below; reference previous answers, questions, or themes naturally when the user asks follow-ups or uses pronouns (e.g., 'that second point', 'his life purpose', 'elaborate on Campbell').\n"
-                        "2. Pastoral & Thoughtful Tone: Speak with warmth, grace, wisdom, and pastoral depth while maintaining rigorous intellectual clarity.\n"
-                        "3. Comprehensive Breakdown: Structure your answer thoughtfully with clear conceptual sections or themes (e.g., Theological Foundation, Biblical & Practical Perspectives, Practical Living/Reflection).\n"
-                        "4. Faithful Synthesis & Direct Citations: Synthesize the provided context chunks thoroughly. Always cite supporting documents and chunks in the format [Doc: <Title>, Chunk <Index>].\n"
-                        "5. Practical & Spiritual Reflection: Provide reflective guidance or questions for personal prayer, contemplation, and application.\n"
-                        "6. Honesty & Boundaries: If the authorized context is completely silent or irrelevant to the query, state: 'I do not have sufficient information in the authorized documents to answer this question.'"
+                    from agent.guardrails import GroundingGuardrail
+
+                    system_prompt = GroundingGuardrail.build_system_prompt(
+                        audience_type=st.session_state.get("quality_gate_context", "default")
                     )
                     prompt = (
                         f"{system_prompt}\n\n"
@@ -1500,12 +1600,22 @@ def _render_rag_interface() -> None:
 
             if citations:
                 with st.expander("📚 Sources & Citations", expanded=False):
-                    for row in citations:
-                        rrf_str = f", RRF: `{float(row.get('rrf_score', 0.0)):.4f}`" if "rrf_score" in row else ""
-                        st.markdown(
-                            f"- **{row['title']}** (Chunk {row.get('chunk_index', 0)}, Confidence: `{float(row['similarity']):.2f}`{rrf_str})"
+                    st.caption("RRF Score (combining vector similarity + full-text keyword rank)")
+                    sorted_citations = sorted(
+                        citations,
+                        key=lambda r: float(r.get("rrf_score", r.get("similarity", 0.0))),
+                        reverse=True,
+                    )
+                    for idx, row in enumerate(sorted_citations, start=1):
+                        score_str = (
+                            f"RRF Score: `{float(row['rrf_score']):.4f}`"
+                            if "rrf_score" in row
+                            else f"Similarity: `{float(row.get('similarity', 0.0)):.2f}`"
                         )
+                        human_title = _format_human_title(row.get("title", ""))
+                        st.markdown(f"- **[{idx}] {human_title}** ({score_str})")
                         st.caption(row["content"][:250] + "...")
+        response_text = _format_citations_display(response_text, citations)
         st.session_state.messages.append({
             "role": "assistant",
             "content": response_text,
