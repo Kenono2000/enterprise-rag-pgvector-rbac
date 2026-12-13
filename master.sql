@@ -10,6 +10,8 @@ SELECT count(*) FROM public.document_chunks;
 SELECT * FROM public.documents;
 SELECT * FROM public.document_chunks;
 
+SELECT * FROM public.rag_evaluation_scores;
+
 /*
 SELECT * FROM public.sdlc_outbox_events;
 SELECT * FROM public.token_consumption_ledger;

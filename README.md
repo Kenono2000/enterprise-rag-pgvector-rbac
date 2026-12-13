@@ -323,15 +323,18 @@ class GroundingGuardrail:
 | **Checkpointer Naming Note** | `PostgresSaver` / `BadgerSaver` / `BadgerLSMCheckpointSaver` in `agent/workflow.py` are compatibility aliases for `PostgresCheckpointSaver` (`sdlc_workflow_checkpoints`); Badger LSM is used specifically for Jaeger OTel storage. |
 | **Scheduled Refinement** | A daily 5:00 AM `America/Chicago` DSH task (`schedule-94bcc368-a7fc-463d-9227-2a210f436b25`) runs architectural audits, `pytest -W error`, and README sync checks. |
 #### 7.f Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
-**RAG Response Evaluation (`app/rag/evaluator.py`, `app/services/governance_guard.py`):**
-| Component | Code Calculation & Intermediate Variables |
-| :--- | :--- |
-| **Token & Sentence Extraction (`app/rag/evaluator.py`)** | `extract_keywords(text)` lowercases text, matches `TOKEN_PATTERN` (`[a-zA-Z0-9_\-\.]{2,}`), and drops `len(t) <= 2` or `COMMON_STOPWORDS`. `extract_sentences(text)` splits on `SENTENCE_SPLIT_PATTERN` (`(?<=[.!?])\s+`) keeping segments with `len > 3`. |
-| **Context Relevance (`evaluate_context_relevance` -> `cr_score`)** | `q_term_set = set(extract_keywords(question))`; `combined_context` joins chunk `title` + `content`/`text`; `matched_terms = {t for t in q_term_set if t in combined_context}`; `term_coverage = len(matched_terms) / len(q_term_set)`; `avg_sim` = mean of chunk `similarity` (default `0.80`). `cr_score = round(clamp(0.70 * term_coverage + 0.30 * clamp(avg_sim)), 3)`. |
-| **Faithfulness (`evaluate_faithfulness` -> `faith_score`)** | Returns `1.0` for graceful refusals (`GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES`), `0.0` for empty answers or non-refusals without context. `citations = GroundingGuardrail.CITATION_PATTERN.findall(clean_answer)`; `valid_chunk_indices = {str(c.get("chunk_index", 0))}`; `citation_factor = len(valid_citations) / len(citations)` (`0.30` if none). `context_tokens = set(extract_keywords(combined_context))`; `sentence_support` = fraction of `extract_sentences(clean_answer)` with `>= 40%` keyword overlap in `context_tokens`. `faith_score = round(clamp(0.40 * citation_factor + 0.60 * sentence_support), 3)`. |
-| **Answer Relevance (`evaluate_answer_relevance` -> `ar_score`)** | `a_terms = set(extract_keywords(clean_ans))`; `matched = sum(1 for t in q_terms if t in a_terms)`; `term_overlap = matched / len(q_terms)`; `length_penalty = 0.5` if `len(clean_ans) < 15` and not refusal else `1.0`. `ar_score = round(clamp(0.80 * term_overlap + 0.20 * length_penalty), 3)`. |
-| **Composite Score & Status (`evaluate_triad`)** | `weighted_sum = (cr_score * 1.0) + (faith_score * 1.5) + (ar_score * 1.0)`; `composite_score = round(weighted_sum / 3.5, 3)`. `PASS` requires `composite >= 0.70` and `faithfulness >= 0.70`; `WARNING` requires `>= 0.45` on both; otherwise `FAIL`. `enforce_grounding_gate` replaces ungrounded answers with `SAFE_REFUSAL_TEXT`. |
-| **Governance Guard (`evaluate_rag_response`)** | Runs moderation regex checks (`[BLOCKED_BY_MODERATION]`), prompt-injection sanitization, groundedness verification (`>= 0.3` token overlap), PII redaction, and domain disclaimer injection. |
+| Component / Layer | What It Measures | Scoring & Behavior |
+| :--- | :--- | :--- |
+| **Context Relevance (`app/rag/evaluator.py`)** | Retrieved chunk quality vs. query | `0.70 * query_term_coverage + 0.30 * avg_chunk_similarity` (0.0–1.0). |
+| **Faithfulness (`app/rag/evaluator.py`)** | Groundedness in authorized context | `0.40 * valid_citation_ratio + 0.60 * sentence_support` (`1.0` for safe refusals; `0.0` if ungrounded). |
+| **Answer Relevance (`app/rag/evaluator.py`)** | Directness of answer vs. query | `0.80 * query_answer_term_overlap + 0.20 * length_factor` (`0.5` penalty if `< 15` chars). |
+| **Composite & Gate (`evaluate_triad`)** | Overall RAG Triad verdict | `(cr + 1.5 * faith + ar) / 3.5`. `PASS` (`>= 0.70` on composite & faith), `WARNING` (`>= 0.45`), else `FAIL`. Strict mode returns `SAFE_REFUSAL_TEXT`. |
+| **Governance Guard (`app/services/governance_guard.py`)** | Output safety & compliance | Runs moderation regex, prompt-injection sanitization, groundedness check (`>= 0.3` overlap), PII redaction, and disclaimers. |
+| **API (`app/api/rag.py`)** | Live RAG endpoint enforcement | Runs `RAGTriadEvaluator.enforce_grounding_gate()` on standard & streaming responses; logs `GATE_BLOCKED` or triad status. |
+| **UI App (`streamlit_app.py`)** | Pre-query guard & live triad eval | Runs `GovernancePipeline().evaluate_output()` on input, `RAGTriadEvaluator.enforce_grounding_gate()` on output, and persists scores (`layer="ui"`). |
+| **MCP (`app/mcp/gateway.py`)** | Tool output fencing & triad eval | Sanitizes output, runs `RAGTriadEvaluator.enforce_grounding_gate()`, logs `GATE_BLOCKED` or triad status, and persists scores (`layer="mcp"`). |
+| **SDLC (`agent/workflow.py`, `agent/quality_control.py`)** | Code patch & diff quality | Runs `PolicyEngine.evaluate_patch()`, `RuffStandardsGate`, `QualityControlGate`, and `CrossModelJudgeSubagent.evaluate_diff()`; `score = max(0.0, 1.0 - penalties)`. |
+| **Audit Storage (`app/observability.py`, `app/db/manager.py`)** | Traceability & reporting | Persisted to PostgreSQL (`rag_evaluation_scores` via `DatabaseManager.record_evaluation_score()`), kept in a 1,000-entry in-memory ring buffer (`self._metrics`), `logger.info` logs, and OpenTelemetry spans (`rag_triad_evaluation`, `rag_access_audit`). |
 ```json
 // RAGTriadScore (PASS)
 {
@@ -363,13 +366,6 @@ class GroundingGuardrail:
   "blocked_message": null,
   "disclaimer": null
 }
-```
-**SDLC Patch Evaluation (`CrossModelJudgeSubagent.evaluate_diff` in `agent/workflow.py`, `PolicyEngine.evaluate_patch` in `agent/guardrails.py`):**
-| Stage | Scoring & Behavior |
-| :--- | :--- |
-| **Checks & Penalties** | Rejects empty patch lists (`+1.0` penalty) and empty `search`/`content` blocks (`+0.5` each). Reconstructs target file content and runs `PolicyEngine.evaluate_patch` (AST safety, secret patterns, STRIDE threats; `+0.5` penalty per violation) plus line-level audits for `eval(`, `exec(`, `__import__(`, and secrets. |
-| **Verdict & Score** | `passed = (len(findings) == 0)` (`PASS` / `FAIL`); `score = 1.0` if `passed`, else `round(max(0.0, 1.0 - penalty), 2)`. |
-```json
 // JudgeVerdict (PASS)
 {
   "verdict": "PASS",

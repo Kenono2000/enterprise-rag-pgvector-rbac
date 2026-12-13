@@ -810,14 +810,46 @@ async def search_sdlc_context(
 
     assembly = ContextAssembler.assemble(rows, validated.question)
     raw_answer = await chat_completion(assembly.prompt)
-    answer_text = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+    sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
         SecretScanner.redact_secrets(raw_answer)
+    )
+
+    from app.db.llm import get_active_chat_model
+    from app.rag.evaluator import RAGTriadEvaluator
+
+    active_model = get_active_chat_model()
+    answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        question=validated.question,
+        answer=sanitized_answer,
+        context_chunks=rows,
+    )
+    gen_ms = round((time.perf_counter() - t_start) * 1000, 2)
+    tracer.record_rag_triad(
+        question=validated.question,
+        answer=answer_text,
+        triad_score=triad_score,
+        roles=list(roles or []),
+        duration_ms=gen_ms,
+        model=active_model,
     )
 
     citations = [f"- {r['title']} (similarity: {round(float(r['similarity']), 3)})" for r in rows]
     citations_text = "\n".join(citations)
 
     query_sha = hashlib.sha256(validated.question.encode("utf-8")).hexdigest()
+    try:
+        await DatabaseManager.record_evaluation_score(
+            caller_id=caller_key,
+            roles=list(roles or []),
+            layer="mcp",
+            model=active_model,
+            query_sha256=query_sha,
+            triad_score=triad_score,
+            gate_blocked=gate_blocked,
+            duration_ms=gen_ms,
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist MCP RAG evaluation score: %s", exc)
     tracer.record_retrieval_audit(
         caller_id=caller_key,
         roles=list(roles or []),
@@ -825,7 +857,7 @@ async def search_sdlc_context(
         document_ids=[str(r.get("document_id", "")) for r in rows],
         chunk_indices=[int(r.get("chunk_index", 0)) for r in rows],
         retrieval_backend=backend,
-        triad_status="MCP_FENCED",
+        triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
 
     result_text = f"{answer_text}\n\nCitations:\n{citations_text}\n\n[Authorized Roles Evaluated: {roles}]"

@@ -308,6 +308,19 @@ async def query_rag(
     await _record_tokens_safe(
         caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode, model=active_model
     )
+    try:
+        await DatabaseManager.record_evaluation_score(
+            caller_id=caller_key,
+            roles=user.roles,
+            layer="api",
+            model=active_model,
+            query_sha256=hashlib.sha256(request.question.encode("utf-8")).hexdigest(),
+            triad_score=triad_score,
+            gate_blocked=gate_blocked,
+            duration_ms=gen_ms,
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist RAG evaluation score: %s", exc)
 
     return RAGResponse(
         answer=answer_text,

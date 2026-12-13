@@ -23,6 +23,7 @@ END;
 $$ LANGUAGE plpgsql;
 
 -- 2. Master Documents Table (Metadata, Governance, De-duplication)
+-- Table: documents — Source documents with RBAC allowed_roles and content metadata
 CREATE TABLE IF NOT EXISTS documents (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     document_id VARCHAR(100) NOT NULL UNIQUE,
@@ -48,6 +49,7 @@ BEGIN
 END $$;
 
 -- 3. Document Chunks Table (Vector Embeddings, 16-bit halfvec Compaction, Content, Chunk Sequence)
+-- Table: document_chunks — Chunked document text, pgvector embeddings, and FTS tsvector
 CREATE TABLE IF NOT EXISTS document_chunks (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     document_id UUID NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -111,6 +113,7 @@ ON document_chunks
 USING gin (tsv);
 
 -- 5.7 Transactional Outbox & Distributed Worker Queue (FOR UPDATE SKIP LOCKED)
+-- Table: sdlc_outbox_events — Transactional outbox for reliable SDLC event delivery
 CREATE TABLE IF NOT EXISTS sdlc_outbox_events (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     event_key VARCHAR(128) NOT NULL UNIQUE,
@@ -129,6 +132,7 @@ ON sdlc_outbox_events (created_at ASC)
 WHERE status = 'PENDING';
 
 -- 5.8 LangGraph PostgreSQL Checkpoint Persistence (PostgresSaver Crash-Resilient Resume)
+-- Table: sdlc_workflow_checkpoints — Persistent LangGraph/SDLC workflow state snapshots
 CREATE TABLE IF NOT EXISTS sdlc_workflow_checkpoints (
     thread_id VARCHAR(255) NOT NULL,
     checkpoint_ns VARCHAR(255) NOT NULL DEFAULT '',
@@ -144,6 +148,7 @@ CREATE INDEX IF NOT EXISTS idx_sdlc_checkpoints_thread
 ON sdlc_workflow_checkpoints (thread_id, created_at DESC);
 
 -- 5.9 Token Consumption Ledger & Managed Budget Limits
+-- Table: token_consumption_ledger — Per-request LLM token usage ledger
 CREATE TABLE IF NOT EXISTS token_consumption_ledger (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL,
@@ -162,6 +167,7 @@ ON token_consumption_ledger (caller_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_token_ledger_created_at
 ON token_consumption_ledger (created_at DESC);
 
+-- Table: token_managed_limits — Per-caller token budgets and enforcement kill-switches
 CREATE TABLE IF NOT EXISTS token_managed_limits (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL UNIQUE,
@@ -199,6 +205,7 @@ ON token_managed_limits (caller_id);
 -- RBAC invariants (see app/memory/store.py).
 
 -- Shared chat threads: a conversation visible to every role in allowed_roles.
+-- Table: shared_chat_threads — Multi-user/shared RAG conversation threads
 CREATE TABLE IF NOT EXISTS shared_chat_threads (
     thread_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     title VARCHAR(255) NOT NULL,
@@ -215,6 +222,7 @@ CREATE INDEX IF NOT EXISTS idx_shared_threads_created_at
     ON shared_chat_threads (created_at DESC);
 
 -- Shared chat messages: each message embedded for semantic recall.
+-- Table: shared_chat_messages — Individual messages within shared chat threads
 CREATE TABLE IF NOT EXISTS shared_chat_messages (
     message_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     thread_id UUID NOT NULL REFERENCES shared_chat_threads(thread_id) ON DELETE CASCADE,
@@ -235,6 +243,7 @@ CREATE INDEX IF NOT EXISTS idx_shared_messages_embedding_hnsw
 
 -- Agent memories: durable cross-agent facts with semantic embeddings.
 -- memory_key is unique so re-learning a fact upserts rather than duplicates.
+-- Table: agent_memories — Long-term episodic/semantic memory for agents
 CREATE TABLE IF NOT EXISTS agent_memories (
     memory_id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     memory_key VARCHAR(128) NOT NULL UNIQUE,
@@ -372,6 +381,7 @@ ON CONFLICT (caller_id) DO NOTHING;
 -- ============================================================================
 -- 7. Compliance Retrieval Audit Log & Kernel Row-Level Security (PG16 RLS)
 -- ============================================================================
+-- Table: rag_access_audit_log — Append-only compliance provenance for RBAC retrievals
 CREATE TABLE IF NOT EXISTS rag_access_audit_log (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL,
@@ -513,9 +523,26 @@ CREATE POLICY rls_agent_memories_delete ON agent_memories
     USING (current_setting('app.rls_mode', true) IS DISTINCT FROM 'read_only');
 
 -- ============================================================================
--- 8. Idempotent Schema Alterations (ALTER OBJECT)
+-- 7b. RAG Evaluation Scores (Observability & Audit)
 -- ============================================================================
--- Convention: When a change requires altering an existing object:
---   1. Update the object's CREATE statement above for fresh installations.
---   2. Add an idempotent ALTER statement here (e.g. ADD COLUMN IF NOT EXISTS)
---      for existing databases.
+-- Table: rag_evaluation_scores — Per-request RAG Triad scores and grounding gate verdicts
+CREATE TABLE IF NOT EXISTS rag_evaluation_scores (
+    id BIGSERIAL PRIMARY KEY,
+    caller_id TEXT NOT NULL DEFAULT 'anonymous',
+    roles JSONB NOT NULL DEFAULT '[]'::jsonb,
+    layer TEXT NOT NULL DEFAULT 'api',
+    model TEXT NOT NULL DEFAULT 'unknown',
+    query_sha256 TEXT NOT NULL DEFAULT '',
+    context_relevance DOUBLE PRECISION NOT NULL,
+    faithfulness DOUBLE PRECISION NOT NULL,
+    answer_relevance DOUBLE PRECISION NOT NULL,
+    composite_score DOUBLE PRECISION NOT NULL,
+    status TEXT NOT NULL,
+    gate_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+    diagnostics JSONB NOT NULL DEFAULT '[]'::jsonb,
+    duration_ms DOUBLE PRECISION NOT NULL DEFAULT 0.0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_created_at ON rag_evaluation_scores (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_status ON rag_evaluation_scores (status);
+

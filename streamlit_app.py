@@ -1599,6 +1599,35 @@ def _render_rag_interface() -> None:
                         logger.error("Streamlit token ledger record error: %s", exc)
 
                 chat_duration_ms = round((time.perf_counter() - t_start_chat) * 1000, 2)
+                try:
+                    import hashlib
+                    from app.rag.evaluator import RAGTriadEvaluator
+
+                    _eval_answer, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+                        question=prompt_input,
+                        answer=response_text,
+                        context_chunks=citations,
+                    )
+                    tracer.record_rag_triad(
+                        question=prompt_input,
+                        answer=_eval_answer,
+                        triad_score=triad_score,
+                        roles=roles,
+                        duration_ms=chat_duration_ms,
+                        model="gpt-4o-mini",
+                    )
+                    run_async(DatabaseManager.record_evaluation_score(
+                        caller_id=caller_id_curr,
+                        roles=roles,
+                        layer="ui",
+                        model="gpt-4o-mini",
+                        query_sha256=hashlib.sha256(prompt_input.encode("utf-8")).hexdigest(),
+                        triad_score=triad_score,
+                        gate_blocked=gate_blocked,
+                        duration_ms=chat_duration_ms,
+                    ))
+                except Exception as exc:
+                    logger.warning("Streamlit RAG evaluation score record error: %s", exc)
                 tracer.record_chat_interaction(
                     question=prompt_input,
                     answer=response_text,

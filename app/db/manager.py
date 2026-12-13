@@ -1303,3 +1303,55 @@ class DatabaseManager:
                 triad_status,
             )
             return "INSERT" in str(res)
+
+    @classmethod
+    async def record_evaluation_score(
+        cls,
+        caller_id: str,
+        roles: List[str],
+        layer: str,
+        model: str,
+        query_sha256: str,
+        triad_score: Any,
+        gate_blocked: bool = False,
+        duration_ms: float = 0.0,
+    ) -> bool:
+        """Persist RAG Triad evaluation scores into rag_evaluation_scores."""
+        score_dict = triad_score.model_dump() if hasattr(triad_score, "model_dump") else (
+            triad_score if isinstance(triad_score, dict) else {}
+        )
+        pool = await cls.get_pool()
+        cid = (caller_id or "anonymous").strip() or "anonymous"
+        async with pool.acquire() as conn:
+            res = await conn.execute(
+                """
+                INSERT INTO rag_evaluation_scores (
+                    caller_id, roles, layer, model, query_sha256,
+                    context_relevance, faithfulness, answer_relevance,
+                    composite_score, status, gate_blocked, diagnostics, duration_ms
+                )
+                VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
+                """,
+                cid,
+                json.dumps(roles or []),
+                layer,
+                model or "unknown",
+                (query_sha256 or "")[:64],
+                float(score_dict.get("context_relevance", 0.0)),
+                float(score_dict.get("faithfulness", 0.0)),
+                float(score_dict.get("answer_relevance", 0.0)),
+                float(score_dict.get("composite_score", 0.0)),
+                str(score_dict.get("status", "UNKNOWN")),
+                bool(gate_blocked),
+                json.dumps(score_dict.get("diagnostics", [])),
+                float(duration_ms),
+            )
+            saved = "INSERT" in str(res)
+            if saved:
+                print(
+                    f"RAG EVALUATION SCORE SAVED TO DB layer={layer} caller={cid} "
+                    f"model={model or 'unknown'} status={score_dict.get('status', 'UNKNOWN')} "
+                    f"composite={float(score_dict.get('composite_score', 0.0)):.3f}",
+                    flush=True,
+                )
+            return saved
