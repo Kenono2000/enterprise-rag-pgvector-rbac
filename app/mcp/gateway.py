@@ -203,11 +203,14 @@ def validate_mcp_origin(
     allowed_origins: Optional[List[str]] = None,
     allowed_hosts: Optional[List[str]] = None,
     require_origin: Optional[bool] = None,
+    sec_fetch_site: Optional[str] = None,
+    content_type: Optional[str] = None,
+    method: str = "POST",
 ) -> Tuple[bool, Optional[str]]:
     """
-    Validate HTTP ``Host`` and ``Origin`` headers on Streamable HTTP ``/mcp`` requests
-    to prevent DNS rebinding, host-header spoofing, and cross-origin browser hijacking
-    (MCP 2025/2026 Transport Security, CVE-2026-59950 / CVE-2026-116684).
+    Validate HTTP ``Host``, ``Origin``, ``Sec-Fetch-Site``, and ``Content-Type`` headers on
+    Streamable HTTP ``/mcp`` requests to prevent DNS rebinding, host-header spoofing, and
+    cross-site CSRF attacks (CVE-2026-59950 / CVE-2026-116684 / CVE-2026-148796).
     """
     req_host = (host or "").strip().lower()
     if req_host:
@@ -222,6 +225,26 @@ def validate_mcp_origin(
             allowed_host_set = set(configured_hosts)
             if req_host not in allowed_host_set and req_hostname not in allowed_host_set:
                 return False, f"Blocked untrusted Host header '{host}' on /mcp request (DNS rebinding guard)."
+
+    norm_method = (method or "POST").strip().upper()
+    if norm_method in {"POST", "PUT", "PATCH", "DELETE"} and content_type:
+        media_type = content_type.split(";", 1)[0].strip().lower()
+        if media_type in {"application/x-www-form-urlencoded", "multipart/form-data", "text/plain"}:
+            return False, (
+                f"Blocked CORS simple-request Content-Type '{media_type}' on /mcp {norm_method} "
+                "(CSRF guard, CVE-2026-148796)."
+            )
+
+    configured = allowed_origins
+    if configured is None:
+        raw_env = os.getenv("MCP_ALLOWED_ORIGINS", "")
+        configured = [item.strip().rstrip("/") for item in raw_env.split(",") if item.strip()]
+
+    norm_fetch_site = (sec_fetch_site or "").strip().lower()
+    if norm_fetch_site == "cross-site":
+        norm_origin_check = (origin or "").strip().rstrip("/")
+        if not norm_origin_check or norm_origin_check not in configured:
+            return False, "Blocked cross-site Sec-Fetch-Site /mcp request (CSRF guard, CVE-2026-148796)."
 
     must_require = (
         require_origin
@@ -241,10 +264,6 @@ def validate_mcp_origin(
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return False, f"Invalid Origin scheme or authority on /mcp request: '{origin}'."
 
-    configured = allowed_origins
-    if configured is None:
-        raw_env = os.getenv("MCP_ALLOWED_ORIGINS", "")
-        configured = [item.strip().rstrip("/") for item in raw_env.split(",") if item.strip()]
     if norm_origin in configured:
         return True, None
 
@@ -259,6 +278,33 @@ def validate_mcp_origin(
         return True, None
 
     return False, f"Blocked untrusted cross-origin /mcp request from Origin '{origin}' (DNS rebinding guard)."
+
+
+def validate_mcp_stdio_registration(
+    command: str,
+    args: Optional[List[str]] = None,
+    *,
+    auth_enabled: Optional[bool] = None,
+    allowed_executables: Optional[List[str]] = None,
+) -> List[str]:
+    """Enforce fail-closed auth and command allowlisting for MCP stdio registration (CVE-2026-90898 / CVE-2026-105697)."""
+    effective_auth = (
+        auth_enabled
+        if auth_enabled is not None
+        else os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
+    )
+    env_allow = os.getenv("MCP_STDIO_ALLOWED_EXECUTABLES", "")
+    effective_allow = (
+        allowed_executables
+        if allowed_executables is not None
+        else ([item.strip() for item in env_allow.split(",") if item.strip()] or None)
+    )
+    return PolicyEngine.validate_mcp_stdio_config(
+        command,
+        args=args,
+        auth_enabled=effective_auth,
+        allowed_executables=effective_allow,
+    )
 
 
 class MCPSessionGuard:
@@ -2103,6 +2149,9 @@ async def get_gateway_metadata(
             "identifier_traversal_guard": "PolicyEngine.validate_safe_identifier (CVE-2026-118667)",
             "manifest_pinning": "SHA-256 (ASI04)",
             "token_binding": "RFC 8707 (CVE-2026-27124)",
+            "mcp_csrf_guard": "validate_mcp_origin (Sec-Fetch-Site + Content-Type, CVE-2026-148796)",
+            "mcp_stdio_registration_guard": "validate_mcp_stdio_registration (CVE-2026-90898 / CVE-2026-105697)",
+            "oauth_discovery_pinning": "PolicyEngine.validate_oauth_server_metadata (CVE-2026-115563)",
         },
         "tool_annotations": TOOL_ANNOTATIONS,
         "manifest_integrity": verify_tool_manifest_integrity(),

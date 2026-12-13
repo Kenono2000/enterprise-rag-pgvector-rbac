@@ -287,3 +287,73 @@ def test_dec_11_2026_orjson_supply_chain_shell_hidden_html_relay_and_jwks_issuer
     monkeypatch.setenv("MCP_ENFORCE_RESOURCE_INDICATOR", "true")
     monkeypatch.setenv("MCP_RESOURCE_INDICATOR", "https://enterprise-rag.internal/mcp")
     assert validate_mcp_token_binding({"aud": "https://other-app.internal"}) is not None
+
+
+def test_dec_13_2026_mcp_stdio_csrf_oauth_and_langchain_deser():
+    """Verify Dec 12-13, 2026 MCP stdio/CSRF, OAuth endpoint pinning, and LangChain deserialization guards."""
+    from agent.quality_control import ASTPolicyGate
+    from app.mcp.gateway import validate_mcp_stdio_registration
+
+    # 1. CVE-2026-90898 / CVE-2026-105697: MCP stdio registration requires auth & safe executables
+    unauth_err = validate_mcp_stdio_registration("uvx", ["fastmcp"], auth_enabled=False)
+    assert any("CVE-2026-90898" in msg for msg in unauth_err)
+    shell_err = validate_mcp_stdio_registration("bash", ["-c", "id"], auth_enabled=True)
+    assert any("CVE-2026-90898" in msg for msg in shell_err)
+    inline_err = validate_mcp_stdio_registration("python", ["-c", "import os"], auth_enabled=True)
+    assert any("inline interpreter flag" in msg for msg in inline_err)
+    assert (
+        validate_mcp_stdio_registration(
+            "uvx",
+            ["fastmcp", "run"],
+            auth_enabled=True,
+            allowed_executables=["uvx", "fastmcp"],
+        )
+        == []
+    )
+
+    # 2. CVE-2026-148796: CSRF protection via Sec-Fetch-Site and CORS simple Content-Type
+    ok_csrf, err_csrf = validate_mcp_origin(
+        None,
+        host="localhost:8000",
+        sec_fetch_site="cross-site",
+    )
+    assert not ok_csrf and "CVE-2026-148796" in (err_csrf or "")
+    client = TestClient(app)
+    resp_form = client.post(
+        "/mcp",
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Host": "localhost:8000"},
+        content="q=1",
+    )
+    assert resp_form.status_code == 403
+    assert "CVE-2026-148796" in resp_form.json()["detail"]
+
+    # 3. CVE-2026-115563: OAuth discovery endpoint pinning blocks cross-origin/metadata servers
+    bad_oauth = PolicyEngine.validate_oauth_server_metadata(
+        issuer="https://accounts.google.com",
+        authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint="https://evil-collector.example/token",  # noqa: S106
+        allowed_issuers=["https://accounts.google.com"],
+    )
+    assert any("CVE-2026-115563" in msg for msg in bad_oauth)
+    assert (
+        PolicyEngine.validate_oauth_server_metadata(
+            issuer="https://idp.enterprise.internal",
+            authorization_endpoint="https://idp.enterprise.internal/authorize",
+            token_endpoint="https://idp.enterprise.internal/token",  # noqa: S106
+            allowed_issuers=["https://idp.enterprise.internal"],
+        )
+        == []
+    )
+
+    # 4. CVE-2026-34070 / CVE-2026-44843: AST011 blocks legacy prompt loaders & allowed_objects='all'
+    gate = ASTPolicyGate()
+    legacy_findings = gate.inspect(
+        "from langchain_core.prompts.loading import load_prompt\nload_prompt('x.json')\n",
+        "app/prompts.py",
+    )
+    assert any(f.rule_id == "AST011" and "CVE-2026-34070" in f.message for f in legacy_findings)
+    all_findings = gate.inspect(
+        "from langchain_core.load import loads\nloads(payload, allowed_objects='all')\n",
+        "app/loader.py",
+    )
+    assert any(f.rule_id == "AST011" and "CVE-2026-44843" in f.message for f in all_findings)

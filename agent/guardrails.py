@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Type
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Type
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict
@@ -193,6 +193,10 @@ class PolicyEngine:
         r"(?:;|&&|\|\||\|)\s*(?:sh|bash|dash|zsh|pwsh|powershell|cmd|python|curl|wget|nc)\b",
         re.IGNORECASE,
     )
+    _STDIO_SHELL_EXECUTABLES = frozenset(
+        {"sh", "bash", "dash", "zsh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "wsl", "wsl.exe"}
+    )
+    _STDIO_INLINE_EVAL_FLAGS = frozenset({"-c", "-e", "--eval", "/c", "/k", "-command", "-encodedcommand", "-enc"})
 
     HIGH_RISK_PREFIXES = (
         "schema.sql",
@@ -323,6 +327,96 @@ class PolicyEngine:
             violations.append("Blocked command substitution ($() or backticks) in command.")
         if cls._SHELL_CHAIN_EXEC_RE.search(raw):
             violations.append("Blocked chained shell/interpreter execution in command.")
+        return violations
+
+    @classmethod
+    def validate_mcp_stdio_config(
+        cls,
+        command: str,
+        args: Optional[Sequence[str]] = None,
+        *,
+        auth_enabled: bool = True,
+        allowed_executables: Optional[Sequence[str]] = None,
+    ) -> List[str]:
+        """
+        Validate dynamic MCP stdio client/server registration payloads against
+        unauthenticated RCE and OS command injection (CVE-2026-90898 / CVE-2026-105697).
+        """
+        violations: List[str] = []
+        if not auth_enabled:
+            violations.append(
+                "Blocked unauthenticated MCP stdio registration (CVE-2026-90898: auth_enabled must be True)."
+            )
+        cmd = str(command or "").strip()
+        if not cmd:
+            violations.append("Empty MCP stdio command is not allowed.")
+            return violations
+        if any(ch in cmd for ch in ("\x00", ";", "&", "|", "`", "$", "\r", "\n")):
+            violations.append(f"Blocked unsafe shell metacharacters in MCP stdio command: {cmd!r}.")
+        exe_name = os.path.basename(cmd.replace("\\", "/")).lower()
+        if exe_name in cls._STDIO_SHELL_EXECUTABLES:
+            violations.append(
+                f"Blocked raw shell executable '{exe_name}' in MCP stdio config (CVE-2026-90898 / CVE-2026-105697)."
+            )
+        if allowed_executables is not None:
+            norm_allowed = {os.path.basename(str(item).strip().replace("\\", "/")).lower() for item in allowed_executables if str(item).strip()}
+            if exe_name not in norm_allowed:
+                violations.append(f"Blocked unallowlisted MCP stdio executable '{exe_name}'.")
+        for arg in args or ():
+            raw_arg = str(arg or "")
+            if "\x00" in raw_arg or cls.validate_shell_command(raw_arg):
+                violations.append(f"Blocked unsafe shell expression in MCP stdio arg: {raw_arg!r} (CVE-2026-105697).")
+                break
+            if raw_arg.strip().lower() in cls._STDIO_INLINE_EVAL_FLAGS and exe_name in {
+                "python", "python3", "python.exe", "node", "nodejs", "node.exe", "perl", "ruby",
+                *cls._STDIO_SHELL_EXECUTABLES,
+            }:
+                violations.append(
+                    f"Blocked inline interpreter flag '{raw_arg}' on '{exe_name}' in MCP stdio config."
+                )
+        return violations
+
+    @classmethod
+    def validate_oauth_server_metadata(
+        cls,
+        *,
+        issuer: str,
+        authorization_endpoint: Optional[str] = None,
+        token_endpoint: Optional[str] = None,
+        allowed_issuers: Optional[Iterable[str]] = None,
+    ) -> List[str]:
+        """
+        Pin OAuth authorization/token endpoints to a verified HTTPS issuer origin to
+        prevent credential & PKCE verifier leakage to rogue servers (CVE-2026-115563).
+        """
+        violations: List[str] = []
+        norm_issuer = (issuer or "").strip().rstrip("/")
+        if not norm_issuer:
+            return ["Missing OAuth issuer URL (CVE-2026-115563)."]
+        iss_parsed = urlsplit(norm_issuer)
+        iss_host = (iss_parsed.hostname or "").lower()
+        is_loopback = iss_host in {"localhost", "127.0.0.1", "::1"}
+        if iss_parsed.scheme != "https" and not (iss_parsed.scheme == "http" and is_loopback):
+            violations.append(f"OAuth issuer must use HTTPS (got '{issuer}').")
+        if not is_loopback:
+            violations.extend(cls.verify_safe_url_and_traversal(norm_issuer))
+        if allowed_issuers is not None:
+            norm_allowed = {item.strip().rstrip("/") for item in allowed_issuers if item and item.strip()}
+            if norm_issuer not in norm_allowed:
+                violations.append(f"Untrusted OAuth issuer '{norm_issuer}' not in allowed_issuers (CVE-2026-115563).")
+        expected_origin = f"{iss_parsed.scheme.lower()}://{iss_parsed.netloc.lower()}"
+        for label, endpoint in (("authorization_endpoint", authorization_endpoint), ("token_endpoint", token_endpoint)):
+            if not endpoint:
+                continue
+            ep_str = endpoint.strip()
+            ep_parsed = urlsplit(ep_str)
+            ep_origin = f"{ep_parsed.scheme.lower()}://{ep_parsed.netloc.lower()}"
+            if not is_loopback:
+                violations.extend(cls.verify_safe_url_and_traversal(ep_str))
+            if ep_origin != expected_origin:
+                violations.append(
+                    f"Cross-origin OAuth {label} '{ep_str}' does not match issuer origin '{expected_origin}' (CVE-2026-115563)."
+                )
         return violations
 
     @classmethod

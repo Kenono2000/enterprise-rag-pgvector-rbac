@@ -156,8 +156,14 @@ _BG_LOOP: Optional[asyncio.AbstractEventLoop] = None
 def _get_bg_loop() -> asyncio.AbstractEventLoop:
     global _BG_LOOP
     if _BG_LOOP is None or _BG_LOOP.is_closed():
+        import sys
         import threading
-        _BG_LOOP = asyncio.new_event_loop()
+
+        _BG_LOOP = (
+            asyncio.SelectorEventLoop()
+            if sys.platform == "win32"
+            else asyncio.new_event_loop()
+        )
         t = threading.Thread(target=_BG_LOOP.run_forever, daemon=True)
         t.start()
     return _BG_LOOP
@@ -1406,6 +1412,11 @@ def _render_rag_interface() -> None:
 
         with st.chat_message("assistant"):
             with st.status("Querying knowledge base...", expanded=True) as status:
+                from agent.guardrails import GroundingGuardrail
+
+                selected_audience = st.session_state.get("quality_gate_context", "default")
+                system_prompt = GroundingGuardrail.build_system_prompt(audience_type=selected_audience)
+                print(f"Instruction prompt (audience={selected_audience}):\n{system_prompt}", flush=True)
                 async def perform_search():
                     caller_id = caller_id_curr
                     est_tokens = max(len(prompt_input.split()), (len(prompt_input) + 3) // 4)
@@ -1487,11 +1498,6 @@ def _render_rag_interface() -> None:
                     context = "\n\n".join(
                         f"[Doc: {r['title']}, Chunk {r.get('chunk_index', 0)}]:\n{r['content']}"
                         for r in rows
-                    )
-                    from agent.guardrails import GroundingGuardrail
-
-                    system_prompt = GroundingGuardrail.build_system_prompt(
-                        audience_type=st.session_state.get("quality_gate_context", "default")
                     )
                     prompt = (
                         f"{system_prompt}\n\n"

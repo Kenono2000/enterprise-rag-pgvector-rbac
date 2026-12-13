@@ -189,10 +189,23 @@ class ASTPolicyGate:
                         remediation_hint="Use stdlib `json`, `pydantic_core`, or `meteorjson`.",
                     )
                 )
+            elif mod == "langchain_core.prompts.loading" or mod.startswith("langchain_core.prompts.loading."):
+                findings.append(
+                    QualityFinding(
+                        rule_id="AST011",
+                        gate="ast_policy",
+                        severity=Severity.BLOCKING,
+                        message="Blocked legacy `langchain_core.prompts.loading` import (CVE-2026-34070 path traversal).",
+                        file_path=file_path,
+                        line=getattr(node, "lineno", 1),
+                        remediation_hint="Use `langchain_core.load.loads` with an explicit class allowlist.",
+                    )
+                )
 
     def _check_call(self, node: ast.AST, file_path: str, findings: List[QualityFinding]) -> None:
         if not isinstance(node, ast.Call):
             return
+        self._check_langchain_deser(node, file_path, findings)
         if isinstance(node.func, ast.Name) and node.func.id in self.FORBIDDEN_CALLS:
             findings.append(
                 QualityFinding(
@@ -286,6 +299,47 @@ class ASTPolicyGate:
                             remediation_hint="Pass `weights_only=True` or load safetensors.",
                         )
                     )
+
+    def _check_langchain_deser(
+        self,
+        node: ast.Call,
+        file_path: str,
+        findings: List[QualityFinding],
+    ) -> bool:
+        """Flag legacy prompt loaders (CVE-2026-34070) and allowed_objects='all' (CVE-2026-44843)."""
+        matched = False
+        if isinstance(node.func, ast.Name) and node.func.id in {"load_prompt", "load_prompt_from_config"}:
+            findings.append(
+                QualityFinding(
+                    rule_id="AST011",
+                    gate="ast_policy",
+                    severity=Severity.BLOCKING,
+                    message=f"Blocked legacy LangChain prompt loader `{node.func.id}()` (CVE-2026-34070).",
+                    file_path=file_path,
+                    line=node.lineno,
+                    remediation_hint="Migrate away from legacy prompt loading to explicit validated templates.",
+                )
+            )
+            matched = True
+        if any(
+            kw.arg == "allowed_objects"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value == "all"
+            for kw in node.keywords
+        ):
+            findings.append(
+                QualityFinding(
+                    rule_id="AST011",
+                    gate="ast_policy",
+                    severity=Severity.BLOCKING,
+                    message="Blocked `allowed_objects='all'` unsafe LangChain deserialization (CVE-2026-44843).",
+                    file_path=file_path,
+                    line=node.lineno,
+                    remediation_hint="Pass an explicit allowlist of trusted LangChain classes.",
+                )
+            )
+            matched = True
+        return matched
 
     _SSRF_LITERAL_RE: re.Pattern[str] = re.compile(
         r"(?i)(?:169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|metadata\.azure\.com|127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]|\[::ffff:127\.|0x7f[0-9a-f.]+|2130706433|^(?:file|gopher|dict)://)"

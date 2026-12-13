@@ -238,9 +238,7 @@ class ObservabilityTracer:
         }
         self._metrics.append(data)
         logger.info(
-            "CHAT INTERACTION user_input=%r agent_response=%r roles=%s latency=%.2fms",
-            question,
-            answer,
+            "CHAT INTERACTION roles=%s latency=%.2fms",
             roles,
             duration_ms,
         )

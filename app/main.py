@@ -453,6 +453,9 @@ async def trace_http_requests(request: Request, call_next):
         origin_ok, origin_err = validate_mcp_origin(
             request.headers.get("origin"),
             host=request.headers.get("host"),
+            sec_fetch_site=request.headers.get("sec-fetch-site"),
+            content_type=request.headers.get("content-type"),
+            method=request.method,
         )
         if not origin_ok:
             logger.warning("Blocked /mcp request (%s): %s", request.url.path, origin_err)
