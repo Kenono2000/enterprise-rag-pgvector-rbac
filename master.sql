@@ -4,6 +4,9 @@ SELECT * FROM public.shared_chat_messages;
 SELECT * FROM public.shared_chat_threads;
 SELECT * FROM public.rag_access_audit_log;
 
+SELECT count(*) FROM public.documents;
+SELECT count(*) FROM public.document_chunks;
+
 SELECT * FROM public.documents;
 SELECT * FROM public.document_chunks;
 

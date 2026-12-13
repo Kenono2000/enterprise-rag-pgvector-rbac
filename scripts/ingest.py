@@ -58,7 +58,9 @@ sys.path.insert(0, str(PROJECT_ROOT))
 import os
 
 _DEFAULT_HISTORY_FILE = PROJECT_ROOT / "data" / "json_import_history.json"
-HISTORY_FILE = Path(os.environ.get("JSON_IMPORT_HISTORY_FILE", str(_DEFAULT_HISTORY_FILE)))
+HISTORY_FILE = Path(
+    os.environ.get("JSON_IMPORT_HISTORY_FILE", str(_DEFAULT_HISTORY_FILE))
+)
 
 import openai
 import psycopg2
@@ -80,7 +82,9 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger("ingest")
 
 
-def check_document_exists(target: Any, filename: str, file_hash: Optional[str] = None) -> bool:
+def check_document_exists(
+    target: Any, filename: str, file_hash: Optional[str] = None
+) -> bool:
     """
     Check if a document has already been ingested.
 
@@ -107,7 +111,9 @@ def check_document_exists(target: Any, filename: str, file_hash: Optional[str] =
         # 1. Check by file_hash if provided (exact content match de-duplication)
         if file_hash:
             try:
-                cur.execute("SELECT 1 FROM documents WHERE file_hash = %s LIMIT 1", (file_hash,))
+                cur.execute(
+                    "SELECT 1 FROM documents WHERE file_hash = %s LIMIT 1", (file_hash,)
+                )
                 if cur.fetchone() is not None:
                     return True
                 # If file_hash was provided but does not match, file is new or modified
@@ -128,7 +134,9 @@ def check_document_exists(target: Any, filename: str, file_hash: Optional[str] =
     elif hasattr(target, "execute"):
         return _execute_check(target)
     else:
-        raise ValueError(f"Invalid target type for check_document_exists: {type(target)}")
+        raise ValueError(
+            f"Invalid target type for check_document_exists: {type(target)}"
+        )
 
 
 def load_processed_files() -> set[str]:
@@ -198,9 +206,13 @@ def ingest_data(
             ingested_by="scripts/ingest.py",
         )
         if scan_res.blocked:
-            raise ValueError(f"Ingestion blocked for {doc_id_hint}: {'; '.join(scan_res.block_reasons)}")
+            raise ValueError(
+                f"Ingestion blocked for {doc_id_hint}: {'; '.join(scan_res.block_reasons)}"
+            )
         chunk_texts.append(scan_res.sanitized_content)
-    print(f"🚀 Generating embeddings for {len(chunk_texts)} chunks in batches of {batch_size}...")
+    print(
+        f"🚀 Generating embeddings for {len(chunk_texts)} chunks in batches of {batch_size}..."
+    )
 
     # Batch embedding generation with exponential backoff on rate limits
     embeddings = embed_chunks_with_retry(
@@ -216,13 +228,19 @@ def ingest_data(
             with conn.cursor() as cur:
                 # Group chunks by parent source file
                 doc_groups: dict[str, list[tuple[int, str, list[float], Document]]] = {}
-                for i, (text, emb, chunk) in enumerate(zip(chunk_texts, embeddings, chunks)):
-                    src = str(chunk.metadata.get("source", f"document_{i+1}"))
+                for i, (text, emb, chunk) in enumerate(
+                    zip(chunk_texts, embeddings, chunks)
+                ):
+                    src = str(chunk.metadata.get("source", f"document_{i + 1}"))
                     doc_groups.setdefault(src, []).append((i, text, emb, chunk))
 
                 for src, items in doc_groups.items():
                     p = Path(src)
-                    title = p.name if src and src != "unknown" else f"Document_{items[0][0]+1}"
+                    title = (
+                        p.name
+                        if src and src != "unknown"
+                        else f"Document_{items[0][0] + 1}"
+                    )
                     doc_id = str(items[0][3].metadata.get("document_id") or p.stem)
                     file_type = p.suffix.lstrip(".").lower() if p.suffix else "markdown"
                     file_hash = items[0][3].metadata.get("file_hash")
@@ -251,13 +269,18 @@ def ingest_data(
                     doc_uuid = cur.fetchone()[0]
 
                     # 2. Delete previous chunks if re-indexing an updated file
-                    cur.execute("DELETE FROM document_chunks WHERE document_id = %s", (doc_uuid,))
+                    cur.execute(
+                        "DELETE FROM document_chunks WHERE document_id = %s",
+                        (doc_uuid,),
+                    )
 
                     # 3. Insert chunks for this document with 16-bit halfvec quantization
                     chunks_data = [
                         (
                             doc_uuid,
-                            str(chunk.metadata.get("chunk_id", f"{doc_id}_{idx+1}")).replace("\x00", ""),
+                            str(
+                                chunk.metadata.get("chunk_id", f"{doc_id}_{idx + 1}")
+                            ).replace("\x00", ""),
                             idx,
                             text,
                             len(text.split()),
@@ -289,11 +312,24 @@ def ingest_data(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Ingest docs into PostgreSQL pgvector.")
+    parser = argparse.ArgumentParser(
+        description="Ingest docs into PostgreSQL pgvector."
+    )
     parser.add_argument("paths", nargs="+", help="File or directory paths.")
-    parser.add_argument("--force", action="store_true", help="Force re-ingestion of already existing documents.")
-    parser.add_argument("--roles", nargs="*", default=["engineer"], help="Allowed roles for ingested documents.")
-    parser.add_argument("--batch-size", type=int, default=64, help="Embedding batch size (default: 64).")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force re-ingestion of already existing documents.",
+    )
+    parser.add_argument(
+        "--roles",
+        nargs="*",
+        default=["engineer"],
+        help="Allowed roles for ingested documents.",
+    )
+    parser.add_argument(
+        "--batch-size", type=int, default=64, help="Embedding batch size (default: 64)."
+    )
     args = parser.parse_args()
 
     try:
@@ -303,13 +339,24 @@ def main():
         return
 
     file_paths: list[str] = []
-    ignored_dir_names = {".git", ".venv", ".pytest_cache", "__pycache__", "node_modules", ".vscode", ".devcontainer"}
+    ignored_dir_names = {
+        ".git",
+        ".venv",
+        ".pytest_cache",
+        "__pycache__",
+        "node_modules",
+        ".vscode",
+        ".devcontainer",
+    }
     valid_suffixes = {".pdf", ".md", ".markdown", ".docx", ".txt", ".json"}
     for path in args.paths:
         p = Path(path)
         if p.is_dir():
             for f in p.rglob("*"):
-                if f.is_file() and not any(part in ignored_dir_names or part.startswith(".") for part in f.parts):
+                if f.is_file() and not any(
+                    part in ignored_dir_names or part.startswith(".")
+                    for part in f.parts
+                ):
                     if f.suffix.lower() in valid_suffixes:
                         file_paths.append(str(f))
         elif p.is_file() and p.suffix.lower() in valid_suffixes:
@@ -346,13 +393,21 @@ def main():
                 db_files_to_process = []
                 for file_path in files_to_process:
                     filename = Path(file_path).name
-                    file_hash = compute_file_hash(file_path) if Path(file_path).is_file() else None
+                    file_hash = (
+                        compute_file_hash(file_path)
+                        if Path(file_path).is_file()
+                        else None
+                    )
                     if check_document_exists(cur, filename, file_hash=file_hash):
-                        print(f"⚠️ Skipping already ingested file: {filename} (content unchanged)")
+                        print(
+                            f"⚠️ Skipping already ingested file: {filename} (content unchanged)"
+                        )
                     else:
                         db_files_to_process.append(file_path)
         except psycopg2.Error as e:
-            print(f"⚠️ Could not verify existing documents in database ({e}). Proceeding with all files.")
+            print(
+                f"⚠️ Could not verify existing documents in database ({e}). Proceeding with all files."
+            )
             db_files_to_process = files_to_process
 
     if not db_files_to_process:
@@ -383,7 +438,21 @@ def main():
     if newly_processed_files:
         all_files = processed_files | set(newly_processed_files)
         save_processed_files(all_files)
-        print(f"📝 History updated: {len(newly_processed_files)} new file(s) tracked in {HISTORY_FILE}")
+        print(
+            f"📝 History updated: {len(newly_processed_files)} new file(s) tracked in {HISTORY_FILE}"
+        )
+
+    # Move ingested .json files to the sibling `imported` folder after DB insertion succeeds.
+    for file_path in db_files_to_process:
+        p = Path(file_path)
+        if p.suffix.lower() == ".json" and p.exists():
+            imported_dir = (
+                (p.parent.parent / "imported")
+                if p.parent.name.lower() == "output"
+                else (p.parent / "imported")
+            )
+            imported_dir.mkdir(parents=True, exist_ok=True)
+            p.replace(imported_dir / p.name)
 
 
 if __name__ == "__main__":

@@ -34,21 +34,24 @@ from typing import Union
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as err:
+        logging.getLogger(__name__).debug("stdout reconfigure skipped: %s", err)
 if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     try:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    except Exception as err:
+        logging.getLogger(__name__).debug("stderr reconfigure skipped: %s", err)
 
 import numpy as np
 import openai
 import psycopg2
 from dotenv import load_dotenv
 import warnings
+
 with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", category=DeprecationWarning, message=r".*langchain-community.*")
+    warnings.filterwarnings(
+        "ignore", category=DeprecationWarning, message=r".*langchain-community.*"
+    )
     from langchain_community.document_loaders import (
         Docx2txtLoader,
         PyMuPDFLoader,
@@ -58,12 +61,18 @@ with warnings.catch_warnings():
 from langchain_core.documents import Document
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from tenacity import RetryCallState, retry, retry_if_exception, stop_after_attempt, wait_exponential
+from tenacity import (
+    RetryCallState,
+    retry,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_exponential,
+)
 
 ROLE_HIERARCHY = {
     "admin": ["admin", "executive", "finance_analyst", "engineering"],
     "finance_lead": ["finance_lead", "finance_analyst"],
-    "engineering": ["engineering"]
+    "engineering": ["engineering"],
 }
 
 _SAFE_OPERATORS = {
@@ -98,8 +107,7 @@ def compute_file_hash(file_path: Union[str, Path]) -> str:
 
 
 def truncate_and_normalize(
-    embedding: Union[list[float], "np.ndarray"],
-    target_dim: int = 1536
+    embedding: Union[list[float], "np.ndarray"], target_dim: int = 1536
 ) -> list[float]:
     vec = np.asarray(embedding[:target_dim], dtype=np.float32)
     norm = np.linalg.norm(vec)
@@ -204,7 +212,9 @@ def get_documents(file_paths: list[str]) -> list[Document]:
                     documents.extend(loader.load())
                 except Exception:
                     text = Path(file_path).read_text(encoding="utf-8", errors="replace")
-                    documents.append(Document(page_content=text, metadata={"source": str(file_path)}))
+                    documents.append(
+                        Document(page_content=text, metadata={"source": str(file_path)})
+                    )
             elif suffix == ".docx":
                 try:
                     loader = Docx2txtLoader(file_path)
@@ -216,36 +226,47 @@ def get_documents(file_paths: list[str]) -> list[Document]:
                     content_parts = [p.text for p in doc.paragraphs if p.text.strip()]
                     for table in doc.tables:
                         for row in table.rows:
-                            row_text = " | ".join(cell.text.strip() for cell in row.cells if cell.text.strip())
+                            row_text = " | ".join(
+                                cell.text.strip()
+                                for cell in row.cells
+                                if cell.text.strip()
+                            )
                             if row_text:
                                 content_parts.append(row_text)
                     text = "\n\n".join(content_parts)
-                    documents.append(Document(page_content=text, metadata={"source": file_path}))
+                    documents.append(
+                        Document(page_content=text, metadata={"source": file_path})
+                    )
             elif suffix == ".json":
                 try:
                     import json
+
                     data = json.loads(Path(file_path).read_text(encoding="utf-8"))
-                    if isinstance(data, dict):
-                        body = data.get("body", "")
+                    items = (
+                        data.get("scraped", [])
+                        if isinstance(data, dict)
+                        and isinstance(data.get("scraped"), list)
+                        else (
+                            [data]
+                            if isinstance(data, dict)
+                            else (data if isinstance(data, list) else [])
+                        )
+                    )
+                    for item in items:
+                        if not isinstance(item, dict):
+                            continue
+                        body = item.get("body", "")
+                        if not body:
+                            continue
                         metadata = {
-                            "source": data.get("url", file_path),
-                            "title": data.get("title", ""),
-                            "author": data.get("author", ""),
+                            "source": item.get("url", file_path),
+                            "title": item.get("title", ""),
+                            "author": item.get("author", ""),
                         }
                         documents.append(Document(page_content=body, metadata=metadata))
-                    elif isinstance(data, list):
-                        for item in data:
-                            body = item.get("body", "")
-                            metadata = {
-                                "source": item.get("url", file_path),
-                                "title": item.get("title", ""),
-                                "author": item.get("author", ""),
-                            }
-                            documents.append(Document(page_content=body, metadata=metadata))
                 except Exception as e:
                     print(f"⚠️ Failed to load JSON {file_path}: {e}")
-                else:
-                    print(f"  [✓] Loaded {file_path}")
+                    continue
             else:
                 print(f"⚠️ Skipping unsupported file: {file_path}")
                 continue
@@ -311,7 +332,9 @@ def split_chunks(
     for doc in documents:
         src = str(doc.metadata.get("source", "document"))
         if src not in doc_summaries:
-            explicit_summary = doc.metadata.get("summary") or doc.metadata.get("doc_summary")
+            explicit_summary = doc.metadata.get("summary") or doc.metadata.get(
+                "doc_summary"
+            )
             doc_summaries[src] = (
                 str(explicit_summary).strip()
                 if explicit_summary
@@ -356,7 +379,9 @@ def split_chunks(
         if "page" not in chunk.metadata:
             chunk.metadata["page"] = chunk.metadata.get("page_number", 1)
 
-        if prepend_contextual_headers and not raw_content.startswith("[Document Context:"):
+        if prepend_contextual_headers and not raw_content.startswith(
+            "[Document Context:"
+        ):
             chunk.page_content = f"{header}\n{raw_content}"
 
     print(f"✂️ Created {len(chunks)} text chunks.")
@@ -365,13 +390,26 @@ def split_chunks(
 
 def _is_retryable_embedding_error(exc: BaseException) -> bool:
     """Determine if an embedding API exception is transient (429 rate limit or 5xx server error)."""
-    if isinstance(exc, (openai.RateLimitError, openai.APIConnectionError, openai.InternalServerError, openai.APITimeoutError)):
+    if isinstance(
+        exc,
+        (
+            openai.RateLimitError,
+            openai.APIConnectionError,
+            openai.InternalServerError,
+            openai.APITimeoutError,
+        ),
+    ):
         return True
     status_code = getattr(exc, "status_code", None) or getattr(exc, "http_status", None)
     if status_code in (429, 500, 502, 503, 504):
         return True
     err_msg = str(exc).lower()
-    return "429" in err_msg or "rate limit" in err_msg or "503" in err_msg or "timeout" in err_msg
+    return (
+        "429" in err_msg
+        or "rate limit" in err_msg
+        or "503" in err_msg
+        or "timeout" in err_msg
+    )
 
 
 def _retry_wait(retry_state: "RetryCallState") -> float:
@@ -380,7 +418,9 @@ def _retry_wait(retry_state: "RetryCallState") -> float:
     if exc is not None:
         response = getattr(exc, "response", None) or getattr(exc, "http_response", None)
         if response is not None:
-            retry_after = response.headers.get("Retry-After") or response.headers.get("retry-after")
+            retry_after = response.headers.get("Retry-After") or response.headers.get(
+                "retry-after"
+            )
             if retry_after:
                 try:
                     return float(retry_after)
@@ -395,7 +435,9 @@ def _retry_wait(retry_state: "RetryCallState") -> float:
     stop=stop_after_attempt(5),
     reraise=True,
 )
-def _embed_batch_with_retry(batch: list[str], model: OpenAIEmbeddings) -> list[list[float]]:
+def _embed_batch_with_retry(
+    batch: list[str], model: OpenAIEmbeddings
+) -> list[list[float]]:
     return model.embed_documents(batch)
 
 
@@ -412,7 +454,9 @@ def embed_chunks_with_retry(
         return []
     embeddings: list[list[float]] = []
     total_batches = (len(texts) + batch_size - 1) // batch_size
-    print(f"🚀 Generating embeddings for {len(texts)} chunks across {total_batches} batches (batch_size={batch_size})...")
+    print(
+        f"🚀 Generating embeddings for {len(texts)} chunks across {total_batches} batches (batch_size={batch_size})..."
+    )
     for i in range(0, len(texts), batch_size):
         batch = texts[i : i + batch_size]
         batch_embs = _embed_batch_with_retry(batch, embeddings_model)
@@ -422,9 +466,7 @@ def embed_chunks_with_retry(
 
 def get_embedding_model(api_key: str) -> OpenAIEmbeddings:
     return OpenAIEmbeddings(
-        model="text-embedding-3-small",
-        dimensions=1536,
-        openai_api_key=api_key
+        model="text-embedding-3-small", dimensions=1536, openai_api_key=api_key
     )
 
 
@@ -446,14 +488,19 @@ def rerank_candidates(
     if cross_encoder_model:
         try:
             from sentence_transformers import CrossEncoder
+
             model = CrossEncoder(cross_encoder_model)
             pairs = [[query, c.get("content", "")] for c in candidates]
             scores = model.predict(pairs)
             for c, score in zip(candidates, scores):
                 c["rerank_score"] = float(score)
-            return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[:top_k]
+            return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[
+                :top_k
+            ]
         except Exception as exc:
-            logging.getLogger(__name__).warning("Cross-encoder model unavailable, applying fallback: %s", exc)
+            logging.getLogger(__name__).warning(
+                "Cross-encoder model unavailable, applying fallback: %s", exc
+            )
 
     # Deterministic hybrid scoring combining lexical token match, similarity, and RRF
     query_terms = set(re.findall(r"\w+", query.lower()))
@@ -467,7 +514,9 @@ def rerank_candidates(
     return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[:top_k]
 
 
-def get_llm(api_key: str, model: str = "gpt-4o-mini", temperature: float = 0.0) -> ChatOpenAI:
+def get_llm(
+    api_key: str, model: str = "gpt-4o-mini", temperature: float = 0.0
+) -> ChatOpenAI:
     return ChatOpenAI(model=model, temperature=temperature, openai_api_key=api_key)
 
 
@@ -477,10 +526,11 @@ def get_db_connection(database_url: str, timeout: int = 30):
 
 # --- Ollama utilities (extracted from py-scripts/ollama-models.py) ---------
 
+
 def get_ollama_host(cli_host: str | None = None) -> str:
     """Return the Ollama host, preferring a CLI override, then the environment, then localhost."""
     host = cli_host or os.getenv("OLLAMA_HOST", "http://localhost:11434")
-    return host.rstrip('/')
+    return host.rstrip("/")
 
 
 def get_timeout_seconds(default: int = 60) -> int:
@@ -492,7 +542,9 @@ def get_timeout_seconds(default: int = 60) -> int:
             raise ValueError("timeout must be positive")
         return timeout
     except (TypeError, ValueError):
-        print(f"[WARN] Invalid OLLAMA_TIMEOUT_SECONDS='{raw_value}'. Using default {default} seconds.")
+        print(
+            f"[WARN] Invalid OLLAMA_TIMEOUT_SECONDS='{raw_value}'. Using default {default} seconds."
+        )
         return default
 
 
@@ -505,15 +557,19 @@ def get_retry_attempts(default: int = 1) -> int:
             raise ValueError("retry attempts must be positive")
         return attempts
     except (TypeError, ValueError):
-        print(f"[WARN] Invalid OLLAMA_RETRY_ATTEMPTS='{raw_value}'. Using default {default} attempt.")
+        print(
+            f"[WARN] Invalid OLLAMA_RETRY_ATTEMPTS='{raw_value}'. Using default {default} attempt."
+        )
         return default
 
 
 # --- Logging utility (extracted from py-pgvector-local/api.py) -------------
 
+
 def log_error(stage: str, error: Exception) -> None:
     """Log an error message with stage context and traceback."""
     import traceback
+
     print(f"[ERROR] {stage}: {error}")
     traceback.print_exc()
 
@@ -524,16 +580,20 @@ def safe_calculate(expression: str) -> str:
     """
     try:
         tree = ast.parse(expression.strip(), mode="eval")
+
         def _eval(node):
             match node:
                 case ast.Constant(value=v) if isinstance(v, int | float):
                     return v
-                case ast.BinOp(left=left, op=op, right=right) if type(op) in _SAFE_OPERATORS:
+                case ast.BinOp(left=left, op=op, right=right) if (
+                    type(op) in _SAFE_OPERATORS
+                ):
                     return _SAFE_OPERATORS[type(op)](_eval(left), _eval(right))
                 case ast.UnaryOp(op=op, operand=operand) if type(op) in _SAFE_OPERATORS:
                     return _SAFE_OPERATORS[type(op)](_eval(operand))
                 case _:
                     raise ValueError(f"Unsupported expression: {ast.dump(node)}")
+
         result = _eval(tree.body)
         return str(result)
     except (ValueError, ZeroDivisionError, SyntaxError) as e:
@@ -545,12 +605,12 @@ def remove_comments_and_docstrings(filepath: str) -> None:
     if not os.path.exists(filepath):
         print(f"File not found: {filepath}")
         return
-    with open(filepath, 'r', encoding='utf-8') as file:
+    with open(filepath, "r", encoding="utf-8") as file:
         content = file.read()
-    content = _DOCSTRING_PATTERN.sub('', content)
-    content = re.sub(r'--.*', '', content)
-    content = re.sub(r'#.*', '', content)
-    lines = [line for line in content.split('\n') if line.strip()]
-    with open(filepath, 'w', encoding='utf-8') as file:
-        file.write('\n'.join(lines))
+    content = _DOCSTRING_PATTERN.sub("", content)
+    content = re.sub(r"--.*", "", content)
+    content = re.sub(r"#.*", "", content)
+    lines = [line for line in content.split("\n") if line.strip()]
+    with open(filepath, "w", encoding="utf-8") as file:
+        file.write("\n".join(lines))
     print(f"Cleaned: {filepath}")
