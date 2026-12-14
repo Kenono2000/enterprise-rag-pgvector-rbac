@@ -252,6 +252,8 @@ def get_documents(file_paths: list[str]) -> list[Document]:
                             else (data if isinstance(data, list) else [])
                         )
                     )
+                    file_hash = compute_file_hash(file_path)
+                    hash_assigned = False
                     for item in items:
                         if not isinstance(item, dict):
                             continue
@@ -263,6 +265,9 @@ def get_documents(file_paths: list[str]) -> list[Document]:
                             "title": item.get("title", ""),
                             "author": item.get("author", ""),
                         }
+                        if not hash_assigned:
+                            metadata["file_hash"] = file_hash
+                            hash_assigned = True
                         documents.append(Document(page_content=body, metadata=metadata))
                 except Exception as e:
                     print(f"⚠️ Failed to load JSON {file_path}: {e}")
