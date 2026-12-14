@@ -74,11 +74,13 @@ ON document_chunks
 USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 
--- 5.1a 16-bit Half-Precision (halfvec) HNSW Index: additional 50% RAM savings (cumulative 75% over 3072-d)
+-- 5.1a 16-bit Half-Precision (halfvec) Partial HNSW Index: additional 50% RAM savings (cumulative 75% over 3072-d)
+-- Scoped to text-embedding-3-small so queries drop the OR embedding_model IS NULL check
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding_halfvec_hnsw
 ON document_chunks
 USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops)
-WITH (m = 16, ef_construction = 64);
+WITH (m = 16, ef_construction = 64)
+WHERE embedding_model = 'text-embedding-3-small';
 
 -- 5.1b pgvector 0.8+ Iterative Index Scan Tuning (prevents overfiltering on narrow RBAC roles)
 -- NOTE: hnsw.iterative_scan = 'relaxed_order' and hnsw.max_scan_tuples = 20000 are
@@ -545,4 +547,30 @@ CREATE TABLE IF NOT EXISTS rag_evaluation_scores (
 );
 CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_created_at ON rag_evaluation_scores (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_status ON rag_evaluation_scores (status);
+
+-- ============================================================================
+-- 8. Idempotent Backfill & Partial HNSW Index Migration
+-- ============================================================================
+UPDATE document_chunks
+SET embedding_model = 'text-embedding-3-small'
+WHERE embedding_model IS NULL;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND tablename = 'document_chunks'
+          AND indexname = 'idx_chunks_embedding_halfvec_hnsw'
+          AND indexdef NOT LIKE '%WHERE%'
+    ) THEN
+        DROP INDEX idx_chunks_embedding_halfvec_hnsw;
+        CREATE INDEX idx_chunks_embedding_halfvec_hnsw
+        ON document_chunks
+        USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops)
+        WITH (m = 16, ef_construction = 64)
+        WHERE embedding_model = 'text-embedding-3-small';
+    END IF;
+END $$;
 

@@ -21,3 +21,19 @@ SELECT * FROM public.token_managed_limits;
 /*
 SELECT version();
 */
+
+/*
+SET maintenance_work_mem = '512MB'; -- or '1GB' if you have the RAM
+
+UPDATE document_chunks
+SET embedding_model = 'text-embedding-3-small'
+WHERE embedding_model IS NULL;
+
+DROP INDEX IF EXISTS idx_chunks_embedding_halfvec_hnsw;
+
+CREATE INDEX idx_chunks_embedding_halfvec_hnsw
+ON document_chunks
+USING hnsw ((embedding::halfvec(1536)) halfvec_cosine_ops)
+WITH (m = 16, ef_construction = 64)
+WHERE embedding_model = 'text-embedding-3-small';
+*/

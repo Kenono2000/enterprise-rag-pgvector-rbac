@@ -106,7 +106,7 @@ SELECT
 FROM document_chunks c
 JOIN documents d ON c.document_id = d.id
 WHERE d.allowed_roles ?| $2::text[]
-  AND (c.embedding_model = 'text-embedding-3-small' OR c.embedding_model IS NULL)
+  AND c.embedding_model = 'text-embedding-3-small'
 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
