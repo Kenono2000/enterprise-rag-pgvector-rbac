@@ -286,8 +286,8 @@ flowchart TB
     N --> O["Ranked Memories &amp; Chat Messages"]
   end
   H -.->|"RBAC-Scoped Recall"| L
-  style S1 fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
-  style S2 fill:#0f1623,stroke:#10b981,color:#e2e8f0
+  style S1 fill:#f0f9ff,stroke:#0284c7,color:#0f172a
+  style S2 fill:#ecfdf5,stroke:#059669,color:#0f172a
 ```
 ### 7.b Verification and 2026 Safeguards Matrix
 > Note: `README.md` was refactored in commit `6cd3c24` from the legacy 6-section layout (`3.1 Threat Model`, `5. Verification and Test Suite`) to this 10-section structure; this matrix tracks the daily 2026 safeguard verification controls.
