@@ -114,6 +114,10 @@ LIMIT $3;
 | :--- | :--- |
 | **`halfvec(1536)` Quantization** | Stores IEEE 754 binary16 components (2 bytes/component vs. 4 bytes for `float32`) for ~50% vector RAM/storage savings (~75% cumulative with Matryoshka truncation) and doubles HNSW max dimensions to 4,000. NaN/Inf components are sanitized prior to literal serialization (`DatabaseManager.format_halfvec`). |
 | **Iterative Index Scans (`pgvector 0.8+`)** | `DatabaseManager.configure_iterative_scan()` configures `hnsw.iterative_scan = 'relaxed_order'` per connection at runtime (never persisted in migration `DO` blocks) and scales `hnsw.max_scan_tuples` by role cardinality (1 role 2x, 2 roles 1x, 3+ roles 0.5x). |
+| **Partial HNSW Index (`embedding_model`)** | `idx_chunks_embedding_halfvec_hnsw` indexes `WHERE embedding_model = 'text-embedding-3-small'` (with `NULL`s backfilled in `migration/schema.sql`), eliminating runtime `OR embedding_model IS NULL` checks. Set `maintenance_work_mem = '512MB'` when rebuilding large graphs. |
+| **Future: Denormalize `allowed_roles`** | Copy `allowed_roles` onto `document_chunks` with a GIN index so pgvector iterative scans filter directly on chunks and join `documents` only after `LIMIT $3`. |
+| **Future: Binary Quantization (`bit`) + Rescore** | Index `binary_quantize(embedding)::bit(1536)` with `bit_hamming_ops` (~32x smaller than `float32`) to fetch top-100 candidates, then rescore with `halfvec(1536)` or `float32`. |
+| **Future: Neighboring-Chunk Expansion & Partitioning** | Fetch `chunk_index ± 1` around matched chunks for richer LLM context; partition `document_chunks` by tenant/role and bind `$1::halfvec(1536)` directly as scale grows. |
 ## 4. 5-Minute Quickstart & Runtime Stack
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
