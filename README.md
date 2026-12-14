@@ -425,6 +425,13 @@ class GroundingGuardrail:
 }
 ```
 
+### Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
+| Layer | File | Trigger | Command / Target |
+| :--- | :--- | :--- | :--- |
+| **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `uv run --with-requirements requirements.txt --with ruff python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
+| **GitHub Actions** | `.github/workflows/quality-gate.yml` | `push` (`main`), `pull_request` | `Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main` (`diff-only: true`, `enable-ruff: true`) |
+| **Shared Policy** | `.quality-gate.yaml` | Both | Declarative rules (`AST001`–`AST010`, `forbidden_prefixes`, `max_lines_per_file: 800`, `no_ruff: false`) |
+
 ## 8. Multi-Cloud Strategy & Runbook
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
