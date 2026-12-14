@@ -17,11 +17,6 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
   - [7.a Core Protections & Subsystems](#7a-core-protections--subsystems)
   - [7.b Shared Chat and Agent Memory](#7b-shared-chat-and-agent-memory)
   - [7.c Verification and 2026 Safeguards Matrix](#7c-verification-and-2026-safeguards-matrix)
-  - [7.d Implementation Details & Code Examples](#7d-implementation-details--code-examples-sdlc-crewai-guardrails-fastmcp-mount)
-  - [7.e Autonomous SDLC Workflow](#7e-autonomous-sdlc-workflow-autonomous_pr_review)
-  - [7.f CrewAI Multi-Tier Orchestrator & Guardrails](#7f-crewai-multi-tier-orchestrator--astgrounding-guardrails)
-  - [7.g FastAPI Co-Hosted FastMCP Mount](#7g-fastapi-co-hosted-fastmcp-mount--compatibility-notes)
-  - [7.h Model Evaluation and Scoring](#7h-model-evaluation-and-scoring-rag-triad--sdlc-diff-judge)
   - [7.i Quality Gate Configuration](#7i-quality-gate-configuration-local-pre-commit--github-actions)
 - [8. Multi-Cloud Runbook](#8-multi-cloud-strategy--runbook)
   - [8.a Multi-Cloud Adapter Matrix & SRE Incident Runbook](#8a-multi-cloud-adapter-matrix--sre-incident-runbook)
@@ -102,7 +97,7 @@ flowchart LR
 | :--- | :--- |
 | **What I Designed & Enforced** | System architecture, fail-closed in-DB RBAC pre-filtering, OAuth 2.0 PKCE / JWT `UserClaims` validation, FastMCP gateway contracts, token circuit breakers, and AST/CI quality gates. |
 | **How AI-Assisted Code Is Governed** | Where coding agents accelerated boilerplate, tests, or helper functions, every change is pinned by `tests/test_architectural_invariants.py` (196 tests, `pytest -W error`), `tests/test_role_sanitization_contract.py` (24 cross-engine tests), and `quality-gate` secret/AST checks—so an agent cannot silently weaken RBAC or introduce unsafe calls. |
-## 3. In-Database RBAC & Vector Storage (`schema.sql`, `app/db/`)
+## 3. In-Database RBAC & Vector Storage (`master.sql`, `app/db/`)
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -463,6 +458,7 @@ class GroundingGuardrail:
 | **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `uv run --with-requirements requirements.txt --with ruff python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
 | **GitHub Actions** | `.github/workflows/quality-gate.yml` | `push` (`main`), `pull_request` | `Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main` (`diff-only: true`, `enable-ruff: true`) |
 | **Shared Policy** | `.quality-gate.yaml` | Both | Declarative rules (`AST001`–`AST010`, `forbidden_prefixes`, `max_lines_per_file: 800`, `no_ruff: false`) |
+| **Deployment & Harness** | `render.yaml`, `sdlc_harness_main.py`, `app/dvr/`, `app/utils_shell_check.py` | Deploy / Runtime | Render service blueprint (`render.yaml`), SDLC harness entrypoint (`sdlc_harness/`), DVR module (`app/dvr/`), and shell-check utility (`app/utils_shell_check.py`) |
 
 ## 8. Multi-Cloud Strategy & Runbook
 ```mermaid
