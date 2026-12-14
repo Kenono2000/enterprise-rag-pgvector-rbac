@@ -1,6 +1,34 @@
 # 🛡️ Enterprise Zero-Trust RAG & Autonomous SDLC
 Production-grade, asynchronous RAG and multi-agent platform reference implementation. Built around fail-closed in-database JSONB RBAC filtering, loop-scoped async concurrency, Pydantic v2 deterministic output contracts (`extra="forbid"`), OpenTelemetry observability, and governed autonomous SDLC/incident agents.
-**Navigation:** [1. Architecture & Governance Cheat Sheet](#1-architecture--ai-governance-cheat-sheet) | [2. Architectural Invariants & Ownership](#2-architectural-invariants--engineering-ownership) | [3. In-DB RBAC & Storage](#3-in-database-rbac--vector-storage-schemasql-appdb) | [4. Quickstart & Runtime](#4-5-minute-quickstart--runtime-stack) | [5. Identity & PKCE](#5-identity--oauth-20-pkce-security-appauth) | [6. Ingestion & Hybrid RAG](#6-ingestion-pipeline-and-hybrid-rag-quality-scriptsingestpy-libs) | [7. Gateways, OTel & SDLC](#7-gateways-observability--autonomous-sdlc-app-agent) | [8. Multi-Cloud Runbook](#8-multi-cloud-strategy--runbook) | [9. Incident Investigator](#9-incident-investigator-agent-7-step-agentic-roadmap) | [10. Interview Q&A](#10-interview-qa-quick-reference)
+**Navigation:**
+- [1. Architecture & Governance Cheat Sheet](#1-architecture--ai-governance-cheat-sheet)
+  - [1.a AI Governance and Safety Guardrails](#1a-ai-governance-and-safety-guardrails)
+  - [1.b Architectural Pillars Overview](#1b--architectural-pillars-overview)
+  - [1.c AI Governance & Control Matrix](#1c--ai-governance--control-matrix-60-second-interview-cheat-sheet)
+- [2. Architectural Invariants & Ownership](#2-architectural-invariants--engineering-ownership)
+  - [2.a Six Non-Negotiable Architectural Invariants](#2a-six-non-negotiable-architectural-invariants-teststest_architectural_invariantspy)
+  - [2.b Engineering Ownership & Verification Note](#2b-engineering-ownership--verification-note)
+- [3. In-DB RBAC & Storage](#3-in-database-rbac--vector-storage-schemasql-appdb)
+- [4. Quickstart & Runtime](#4-5-minute-quickstart--runtime-stack)
+  - [4.a Runtime Environment & Key Optimizations](#4a--runtime-environment--key-optimizations)
+- [5. Identity & PKCE](#5-identity--oauth-20-pkce-security-appauth)
+- [6. Ingestion & Hybrid RAG](#6-ingestion-pipeline-and-hybrid-rag-quality-scriptsingestpy-libs)
+- [7. Gateways, OTel & SDLC](#7-gateways-observability--autonomous-sdlc-app-agent)
+  - [7.a Core Protections & Subsystems](#7a-core-protections--subsystems)
+  - [7.b Shared Chat and Agent Memory](#7b-shared-chat-and-agent-memory)
+  - [7.c Verification and 2026 Safeguards Matrix](#7c-verification-and-2026-safeguards-matrix)
+  - [7.d Implementation Details & Code Examples](#7d-implementation-details--code-examples-sdlc-crewai-guardrails-fastmcp-mount)
+  - [7.e Autonomous SDLC Workflow](#7e-autonomous-sdlc-workflow-autonomous_pr_review)
+  - [7.f CrewAI Multi-Tier Orchestrator & Guardrails](#7f-crewai-multi-tier-orchestrator--astgrounding-guardrails)
+  - [7.g FastAPI Co-Hosted FastMCP Mount](#7g-fastapi-co-hosted-fastmcp-mount--compatibility-notes)
+  - [7.h Model Evaluation and Scoring](#7h-model-evaluation-and-scoring-rag-triad--sdlc-diff-judge)
+  - [7.i Quality Gate Configuration](#7i-quality-gate-configuration-local-pre-commit--github-actions)
+- [8. Multi-Cloud Runbook](#8-multi-cloud-strategy--runbook)
+  - [8.a Multi-Cloud Adapter Matrix & SRE Incident Runbook](#8a-multi-cloud-adapter-matrix--sre-incident-runbook)
+- [9. Incident Investigator](#9-incident-investigator-agent-7-step-agentic-roadmap)
+  - [9.a 7-Step Roadmap Table & CLI Commands](#9a-7-step-roadmap-table--cli-commands)
+- [10. Interview Q&A](#10-interview-qa-quick-reference)
+  - [10.a 15 Architectural & Security Q&A Items](#10a-15-architectural--security-qa-items)
 ## 1. Architecture & AI Governance Cheat Sheet
 ### 1.a AI Governance and Safety Guardrails
 | Component / Control | Details |
@@ -261,7 +289,7 @@ flowchart LR
 | **Defense-in-Depth Guardrails (`agent/guardrails.py`, `agent/quality_control.py`, `agent/prompts.json`)** | `PolicyEngine` and `ASTPolicyGate` block `exec`, `eval`, `__import__`, `compile`, `shell=True`, path traversals, bash `${var@P}`/command-substitution bypasses (`CVE-2026-149833`), public egress relay hosts (`httpbin.org`, `webhook.site`, `bit.ly` — Zenity Dec 2026), unpatched `orjson` imports (`DEP001`, `CVE-2026-120505`/`CVE-2026-120506`), SQL `COPY FROM PROGRAM` & exposed Compose DB bindings (`CVE-2026-150649`), delegated controller secret/skill/MCP escalation (`CVE-2026-150496`), and opaque inter-agent blobs (`ASI07`/`ASI10`), while `SupplyChainAuditGate` flags `orjson<=3.13.0` and compromised MCP packages (`zotero-mcp-server` `0.18.1`/`0.18.2` — `DEP002`) and `PromptInjectionSanitizer` quarantines hidden `display:none`/`data-testid="ai-context"` DOM smuggling (GitLab Dec 2026). System and CrewAI role prompts are externalized in `agent/prompts.json`. |
 | **Factory.ai Autonomy Maturity Model (AMM)** | Built-in `AutonomyMaturityEvaluator` scores the repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**. Run manually: `uv run python -c "import json; from pathlib import Path; from agent import AutonomyMaturityEvaluator; print(json.dumps(AutonomyMaturityEvaluator.evaluate_repository(Path('.')).model_dump(), indent=2))"`. In any new repo, run `uv run --project d:\src\quality-gate quality-gate --maturity .` (or `quality-gate --maturity .` if installed). |
 | **Shared Chat + Agent Memory (`app/memory/store.py`)** | Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`), and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 26 tests). |
-### 7.d Shared Chat and Agent Memory
+### 7.b Shared Chat and Agent Memory
 Shared memory turns individual chats and agent runs into reusable, role-scoped organizational knowledge without dumping entire chat histories into new context windows:
 - **Storage & Security Guards (`app/memory/store.py`)**: `create_thread` and `append_message` persist role-tagged (`allowed_roles` JSONB) threads after running `SecretScanner.redact_secrets` and `PromptInjectionSanitizer` (fencing untrusted text). `store_fact` upserts durable facts on `memory_key` with fail-closed RBAC, MINJA injection detection, and ASI06 DLP secret scanning. `store_thread_summary` stores rolling summaries for long threads, and `cleanup_expired_messages(older_than_days)` purges stale rows via `cleanup_expired_shared_messages($1)` backed by `idx_shared_messages_thread_cleanup`.
 - **Selective Semantic Recall**: `recall()` fans out to `recall_facts()` and `_recall_chat()`, running `sanitize_roles_for_query()` (fail-closed), `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?| roles` pre-filtering, and `halfvec(1536)` cosine similarity (`<=>`) capped at `top_k`.
@@ -293,7 +321,7 @@ flowchart TB
   style S1 fill:#f0f9ff,stroke:#0284c7,color:#0f172a
   style S2 fill:#ecfdf5,stroke:#059669,color:#0f172a
 ```
-### 7.b Verification and 2026 Safeguards Matrix
+### 7.c Verification and 2026 Safeguards Matrix
 > Note: `README.md` was refactored in commit `6cd3c24` from the legacy 6-section layout (`3.1 Threat Model`, `5. Verification and Test Suite`) to this 10-section structure; this matrix tracks the daily 2026 safeguard verification controls.
 
 | # | Safeguard / Standard | Control & Module | Command | Pass Condition |
@@ -306,8 +334,8 @@ flowchart TB
 | 6 | **MCP Stdio/CSRF, OAuth Discovery & LangChain Deser (`CVE-2026-90898`, `105697`, `148796`, `115563`, `34070`, `44843`)** | `validate_mcp_stdio_registration()`, `validate_mcp_origin()` (`Sec-Fetch-Site`/form CSRF), `validate_oauth_server_metadata()`, `ASTPolicyGate` (`AST011`) | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_13_2026` | Unauth/shell stdio, cross-site/form CSRF, cross-origin OAuth endpoints, and `load_prompt`/`allowed_objects='all'` blocked |
 | 7 | **Compose/SQL RCE, Delegated Identity Escalation, Opaque Handoffs & EU CRA (`CVE-2026-150649`, `150496`, `ASI07`/`ASI10`, `EU-CRA-2026`)** | `docker-compose.yml` (`127.0.0.1:5432:5432`), `validate_sql_safety()`, `validate_compose_security()`, `validate_delegated_agent_spec()`, `validate_inter_agent_message()`, `generate_agbom()` | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_14_2026` | `COPY FROM PROGRAM`, wildcard Compose DB/hardcoded pass, non-admin secret/unpinned skill/MCP refs, opaque handoffs, and unallowlisted peers blocked; `EU-CRA-2026` in AgBOM |
 
-#### Implementation Details & Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)
-#### 7.c Autonomous SDLC Workflow (`autonomous_pr_review`)
+#### 7.d Implementation Details & Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)
+#### 7.e Autonomous SDLC Workflow (`autonomous_pr_review`)
 ```python
 async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) -> dict:
     """Run SDLC workflow in autonomous mode without HITL interruption."""
@@ -332,7 +360,7 @@ async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) ->
     except Exception as e:
         return {"status": "error", "message": str(e), "policy": "autonomous_pr_review", "approval_card": None}
 ```
-#### 7.d CrewAI Multi-Tier Orchestrator & AST/Grounding Guardrails
+#### 7.f CrewAI Multi-Tier Orchestrator & AST/Grounding Guardrails
 ```python
 ARCHITECT = CrewAgentSpec(name="arch-synthesizer", role="Principal Architect", model_tier="inherit")
 AUDITOR = CrewAgentSpec(name="cross-model-judge", role="AST Security Judge", model_tier="pro")
@@ -353,13 +381,13 @@ class GroundingGuardrail:
     def verify_grounding(cls, answer: str) -> bool:
         return bool(re.search(r"\[Doc:\s*[^,]+,\s*Chunk\s*\d+\]", answer))
 ```
-#### 7.e FastAPI Co-Hosted FastMCP Mount & Compatibility Notes
+#### 7.g FastAPI Co-Hosted FastMCP Mount & Compatibility Notes
 | Topic | Details |
 | :--- | :--- |
 | **Starlette Registration Order (`app/main.py`)** | In local co-hosted dev mode, `mcp.http_app(path="/mcp")` is mounted at `"/"` **after all REST routes** (so catch-all mounting does not shadow `/api/v1/*`), and the parent `lifespan` enters `mcp_http_app.router.lifespan_context` so FastMCP's `StreamableHTTPSessionManager` task group initializes cleanly (pinned by `tests/test_mcp_auth.py::TestFastMcpHttpMount`). Production deployments install `requirements-gateway.txt` independently so CrewAI stays decoupled from FastMCP. |
 | **Checkpointer Naming Note** | `PostgresSaver` / `BadgerSaver` / `BadgerLSMCheckpointSaver` in `agent/workflow.py` are compatibility aliases for `PostgresCheckpointSaver` (`sdlc_workflow_checkpoints`); Badger LSM is used specifically for Jaeger OTel storage. |
 | **Scheduled Refinement** | A daily 5:00 AM `America/Chicago` DSH task (`schedule-94bcc368-a7fc-463d-9227-2a210f436b25`) runs architectural audits, `pytest -W error`, and README sync checks. |
-#### 7.f Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
+#### 7.h Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
 | Component / Layer | What It Measures | Scoring & Behavior |
 | :--- | :--- | :--- |
 | **Context Relevance (`app/rag/evaluator.py`)** | Retrieved chunk quality vs. query | `0.70 * query_term_coverage + 0.30 * avg_chunk_similarity` (0.0–1.0). |
@@ -429,7 +457,7 @@ class GroundingGuardrail:
 }
 ```
 
-### Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
+### 7.i Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
 | Layer | File | Trigger | Command / Target |
 | :--- | :--- | :--- | :--- |
 | **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `uv run --with-requirements requirements.txt --with ruff python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
@@ -458,7 +486,7 @@ flowchart LR
     style Engines fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px
     style Runbook fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px
 ```
-### Multi-Cloud Adapter Matrix & SRE Incident Runbook
+### 8.a Multi-Cloud Adapter Matrix & SRE Incident Runbook
 | Backend (`RETRIEVAL_BACKEND`) | Vector & Hybrid Engine | In-Database RBAC Pre-Filter | LLM & Observability |
 | :--- | :--- | :--- | :--- |
 | **`pgvector`** (Local/Default) | PG16 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + Jaeger OTel |
@@ -511,7 +539,7 @@ flowchart LR
     style S5 fill:#fefce8,stroke:#ca8a04,stroke-width:1.5px
     style S67 fill:#fdf4ff,stroke:#c026d3,stroke-width:1.5px
 ```
-### 7-Step Roadmap Table & CLI Commands
+### 9.a 7-Step Roadmap Table & CLI Commands
 | Step | Roadmap Concept | Implementation | Module |
 | :--- | :--- | :--- | :--- |
 | **1** | Workflow vs. agent (autonomy spectrum) | Deterministic triage pipeline first; escalates only on deploy/multi-change ambiguity | `incident_agent/loop.py::fixed_triage_pipeline` |
@@ -527,7 +555,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 ```
 
 ## 10. Interview Q&A (Quick Reference)
-### 15 Architectural & Security Q&A Items
+### 10.a 15 Architectural & Security Q&A Items
 
 | # | Question | Answer |
 | :--- | :--- | :--- |
