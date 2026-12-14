@@ -357,3 +357,72 @@ def test_dec_13_2026_mcp_stdio_csrf_oauth_and_langchain_deser():
         "app/loader.py",
     )
     assert any(f.rule_id == "AST011" and "CVE-2026-44843" in f.message for f in all_findings)
+
+
+def test_dec_14_2026_compose_sql_rce_delegated_spec_and_inter_agent_auditing():
+    """Verify Dec 12-14, 2026 CVE-2026-150649, CVE-2026-150496, ASI07/ASI10, and EU CRA guards."""
+    from pathlib import Path
+
+    # 1. CVE-2026-150649: SQL COPY FROM PROGRAM & insecure Compose DB exposure blocked; repo compose passes
+    sql_violations = PolicyEngine.validate_sql_safety("COPY t FROM PROGRAM 'id';")
+    assert any("CVE-2026-150649" in msg for msg in sql_violations)
+    assert PolicyEngine.validate_sql_safety("CREATE TABLE IF NOT EXISTS t (id INT);") == []
+
+    bad_compose = (
+        "services:\n"
+        "  db:\n"
+        "    environment:\n"
+        "      POSTGRES_PASSWORD: letta\n"
+        "    ports:\n"
+        '      - "5432:5432"\n'
+    )
+    compose_violations = PolicyEngine.validate_compose_security(bad_compose)
+    assert len(compose_violations) == 2
+    repo_compose = Path(__file__).resolve().parents[1] / "docker-compose.yml"
+    assert PolicyEngine.validate_compose_security(repo_compose.read_text(encoding="utf-8")) == []
+
+    # 2. CVE-2026-150496: Delegated controller spec rejects non-admin secrets, unpinned skills, & unallowlisted MCP
+    bad_spec = {
+        "secret_refs": ["prod-db-secret"],
+        "skills_images": ["ghcr.io/org/skill:latest"],
+        "mcp_endpoints": ["http://169.254.169.254/latest", "https://evil.example/mcp"],
+    }
+    spec_violations = PolicyEngine.validate_delegated_agent_spec(
+        bad_spec,
+        caller_roles=["engineer"],
+        allowed_mcp_endpoints=["https://mcp.enterprise.internal/mcp"],
+        allowed_skill_registries=["ghcr.io/enterprise"],
+    )
+    assert any("secret_refs" in v and "CVE-2026-150496" in v for v in spec_violations)
+    assert any("unpinned skills image" in v for v in spec_violations)
+    assert any("unallowlisted delegated MCP endpoint" in v for v in spec_violations)
+    assert (
+        PolicyEngine.validate_delegated_agent_spec(
+            {
+                "skills_images": ["ghcr.io/enterprise/skill@sha256:" + "a" * 64],
+                "mcp_endpoints": ["https://mcp.enterprise.internal/mcp"],
+            },
+            caller_roles=["engineer"],
+            allowed_mcp_endpoints=["https://mcp.enterprise.internal/mcp"],
+            allowed_skill_registries=["ghcr.io/enterprise"],
+        )
+        == []
+    )
+
+    # 3. ASI07 / ASI10: Opaque non-auditable inter-agent blobs & unallowlisted peer agents blocked
+    bad_handoff = PolicyEngine.validate_inter_agent_message(
+        "handoff payload " + ("A" * 80),
+        target_agent="rogue-external-agent",
+        allowed_peer_agents=["cross-model-judge", "test-triager"],
+    )
+    assert any("ASI10" in v for v in bad_handoff)
+    assert any("ASI07" in v for v in bad_handoff)
+    assert (
+        PolicyEngine.validate_inter_agent_message(
+            "Verified diff summary for PR #42; all tests passed.",
+            target_agent="cross-model-judge",
+            allowed_peer_agents=["cross-model-judge", "test-triager"],
+        )
+        == []
+    )
+    assert "EU-CRA-2026" in generate_agbom()["standards"]

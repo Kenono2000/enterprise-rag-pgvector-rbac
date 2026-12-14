@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Type
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Type
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict
@@ -197,6 +197,14 @@ class PolicyEngine:
         {"sh", "bash", "dash", "zsh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "wsl", "wsl.exe"}
     )
     _STDIO_INLINE_EVAL_FLAGS = frozenset({"-c", "-e", "--eval", "/c", "/k", "-command", "-encodedcommand", "-enc"})
+    _SQL_COPY_PROGRAM_RE = re.compile(r"(?is)\bCOPY\b[^;]*\b(?:FROM|TO)\s+PROGRAM\b")
+    _SQL_UNSAFE_PL_RE = re.compile(r"(?is)\bLANGUAGE\s+(?:plpython3?u|plperlu|c)\b")
+    _COMPOSE_WILDCARD_DB_PORT_RE = re.compile(r"""^\s*-\s*["']?(?:0\.0\.0\.0:)?(?:5432:5432|6379:6379|5432|6379)["']?\s*$""", re.MULTILINE)
+    _COMPOSE_DEFAULT_PASS_RE = re.compile(
+        r"""(?im)^\s*(?:POSTGRES_PASSWORD|PGPASSWORD|REDIS_PASSWORD)\s*:\s*["']?(?!\$\{)[^"'\s#]+["']?\s*$"""
+    )
+    _INVISIBLE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\U000e0000-\U000e007f\u200b-\u200f\ufeff]")
+    _OPAQUE_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])(?:[A-Za-z0-9+/]{64,}={0,2}|[0-9a-fA-F]{64,})(?![A-Za-z0-9+/=_-])")
 
     HIGH_RISK_PREFIXES = (
         "schema.sql",
@@ -435,6 +443,107 @@ class PolicyEngine:
         return []
 
     @classmethod
+    def validate_sql_safety(cls, sql_text: str) -> List[str]:
+        """Block PostgreSQL COPY FROM/TO PROGRAM OS command execution and unsafe C/untrusted PLs (CVE-2026-150649)."""
+        raw = str(sql_text or "")
+        violations: List[str] = []
+        if cls._SQL_COPY_PROGRAM_RE.search(raw):
+            violations.append(
+                "Blocked PostgreSQL COPY FROM/TO PROGRAM command execution (CVE-2026-150649 / ASI05)."
+            )
+        if cls._SQL_UNSAFE_PL_RE.search(raw):
+            violations.append("Blocked untrusted PostgreSQL procedural language (plpythonu/plperlu/C).")
+        return violations
+
+    @classmethod
+    def validate_compose_security(cls, content: str) -> List[str]:
+        """Flag un-loopbacked DB/cache port bindings and hardcoded default passwords in Compose files (CVE-2026-150649)."""
+        raw = str(content or "")
+        violations: List[str] = []
+        if cls._COMPOSE_WILDCARD_DB_PORT_RE.search(raw):
+            violations.append(
+                "Exposed database/cache port without 127.0.0.1 loopback bind in Compose config (CVE-2026-150649)."
+            )
+        if cls._COMPOSE_DEFAULT_PASS_RE.search(raw):
+            violations.append(
+                "Hardcoded database/cache password without ${VAR} substitution in Compose config (CVE-2026-150649)."
+            )
+        return violations
+
+    @classmethod
+    def validate_delegated_agent_spec(
+        cls,
+        spec: Mapping[str, Any],
+        *,
+        caller_roles: Sequence[str] = (),
+        allowed_mcp_endpoints: Optional[Sequence[str]] = None,
+        allowed_skill_registries: Optional[Sequence[str]] = None,
+    ) -> List[str]:
+        """Prevent controller-identity privilege escalation via tenant Secret, skill image, or MCP endpoint refs (CVE-2026-150496)."""
+        violations: List[str] = []
+        norm_roles = {r.strip().lower() for r in caller_roles if r and r.strip()}
+        is_admin = "admin" in norm_roles
+        secret_refs = spec.get("secret_refs") or spec.get("secrets") or []
+        if secret_refs and not is_admin:
+            violations.append(
+                "Blocked non-admin secret_refs delegation under privileged controller identity (CVE-2026-150496 / ASI03)."
+            )
+        skills_images = spec.get("skills_images") or spec.get("skill_images") or []
+        if isinstance(skills_images, str):
+            skills_images = [skills_images]
+        norm_regs = [r.strip().lower().rstrip("/") for r in (allowed_skill_registries or ()) if r and r.strip()]
+        for raw_img in skills_images:
+            img = str(raw_img or "").strip()
+            if not img:
+                continue
+            if "@sha256:" not in img or img.lower().endswith(":latest"):
+                violations.append(
+                    f"Blocked unpinned skills image '{img}' (requires immutable @sha256: digest, CVE-2026-150496)."
+                )
+            if norm_regs and not any(img.lower().startswith(f"{reg}/") for reg in norm_regs):
+                violations.append(f"Blocked unallowlisted skills image registry '{img}' (CVE-2026-150496).")
+        mcp_endpoints = spec.get("mcp_endpoints") or spec.get("mcp_urls") or []
+        if isinstance(mcp_endpoints, str):
+            mcp_endpoints = [mcp_endpoints]
+        norm_eps = {ep.strip().rstrip("/") for ep in (allowed_mcp_endpoints or ()) if ep and ep.strip()}
+        for raw_ep in mcp_endpoints:
+            ep = str(raw_ep or "").strip()
+            if not ep:
+                continue
+            violations.extend(cls.verify_safe_url_and_traversal(ep))
+            if not is_admin and (not norm_eps or ep.rstrip("/") not in norm_eps):
+                violations.append(
+                    f"Blocked unallowlisted delegated MCP endpoint '{ep}' for non-admin caller (CVE-2026-150496)."
+                )
+        return violations
+
+    @classmethod
+    def validate_inter_agent_message(
+        cls,
+        message: str,
+        *,
+        target_agent: Optional[str] = None,
+        allowed_peer_agents: Optional[Sequence[str]] = None,
+    ) -> List[str]:
+        """Enforce human-auditable inter-agent messages and peer discovery allowlists (ASI07 / ASI10)."""
+        violations: List[str] = []
+        if target_agent is not None:
+            norm_target = target_agent.strip().lower()
+            norm_peers = {p.strip().lower() for p in (allowed_peer_agents or ()) if p and p.strip()}
+            if not norm_target or (norm_peers and norm_target not in norm_peers) or (allowed_peer_agents is None):
+                violations.append(
+                    f"Blocked unallowlisted peer-agent delegation target '{target_agent}' (ASI10)."
+                )
+        raw = str(message or "")
+        if cls._INVISIBLE_CONTROL_RE.search(raw):
+            violations.append("Blocked invisible/control-character smuggling in inter-agent message (ASI07).")
+        if cls._OPAQUE_BLOB_RE.search(raw):
+            violations.append(
+                "Blocked opaque unframed encoded blob in inter-agent handoff; messages must remain human-auditable (ASI07)."
+            )
+        return violations
+
+    @classmethod
     def build_agbom(
         cls,
         *,
@@ -464,6 +573,7 @@ class PolicyEngine:
                 "EU-2026/2274",
                 "ISO/IEC-42001",
                 "ISO/IEC-27090:2026",
+                "EU-CRA-2026",
             ],
             "delegation_policy": {
                 "allow_subagent_delegation": False,
@@ -745,6 +855,11 @@ class PolicyEngine:
         violations.extend(cls.verify_safe_url_and_traversal(content))
         violations.extend(cls.scan_for_secrets(content))
         violations.extend(cls.verify_ast(content))
+        norm_name = os.path.basename((file_path or "").replace("\\", "/")).lower()
+        if norm_name.endswith(".sql"):
+            violations.extend(cls.validate_sql_safety(content))
+        elif norm_name in {"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}:
+            violations.extend(cls.validate_compose_security(content))
 
         stride_threats = cls.evaluate_stride_threats(file_path, content)
         for threat in stride_threats:
