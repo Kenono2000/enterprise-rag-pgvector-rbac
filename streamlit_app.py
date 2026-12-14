@@ -607,12 +607,10 @@ def _render_sign_in_page() -> None:
 
     if google_auth_required:
         st.markdown(
-            """
-            <div style="text-align:center;padding:2rem 0">
-                <h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>
-                <p style="color:gray">Secure biblical and spiritual knowledge guidance powered by Zero-Trust RBAC. Sign in with your Google account.</p>
-            </div>
-            """,
+            '<div style="text-align:center;padding:2rem 0">'
+            "<h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>"
+            '<p style="color:gray">Secure biblical and spiritual knowledge guidance powered by Zero-Trust RBAC. Sign in with your Google account.</p>'
+            "</div>",
             unsafe_allow_html=True,
         )
         st.divider()
@@ -649,17 +647,15 @@ def _render_sign_in_page() -> None:
     else:
         # Development / Permissive RBAC Simulator mode
         st.markdown(
-            """
-            <div style="text-align:center;padding:1.5rem 0">
-                <h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>
-                <span style="background-color:#ffeeba;color:#856404;padding:4px 10px;border-radius:12px;font-size:0.85rem;font-weight:600;">
-                    DEVELOPMENT ADVISORY SIMULATOR (REQUIRE_GOOGLE_AUTH=false)
-                </span>
-                <p style="color:gray;margin-top:0.5rem">
-                    Google OAuth is disabled for this environment. Select user ministry and application roles below to evaluate zero-trust spiritual knowledge advisory retrieval.
-                </p>
-            </div>
-            """,
+            '<div style="text-align:center;padding:1.5rem 0">'
+            "<h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>"
+            '<span style="background-color:#ffeeba;color:#856404;padding:4px 10px;border-radius:12px;font-size:0.85rem;font-weight:600;">'
+            "DEVELOPMENT ADVISORY SIMULATOR (REQUIRE_GOOGLE_AUTH=false)"
+            "</span>"
+            '<p style="color:gray;margin-top:0.5rem">'
+            "Google OAuth is disabled for this environment. Select user ministry and application roles below to evaluate zero-trust spiritual knowledge advisory retrieval."
+            "</p>"
+            "</div>",
             unsafe_allow_html=True,
         )
         st.divider()
