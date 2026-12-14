@@ -344,6 +344,29 @@ class MemoryFactRequest(BaseModel):
     source: str = Field(default="agent", description="Provenance label.")
 
 
+class MemoryCleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    older_than_days: int = Field(default=30, ge=1, le=3650, description="Delete shared chat messages older than this many days.")
+
+
+class MemorySummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    thread_id: str = Field(..., min_length=1, description="Thread whose conversation is being summarized.")
+    summary: str = Field(..., min_length=1, description="Rolling summary text.")
+    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read the summary (defaults to caller roles).")
+    message_count: Optional[int] = Field(default=None, ge=1, description="Number of raw messages the summary covers.")
+
+    @field_validator("thread_id")
+    @classmethod
+    def _validate_thread_id(cls, value: str) -> str:
+        violations = PolicyEngine.validate_safe_identifier(value, label="thread_id")
+        if violations:
+            raise ValueError("; ".join(violations))
+        return value
+
+
 # ---------------------------------------------------------------------------
 # Auth Dependency
 # ---------------------------------------------------------------------------
@@ -1412,6 +1435,63 @@ async def memory_list_threads(
     except Exception as exc:
         logger.warning("Shared memory thread list deferred: %s", exc)
         return {"count": 0, "threads": [], "error": str(exc)}
+
+
+@app.post("/api/v1/memory/cleanup", tags=["Shared Memory"])
+async def memory_cleanup_endpoint(
+    request: MemoryCleanupRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Purge expired shared chat messages older than ``older_than_days`` (engineer/admin only)."""
+    caller_roles = {r.lower() for r in user.roles}
+    if not caller_roles.intersection({"engineer", "admin"}):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Role 'engineer' or 'admin' required for memory cleanup.",
+        )
+    try:
+        deleted = await SharedMemoryStore.cleanup_expired_messages(request.older_than_days)
+        return {"deleted": deleted, "older_than_days": request.older_than_days}
+    except Exception as exc:
+        logger.warning("Shared memory cleanup deferred: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Shared memory unavailable: {exc}",
+        ) from exc
+
+
+@app.post("/api/v1/memory/summary", tags=["Shared Memory"])
+async def memory_store_summary_endpoint(
+    request: MemorySummaryRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Store a rolling summary of a shared chat thread as a durable agent memory fact."""
+    try:
+        summary_roles = (
+            sanitize_roles_for_query(request.allowed_roles)
+            if request.allowed_roles
+            else list(user.roles)
+        )
+        memory_id = await SharedMemoryStore.store_thread_summary(
+            thread_id=request.thread_id,
+            summary=request.summary,
+            allowed_roles=summary_roles,
+            message_count=request.message_count,
+        )
+        if not memory_id:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Failed to persist thread summary.",
+            )
+        return {"memory_id": memory_id, "thread_id": request.thread_id, "stored": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Shared memory summary store deferred: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Shared memory unavailable: {exc}",
+        ) from exc
 
 
 # ---------------------------------------------------------------------------

@@ -18,7 +18,6 @@ Covered:
 
 from __future__ import annotations
 
-from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -27,11 +26,8 @@ from pydantic import ValidationError
 from app.memory.store import (
     MEMORY_EMBEDDING_DIM,
     MemoryChatRequest,
-    MemoryChatResponse,
     MemoryFactRequest,
-    MemoryFactResponse,
     MemoryRecallRequest,
-    MemoryRecallResponse,
     SharedMemoryStore,
     _format_vector,
     _mock_embedding,
@@ -319,7 +315,6 @@ def test_module_top_level_exports_exist():
 import json
 import pytest
 from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock
 
 from app.main import app
 
@@ -449,5 +444,73 @@ async def test_agentic_memory_persistent_cross_session_context(mock_db):
     sql = str(mock_db.fetch.call_args.args[0])
     assert "allowed_roles ?| $2::text[]" in sql
     assert "<=>" in sql
+
+
+def test_rest_memory_cleanup_requires_engineer_or_admin():
+    """POST /api/v1/memory/cleanup must return 403 for non-engineer/admin roles."""
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="viewer-1", email="viewer@example.com", roles=["viewer"]
+    )
+    try:
+        client = TestClient(app)
+        resp = client.post("/api/v1/memory/cleanup", json={"older_than_days": 30})
+        assert resp.status_code == 403
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_rest_memory_cleanup_executes_for_engineer(monkeypatch):
+    """POST /api/v1/memory/cleanup delegates to SharedMemoryStore.cleanup_expired_messages."""
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="eng-1", email="eng@example.com", roles=["engineer"]
+    )
+    monkeypatch.setattr(
+        SharedMemoryStore,
+        "cleanup_expired_messages",
+        AsyncMock(return_value=7),
+    )
+    try:
+        client = TestClient(app)
+        resp = client.post("/api/v1/memory/cleanup", json={"older_than_days": 14})
+        assert resp.status_code == 200
+        assert resp.json() == {"deleted": 7, "older_than_days": 14}
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+
+
+def test_rest_memory_store_summary(monkeypatch):
+    """POST /api/v1/memory/summary delegates to SharedMemoryStore.store_thread_summary."""
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="eng-1", email="eng@example.com", roles=["engineer"]
+    )
+    monkeypatch.setattr(
+        SharedMemoryStore,
+        "store_thread_summary",
+        AsyncMock(return_value="mem-summary-123"),
+    )
+    try:
+        client = TestClient(app)
+        resp = client.post(
+            "/api/v1/memory/summary",
+            json={
+                "thread_id": "thread-abc-123",
+                "summary": "Key decisions on pgvector HNSW.",
+                "message_count": 12,
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "memory_id": "mem-summary-123",
+            "thread_id": "thread-abc-123",
+            "stored": True,
+        }
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
 
 
