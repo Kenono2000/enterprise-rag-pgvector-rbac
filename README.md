@@ -257,6 +257,38 @@ flowchart LR
 | **Defense-in-Depth Guardrails (`agent/guardrails.py`, `agent/quality_control.py`, `agent/prompts.json`)** | `PolicyEngine` and `ASTPolicyGate` block `exec`, `eval`, `__import__`, `compile`, `shell=True`, path traversals, bash `${var@P}`/command-substitution bypasses (`CVE-2026-149833`), public egress relay hosts (`httpbin.org`, `webhook.site`, `bit.ly` — Zenity Dec 2026), unpatched `orjson` imports (`DEP001`, `CVE-2026-120505`/`CVE-2026-120506`), SQL `COPY FROM PROGRAM` & exposed Compose DB bindings (`CVE-2026-150649`), delegated controller secret/skill/MCP escalation (`CVE-2026-150496`), and opaque inter-agent blobs (`ASI07`/`ASI10`), while `SupplyChainAuditGate` flags `orjson<=3.13.0` and compromised MCP packages (`zotero-mcp-server` `0.18.1`/`0.18.2` — `DEP002`) and `PromptInjectionSanitizer` quarantines hidden `display:none`/`data-testid="ai-context"` DOM smuggling (GitLab Dec 2026). System and CrewAI role prompts are externalized in `agent/prompts.json`. |
 | **Factory.ai Autonomy Maturity Model (AMM)** | Built-in `AutonomyMaturityEvaluator` scores the repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**. Run manually: `uv run python -c "import json; from pathlib import Path; from agent import AutonomyMaturityEvaluator; print(json.dumps(AutonomyMaturityEvaluator.evaluate_repository(Path('.')).model_dump(), indent=2))"`. In any new repo, run `uv run --project d:\src\quality-gate quality-gate --maturity .` (or `quality-gate --maturity .` if installed). |
 | **Shared Chat + Agent Memory (`app/memory/store.py`)** | Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`), and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 26 tests). |
+### 7.d Shared Chat and Agent Memory
+Shared memory turns individual chats and agent runs into reusable, role-scoped organizational knowledge without dumping entire chat histories into new context windows:
+- **Storage & Security Guards (`app/memory/store.py`)**: `create_thread` and `append_message` persist role-tagged (`allowed_roles` JSONB) threads after running `SecretScanner.redact_secrets` and `PromptInjectionSanitizer` (fencing untrusted text). `store_fact` upserts durable facts on `memory_key` with fail-closed RBAC, MINJA injection detection, and ASI06 DLP secret scanning. `store_thread_summary` stores rolling summaries for long threads, and `cleanup_expired_messages(older_than_days)` purges stale rows via `cleanup_expired_shared_messages($1)` backed by `idx_shared_messages_thread_cleanup`.
+- **Selective Semantic Recall**: `recall()` fans out to `recall_facts()` and `_recall_chat()`, running `sanitize_roles_for_query()` (fail-closed), `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?| roles` pre-filtering, and `halfvec(1536)` cosine similarity (`<=>`) capped at `top_k`.
+- **REST API & FastMCP Parity**: Full 6-method parity across `/api/v1/memory/*` (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`) in `app/main.py` and FastMCP `memory_*` tools in `app/mcp/gateway.py` (`cleanup` restricted to `engineer`/`admin`).
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart TB
+  subgraph S1 ["1. Store Shared Memory"]
+    direction TB
+    A["Caller: Chat UI / REST / FastMCP"] --> B{"Memory Type?"}
+    B -->|"Chat Message"| C["create_thread / append_message"]
+    B -->|"Agent Fact"| D["store_fact / store_thread_summary"]
+    C --> E["SecretScanner + PromptInjectionSanitizer"]
+    D --> F["RBAC + MINJA + DLP Guard"]
+    E --> G["Embed 1536-dim Vector"]
+    F --> G
+    G --> H[("PostgreSQL: shared_chat_threads / messages &amp; agent_memories")]
+  end
+  subgraph S2 ["2. Retrieve Shared Memory"]
+    direction TB
+    I["recall(query, user_roles, scope)"] --> J["sanitize_roles_for_query (fail-closed)"]
+    J --> K["_embed(query) + _configure_scan(RLS, ef_search)"]
+    K --> L["GIN Pre-Filter: allowed_roles ?| roles"]
+    L --> M["halfvec(1536) Cosine Similarity Search"]
+    M --> N["reset_rls_context + Tracer Telemetry"]
+    N --> O["Ranked Memories &amp; Chat Messages"]
+  end
+  H -.->|"RBAC-Scoped Recall"| L
+  style S1 fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
+  style S2 fill:#0f1623,stroke:#10b981,color:#e2e8f0
+```
 ### 7.b Verification and 2026 Safeguards Matrix
 > Note: `README.md` was refactored in commit `6cd3c24` from the legacy 6-section layout (`3.1 Threat Model`, `5. Verification and Test Suite`) to this 10-section structure; this matrix tracks the daily 2026 safeguard verification controls.
 
