@@ -596,6 +596,26 @@ class SupplyChainAuditGate:
             "Compromised PyPI MCP release (Dec 10, 2026 dropper); pin <=0.18.0 or remove.",
         ),
     }
+    _VULNERABLE_MAX_VERSIONS: Dict[str, Tuple[Tuple[int, ...], Tuple[int, ...], str, str]] = {
+        "genai-toolbox": (
+            (0, 26, 0),
+            (1, 14, 0),
+            "DEP003",
+            "Vulnerable `genai-toolbox` (0.26.0..1.14.0) allows unauthenticated privileged MCP tool execution (CVE-2026-115487); upgrade >=1.14.1 and enforce UseClientOAuth.",
+        ),
+        "langgraph-api": (
+            (0, 0, 0),
+            (0, 9, 999),
+            "DEP004",
+            "Vulnerable `langgraph-api` (<0.10.0) permits relative webhook auth bypass and incomplete assistant checks (CVE-2026-55235 / CVE-2026-55236); upgrade >=0.10.0.",
+        ),
+        "langgraph": (
+            (0, 0, 0),
+            (1, 2, 4),
+            "DEP005",
+            "Vulnerable `langgraph` (<=1.2.4) uses weak hashing in task result cache `_freeze` (CVE-2026-14742); upgrade >=1.2.5.",
+        ),
+    }
     _UV_BLOCK_RE = re.compile(
         r'\[\[package\]\]\s+name\s*=\s*"([^"]+)"\s+version\s*=\s*"([^"]+)"',
         re.MULTILINE,
@@ -655,6 +675,21 @@ class SupplyChainAuditGate:
                             gate="supply_chain_audit",
                             severity=Severity.BLOCKING,
                             message=f"Compromised package `{norm}=={ver}`: {reason}",
+                            file_path=file_path,
+                            line=line_no,
+                            remediation_hint=reason,
+                        )
+                    )
+            elif norm in cls._VULNERABLE_MAX_VERSIONS and ver:
+                min_v, max_v, dep_rule, reason = cls._VULNERABLE_MAX_VERSIONS[norm]
+                parsed_v = cls._parse_version(ver)
+                if parsed_v and min_v <= parsed_v <= max_v:
+                    findings.append(
+                        QualityFinding(
+                            rule_id=dep_rule,
+                            gate="supply_chain_audit",
+                            severity=Severity.BLOCKING,
+                            message=f"Vulnerable package `{norm}=={ver}`: {reason}",
                             file_path=file_path,
                             line=line_no,
                             remediation_hint=reason,

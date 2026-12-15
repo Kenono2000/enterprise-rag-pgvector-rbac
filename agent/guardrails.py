@@ -15,7 +15,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Type
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict
 
@@ -359,8 +359,10 @@ class PolicyEngine:
         if not cmd:
             violations.append("Empty MCP stdio command is not allowed.")
             return violations
-        if any(ch in cmd for ch in ("\x00", ";", "&", "|", "`", "$", "\r", "\n")):
-            violations.append(f"Blocked unsafe shell metacharacters in MCP stdio command: {cmd!r}.")
+        if any(ch in cmd for ch in ("\x00", "\t", "\v", "\f", ";", "&", "|", "`", "$", "\r", "\n")):
+            violations.append(f"Blocked unsafe shell/tab metacharacters in MCP stdio command: {cmd!r} (CVE-2026-149027).")
+        if "%25" in cmd.lower() or "mcp/install" in cmd.lower():
+            violations.append(f"Blocked double-encoded or deeplink-smuggled MCP stdio command: {cmd!r} (CVE-2026-149027).")
         exe_name = os.path.basename(cmd.replace("\\", "/")).lower()
         if exe_name in cls._STDIO_SHELL_EXECUTABLES:
             violations.append(
@@ -372,8 +374,11 @@ class PolicyEngine:
                 violations.append(f"Blocked unallowlisted MCP stdio executable '{exe_name}'.")
         for arg in args or ():
             raw_arg = str(arg or "")
-            if "\x00" in raw_arg or cls.validate_shell_command(raw_arg):
-                violations.append(f"Blocked unsafe shell expression in MCP stdio arg: {raw_arg!r} (CVE-2026-105697).")
+            if "\x00" in raw_arg or any(ch in raw_arg for ch in ("\t", "\v", "\f")) or cls.validate_shell_command(raw_arg):
+                violations.append(f"Blocked unsafe shell or tab-padded expression in MCP stdio arg: {raw_arg!r} (CVE-2026-105697 / CVE-2026-149027).")
+                break
+            if "%25" in raw_arg.lower():
+                violations.append(f"Blocked double-URL-encoded MCP stdio arg: {raw_arg!r} (CVE-2026-149027).")
                 break
             if raw_arg.strip().lower() in cls._STDIO_INLINE_EVAL_FLAGS and exe_name in {
                 "python", "python3", "python.exe", "node", "nodejs", "node.exe", "perl", "ruby",
@@ -542,6 +547,76 @@ class PolicyEngine:
                 "Blocked opaque unframed encoded blob in inter-agent handoff; messages must remain human-auditable (ASI07)."
             )
         return violations
+
+    @classmethod
+    def validate_mcp_install_uri(cls, uri: str) -> List[str]:
+        """
+        Block UI-misrepresentation MCP install deeplinks (`cursor://`, `vscode://`, `mcp/install`)
+        using tab padding, control characters, or double-URL-encoded nested URIs (CVE-2026-149027 / CWE-451).
+        """
+        raw = str(uri or "")
+        violations: List[str] = []
+        if not raw.strip():
+            return ["Empty MCP install URI is not allowed."]
+        lower_raw = raw.lower()
+        if any(ch in raw for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")) or "%09" in lower_raw:
+            violations.append("Blocked tab/control-character UI padding in MCP install URI (CVE-2026-149027).")
+        if "%25" in lower_raw:
+            violations.append("Blocked double-URL-encoded payload in MCP install URI (CVE-2026-149027).")
+        decoded_once = unquote(raw)
+        if any(ch in decoded_once for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")):
+            violations.append("Blocked URL-encoded tab/control padding in MCP install URI (CVE-2026-149027).")
+        # Detect nested deeplinks/schemes inside query parameters (e.g., cursor://...mcp/install?...cursor://...)
+        parsed = urlsplit(raw)
+        if parsed.query and re.search(r"(?:cursor|vscode|vscode-insiders|mcp)://|mcp/install", unquote(parsed.query), re.IGNORECASE):
+            violations.append("Blocked nested deeplink URI inside MCP install query (CVE-2026-149027).")
+        return violations
+
+    @classmethod
+    def validate_webhook_target(
+        cls,
+        target_url: str,
+        *,
+        allowed_hosts: Optional[Sequence[str]] = None,
+    ) -> List[str]:
+        """
+        Enforce absolute HTTPS webhook targets to prevent relative loopback auth bypasses
+        (CVE-2026-55235 in langgraph-api < 0.10.0) and SSRF.
+        """
+        raw = str(target_url or "").strip()
+        if not raw:
+            return ["Empty webhook target URL is not allowed (CVE-2026-55235)."]
+        if raw.startswith("/") or raw.startswith("\\"):
+            return [f"Blocked relative/loopback webhook target '{raw}' (CVE-2026-55235)."]
+        parsed = urlsplit(raw)
+        if parsed.scheme.lower() != "https" or not parsed.netloc:
+            return [f"Webhook target must be an absolute https:// URL (got '{raw}', CVE-2026-55235)."]
+        violations = cls.verify_safe_url_and_traversal(raw)
+        host = (parsed.hostname or "").strip().lower()
+        if allowed_hosts is not None:
+            norm_allow = {h.strip().lower() for h in allowed_hosts if h and h.strip()}
+            if host not in norm_allow and not any(host.endswith(f".{a}") for a in norm_allow):
+                violations.append(f"Webhook target host '{host}' is not in allowed_hosts.")
+        return violations
+
+    @classmethod
+    def filter_tools_for_phase(
+        cls,
+        tools: Sequence[str],
+        *,
+        phase: str = "execute",
+        tainted: bool = False,
+        read_only_tools: Optional[Sequence[str]] = None,
+    ) -> List[str]:
+        """
+        Capability-Based Access Control (CBAC): during untrusted ingestion or when context
+        is tainted, expose only read-only tools to prevent Lethal Trifecta tool hijacking.
+        """
+        norm_phase = (phase or "execute").strip().lower()
+        if not tainted and norm_phase not in {"ingest", "untrusted_read", "retrieval"}:
+            return list(tools)
+        ro_set = {t.strip() for t in (read_only_tools or ()) if t and t.strip()}
+        return [t for t in tools if t in ro_set]
 
     @classmethod
     def build_agbom(

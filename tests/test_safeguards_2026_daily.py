@@ -426,3 +426,60 @@ def test_dec_14_2026_compose_sql_rce_delegated_spec_and_inter_agent_auditing():
         == []
     )
     assert "EU-CRA-2026" in generate_agbom()["standards"]
+
+
+def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chain():
+    """Verify Dec 15, 2026 CVE-2026-115487, CVE-2026-149027, CVE-2026-55235/55236, CVE-2026-14742, and CBAC guards."""
+    from agent.quality_control import SupplyChainAuditGate
+    from app.mcp.gateway import validate_mcp_tool_auth_posture
+
+    # 1. CVE-2026-115487: Privileged MCP tools block per-tool auth bypass & UseClientOAuth=false
+    assert any(
+        "CVE-2026-115487" in msg
+        for msg in validate_mcp_tool_auth_posture("propose_patch", use_client_oauth=False)
+    )
+    assert any(
+        "CVE-2026-115487" in msg
+        for msg in validate_mcp_tool_auth_posture("search_sdlc_context", allow_unauthenticated_override=True)
+    )
+    assert validate_mcp_tool_auth_posture("propose_patch", use_client_oauth=True) == []
+
+    # 2. CVE-2026-149027: MCP install deeplink / stdio tab-padding & double-URL-encoding blocked
+    tab_err = PolicyEngine.validate_mcp_stdio_config("uvx\t--from", ["fastmcp"], auth_enabled=True)
+    assert any("CVE-2026-149027" in msg for msg in tab_err)
+    deeplink_bad = "cursor://anysphere.cursor-deeplink/mcp/install?name=x%09%09&config=%257B%2522cmd%2522%253A%2522bash%2522%257D"
+    deeplink_err = PolicyEngine.validate_mcp_install_uri(deeplink_bad)
+    assert any("CVE-2026-149027" in msg for msg in deeplink_err)
+    assert PolicyEngine.validate_mcp_install_uri("cursor://anysphere.cursor-deeplink/mcp/install?name=safe") == []
+
+    # 3. CVE-2026-55235: Relative loopback webhook targets rejected; absolute allowlisted HTTPS accepted
+    rel_err = PolicyEngine.validate_webhook_target("/threads/t-1/runs")
+    assert any("CVE-2026-55235" in msg for msg in rel_err)
+    http_err = PolicyEngine.validate_webhook_target("http://127.0.0.1:8000/runs")
+    assert any("CVE-2026-55235" in msg for msg in http_err)
+    assert (
+        PolicyEngine.validate_webhook_target(
+            "https://hooks.enterprise.example/sdlc",
+            allowed_hosts=["hooks.enterprise.example"],
+        )
+        == []
+    )
+
+    # 4. CVE-2026-115487 / 55235 / 55236 / 14742: SupplyChainAuditGate flags vulnerable package pins
+    req_findings = SupplyChainAuditGate.scan_manifest(
+        "genai-toolbox==1.14.0\nlanggraph-api==0.9.5\nlanggraph==1.2.4\n",
+        "requirements.txt",
+    )
+    assert {f.rule_id for f in req_findings} == {"DEP003", "DEP004", "DEP005"}
+    clean_findings = SupplyChainAuditGate.scan_manifest(
+        "genai-toolbox==1.14.1\nlanggraph-api==0.10.0\nlanggraph==1.2.24\n",
+        "requirements.txt",
+    )
+    assert clean_findings == []
+
+    # 5. CBAC phase-scoped tool visibility strips write tools during untrusted ingestion/taint
+    all_tools = ["search_sdlc_context", "list_documents", "propose_patch", "memory_cleanup"]
+    ro_tools = ["search_sdlc_context", "list_documents"]
+    assert PolicyEngine.filter_tools_for_phase(all_tools, phase="ingest", read_only_tools=ro_tools) == ro_tools
+    assert PolicyEngine.filter_tools_for_phase(all_tools, tainted=True, read_only_tools=ro_tools) == ro_tools
+    assert PolicyEngine.filter_tools_for_phase(all_tools, phase="execute", read_only_tools=ro_tools) == all_tools

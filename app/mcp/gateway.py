@@ -541,6 +541,36 @@ def validate_mcp_auth_bind_posture(
         )
 
 
+def validate_mcp_tool_auth_posture(
+    tool_name: str,
+    *,
+    use_client_oauth: bool = True,
+    allow_unauthenticated_override: bool = False,
+    required_roles: Optional[List[str]] = None,
+) -> List[str]:
+    """
+    Fail-closed guard against per-tool auth overrides or disabled client OAuth on
+    privileged/non-read-only MCP tools (CVE-2026-115487 in genai-toolbox 0.26.0..1.14.0).
+    """
+    violations: List[str] = []
+    if allow_unauthenticated_override:
+        violations.append(
+            f"Blocked unauthenticated tool override on MCP tool '{tool_name}' (CVE-2026-115487)."
+        )
+    ann = TOOL_ANNOTATIONS.get(tool_name, {})
+    effective_roles = required_roles if required_roles is not None else TOOL_REQUIRED_ROLES.get(tool_name, [])
+    is_privileged = (
+        ann.get("readOnlyHint") is False
+        or ann.get("destructiveHint") is True
+        or any(r in {"admin", "engineer"} for r in (effective_roles or []))
+    )
+    if not use_client_oauth and is_privileged:
+        violations.append(
+            f"Blocked UseClientOAuth=false on privileged MCP tool '{tool_name}' (CVE-2026-115487)."
+        )
+    return violations
+
+
 def _resolve_tool_roles(
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,
@@ -2093,7 +2123,9 @@ async def incident_investigate(
     from incident_agent import Incident, IncidentInvestigator, IncidentSeverity, RunBudgets
 
     t_start = time.perf_counter()
-    roles = _resolve_caller_roles(auth_token)
+    roles, auth_err = _resolve_tool_roles(auth_token)
+    if auth_err:
+        return f"⛔ {auth_err}"
     allowed_acl, acl_err = check_tool_permission("incident_investigate", roles)
     if not allowed_acl:
         return f"⛔ {acl_err}"
@@ -2132,7 +2164,9 @@ async def incident_webhook(
     from incident_agent import handle_alert_webhook
 
     t_start = time.perf_counter()
-    roles = _resolve_caller_roles(auth_token)
+    roles, auth_err = _resolve_tool_roles(auth_token)
+    if auth_err:
+        return f"⛔ {auth_err}"
     allowed_acl, acl_err = check_tool_permission("incident_webhook", roles)
     if not allowed_acl:
         return f"⛔ {acl_err}"
@@ -2160,7 +2194,9 @@ async def incident_eval(
     from incident_agent import ReplayEvaluator
 
     t_start = time.perf_counter()
-    roles = _resolve_caller_roles(auth_token)
+    roles, auth_err = _resolve_tool_roles(auth_token)
+    if auth_err:
+        return f"⛔ {auth_err}"
     allowed_acl, acl_err = check_tool_permission("incident_eval", roles)
     if not allowed_acl:
         return f"⛔ {acl_err}"
