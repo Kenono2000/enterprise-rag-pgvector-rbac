@@ -32,7 +32,7 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
 | `tests/test_governance_guard.py` | Unit tests covering groundedness, PII redaction, prompt-injection quarantine, content moderation, and AI provenance headers. |
 | **Dynamic Context & Domain Control** | Supports `domain` (`healthcare`, `legal`, `financial`) disclaimers, `redact_pii()`, `sanitize_untrusted_chunk()`, `verify_groundedness()`, and `provenance_headers()` (`X-AI-Generated`, `X-AI-Model`), integrable with [`quality-gate`](../quality-gate/README.md#7-non-programming-ai-governance-and-runtime-context-switching)'s [`GovernancePipeline`](../quality-gate/README.md#7-non-programming-ai-governance-and-runtime-context-switching) across API, UI (`streamlit_app.py` sidebar `Quality Gate Context` selector), and MCP layers. |
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph Identity ["Identity and Auth"]
         direction TB
@@ -99,7 +99,7 @@ flowchart LR
 | **How AI-Assisted Code Is Governed** | Where coding agents accelerated boilerplate, tests, or helper functions, every change is pinned by `tests/test_architectural_invariants.py` (196 tests, `pytest -W error`), `tests/test_role_sanitization_contract.py` (24 cross-engine tests), and `quality-gate` secret/AST checks—so an agent cannot silently weaken RBAC or introduce unsafe calls. |
 ## 3. In-Database RBAC & Vector Storage (`master.sql`, `app/db/`)
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph PostFilter ["Standard Post-Filtering"]
         direction TB
@@ -140,7 +140,7 @@ LIMIT $3;
 | **Future: Neighboring-Chunk Expansion & Partitioning** | Fetch `chunk_index ± 1` around matched chunks for richer LLM context; partition `document_chunks` by tenant/role and bind `$1::halfvec(1536)` directly as scale grows. |
 ## 4. 5-Minute Quickstart & Runtime Stack
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph DevBootstrap ["1. Bootstrap and Verify"]
         direction TB
@@ -202,7 +202,7 @@ sequenceDiagram
 | **F5 Reload Resilience & SOC-2 Bounds** | Compresses (`zlib`) and HMAC-signs session tokens into the `enterprise_rag_session` cookie, rehydrating `st.session_state` on browser refresh while enforcing a **15-minute idle timeout** and **12-hour hard ceiling** across Google, Azure AD, Okta, Cognito, and Keycloak JWKS. |
 ## 6. Ingestion Pipeline and Hybrid RAG Quality (`scripts/ingest.py`, `libs/`)
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph Stage1 ["1. SHA-256 Intake"]
         direction TB
@@ -234,7 +234,7 @@ flowchart LR
 | **Offline RAG Triad Evaluator (`app/rag/evaluator.py`)** | Deterministic evaluator scoring **Context Relevance** (70% query-term coverage + 30% vector similarity), **Faithfulness** (1.5× weight; traceable citations), and **Answer Relevance** (`PASS >= 0.70`, `WARNING >= 0.45`, else `FAIL`), emitting `rag_triad_evaluation` spans to `ObservabilityManager`. |
 ## 7. Gateways, Observability & Autonomous SDLC (`app/`, `agent/`)
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph Intake ["1. Webhook and Recall"]
         direction TB
@@ -278,7 +278,7 @@ flowchart LR
 | **Store** | `create_thread`, `append_message`, `store_fact`, `store_thread_summary`, and `cleanup_expired_messages()` persist role-tagged (`allowed_roles` JSONB) threads/facts with `SecretScanner`, `PromptInjectionSanitizer`, MINJA, and ASI06 DLP guards. |
 | **Recall & Parity** | `recall()` runs fail-closed `sanitize_roles_for_query()`, `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?| roles` pre-filtering, and `halfvec(1536)` cosine search; 6-method parity across `/api/v1/memory/*` (`app/main.py`) and FastMCP `memory_*` tools (`app/mcp/gateway.py`). |
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart TB
   subgraph S1 ["1. Store Shared Memory"]
     direction TB
@@ -317,60 +317,17 @@ flowchart TB
 | 6 | **MCP Stdio/CSRF, OAuth Discovery & LangChain Deser (`CVE-2026-90898`, `105697`, `148796`, `115563`, `34070`, `44843`)** | `validate_mcp_stdio_registration()`, `validate_mcp_origin()` (`Sec-Fetch-Site`/form CSRF), `validate_oauth_server_metadata()`, `ASTPolicyGate` (`AST011`) | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_13_2026` | Unauth/shell stdio, cross-site/form CSRF, cross-origin OAuth endpoints, and `load_prompt`/`allowed_objects='all'` blocked |
 | 7 | **Compose/SQL RCE, Delegated Identity Escalation, Opaque Handoffs & EU CRA (`CVE-2026-150649`, `150496`, `ASI07`/`ASI10`, `EU-CRA-2026`)** | `docker-compose.yml` (`127.0.0.1:5432:5432`), `validate_sql_safety()`, `validate_compose_security()`, `validate_delegated_agent_spec()`, `validate_inter_agent_message()`, `generate_agbom()` | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_14_2026` | `COPY FROM PROGRAM`, wildcard Compose DB/hardcoded pass, non-admin secret/unpinned skill/MCP refs, opaque handoffs, and unallowlisted peers blocked; `EU-CRA-2026` in AgBOM |
 
-#### 7.d Implementation Details & Code Examples (SDLC, CrewAI, Guardrails, FastMCP Mount)
-#### 7.e Autonomous SDLC Workflow (`autonomous_pr_review`)
-```python
-async def run_autonomous_sdlc(workflow: LangGraphSDLCWorkflow, payload: dict) -> dict:
-    """Run SDLC workflow in autonomous mode without HITL interruption."""
-    try:
-        result = await asyncio.wait_for(
-            workflow.run(payload),
-            timeout=60.0,  # Configurable via SDLC_WEBHOOK_TIMEOUT_SECONDS
-        )
-        return {
-            "status": result.get("status", "completed"),
-            "issue_id": result.get("issue_id"),
-            "branch": result.get("branch"),
-            "pushed": result.get("pushed", False),
-            "pull_request_url": result.get("pull_request_url"),
-            "policy_applied": "autonomous_pr_review",
-            "approval_card": None,
-            "triage_summary": result.get("triage_summary"),
-            "judge_verdict": result.get("judge_verdict"),
-        }
-    except asyncio.TimeoutError:
-        return {"status": "timeout", "policy": "autonomous_pr_review", "approval_card": None}
-    except Exception as e:
-        return {"status": "error", "message": str(e), "policy": "autonomous_pr_review", "approval_card": None}
-```
-#### 7.f CrewAI Multi-Tier Orchestrator & AST/Grounding Guardrails
-```python
-ARCHITECT = CrewAgentSpec(name="arch-synthesizer", role="Principal Architect", model_tier="inherit")
-AUDITOR = CrewAgentSpec(name="cross-model-judge", role="AST Security Judge", model_tier="pro")
-TRIAGER = CrewAgentSpec(name="test-triager", role="Pytest Diagnostician", model_tier="flash")
-class PolicyEngine:
-    @classmethod
-    def verify_ast(cls, code: str) -> List[str]:
-        tree = ast.parse(code)
-        return [
-            f"Blocked: {n.func.id}()"
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Name)
-            and n.func.id in ("exec", "eval", "__import__", "compile")
-        ]
-class GroundingGuardrail:
-    @classmethod
-    def verify_grounding(cls, answer: str) -> bool:
-        return bool(re.search(r"\[Doc:\s*[^,]+,\s*Chunk\s*\d+\]", answer))
-```
-#### 7.g FastAPI Co-Hosted FastMCP Mount & Compatibility Notes
-| Topic | Details |
-| :--- | :--- |
-| **Starlette Registration Order (`app/main.py`)** | In local co-hosted dev mode, `mcp.http_app(path="/mcp")` is mounted at `"/"` **after all REST routes** (so catch-all mounting does not shadow `/api/v1/*`), and the parent `lifespan` enters `mcp_http_app.router.lifespan_context` so FastMCP's `StreamableHTTPSessionManager` task group initializes cleanly (pinned by `tests/test_mcp_auth.py::TestFastMcpHttpMount`). Production deployments install `requirements-gateway.txt` independently so CrewAI stays decoupled from FastMCP. |
-| **Checkpointer Naming Note** | `PostgresSaver` / `BadgerSaver` / `BadgerLSMCheckpointSaver` in `agent/workflow.py` are compatibility aliases for `PostgresCheckpointSaver` (`sdlc_workflow_checkpoints`); Badger LSM is used specifically for Jaeger OTel storage. |
-| **Scheduled Refinement** | A daily 5:00 AM `America/Chicago` DSH task (`schedule-94bcc368-a7fc-463d-9227-2a210f436b25`) runs architectural audits, `pytest -W error`, and README sync checks. |
-#### 7.h Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
+#### 7.d SDLC Implementation Details - LangChain, LangGraph, CrewAI, Hermes, Guardrails, and FastMCP
+The autonomous SDLC and agentic pipeline combines six layers—with zero mid-workflow HITL pause gates (`autonomous_pr_review`), fail-closed AST/supply-chain guardrails, and RBAC-scoped MCP access:
+| Component | Architecture, Execution & Security Details | Key Modules |
+| :--- | :--- | :--- |
+| **LangChain** | Prompt templates, structured output parsing, and safe tool/chain abstractions; `AST011` blocks unsafe `load_prompt` and `allowed_objects='all'` deserialization | `agent/guardrails.py`, `app/rag/` |
+| **LangGraph** | Stateful `LangGraphSDLCWorkflow` with Postgres checkpointing; `run_autonomous_sdlc()` executes under `asyncio.wait_for(..., timeout=60.0)` (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) with `policy_applied="autonomous_pr_review"` and `approval_card=None` | `agent/sdlc_workflow.py` |
+| **CrewAI** | Multi-tier orchestrator routing work across `arch-synthesizer` (`inherit`, Principal Architect), `cross-model-judge` (`pro`, AST Security Judge), and `test-triager` (`flash`, Pytest Diagnostician) | `agent/crew.py` |
+| **Hermes** | Hardened OAuth 2.0 PKCE state verification, timing-safe token/state comparison, and HMAC-signed session/cookie handling for delegated agent auth | `app/auth/`, `agent/security.py` |
+| **Guardrails** | `PolicyEngine` enforces AST call blocking (`exec`, `eval`, `__import__`, `compile`), `AST001`–`AST011`, `DEP001`–`DEP002`, shell/SQL/compose gates; `GroundingGuardrail` enforces `[Doc: ..., Chunk ...]` citation format | `agent/quality_control.py`, `agent/guardrails.py` |
+| **FastMCP** | Co-hosted `/mcp` StreamableHTTP gateway exposing RBAC-scoped RAG & Shared Memory tools with `aud`/origin (`Sec-Fetch-Site`) validation | `app/mcp/gateway.py`, `app/main.py` |
+#### 7.e Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
 | Component / Layer | What It Measures | Scoring & Behavior |
 | :--- | :--- | :--- |
 | **Context Relevance (`app/rag/evaluator.py`)** | Retrieved chunk quality vs. query | `0.70 * query_term_coverage + 0.30 * avg_chunk_similarity` (0.0–1.0). |
@@ -393,7 +350,7 @@ class GroundingGuardrail:
 
 ## 8. Multi-Cloud Strategy & Runbook
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph Router ["1. Backend Toggle"]
         direction TB
@@ -427,9 +384,9 @@ flowchart LR
 | **SRE Incident Runbook** | Switch `RETRIEVAL_BACKEND` in `.env` (`pgvector \| azure \| gcp \| databricks`) for zero-downtime failover; restart the auth worker on JWKS key rotation to flush `JWKSClient`; verify `idx_documents_allowed_roles_gin` uses `jsonb_ops` (`Bitmap Index Scan` in `EXPLAIN`) if filtered query latency spikes. |
 
 ## 9. Incident Investigator Agent (7-Step Agentic Roadmap)
-Implemented in `incident_agent/` and verified by `tests/test_incident_investigator.py` (53 hermetic tests) plus a 30-case replay suite (`1.000` pass rate across tool selection, argument validity, root-cause accuracy, and bounded trajectory).
+Implemented in `incident_agent/` and exposed with full REST API & FastMCP parity (`/api/v1/incidents/investigate` ↔ `incident_investigate`, `/api/v1/incidents/webhook` ↔ `incident_webhook`, `/api/v1/incidents/eval` ↔ `incident_eval`), verified by `tests/test_incident_investigator.py` (53 hermetic tests) plus a 30-case replay suite (`1.000` pass rate across tool selection, argument validity, root-cause accuracy, and bounded trajectory).
 ```mermaid
-%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph S1 ["1. Workflow"]
         direction TB

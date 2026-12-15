@@ -170,13 +170,22 @@ def handle_alert_webhook(
     if not verify_webhook_signature(body, signature, secret):
         return {"status": "rejected", "reason": "invalid webhook signature"}
 
+    severity_map = {
+        "critical": "P1",
+        "high": "P2",
+        "medium": "P3",
+        "low": "P4",
+    }
+    raw_severity = payload["severity"]
+    severity = severity_map.get(str(raw_severity).lower(), raw_severity)
+
     incident = Incident(
         incident_id=payload["incident_id"],
         service=payload["service"],
         title=payload["title"],
-        severity=payload["severity"],
+        severity=severity,
         alert_fired_at=payload["alert_fired_at"],
-        summary=payload["summary"],
+        summary=payload.get("summary") or payload["symptom"],
         runbook_hint=payload.get("runbook_hint"),
     )
     return {

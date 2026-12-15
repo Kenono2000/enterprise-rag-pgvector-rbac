@@ -1495,6 +1495,123 @@ async def memory_store_summary_endpoint(
 
 
 # ---------------------------------------------------------------------------
+# Incident Investigator Agent Endpoints (API / MCP Parity)
+# ---------------------------------------------------------------------------
+
+
+class IncidentInvestigateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    incident_id: str = Field(..., min_length=1, max_length=128)
+    title: str = Field(..., min_length=1, max_length=512)
+    service: str = Field(..., min_length=1, max_length=128)
+    severity: str = Field(default="high", pattern="^(low|medium|high|critical)$")
+    alert_fired_at: str = Field(..., min_length=1, max_length=64)
+    symptom: str = Field(..., min_length=1, max_length=2000)
+    use_orchestrator: bool = Field(default=True)
+    max_steps: int = Field(default=12, ge=1, le=20)
+
+
+class IncidentEvalRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    use_orchestrator: bool = Field(default=True)
+    runs_per_case: int = Field(default=1, ge=1, le=5)
+
+
+@app.post("/api/v1/incidents/investigate", tags=["Incident Investigator"])
+async def incident_investigate_endpoint(
+    request: IncidentInvestigateRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Run the guarded Incident Investigator Agent on a structured alert."""
+    from datetime import datetime
+
+    from incident_agent import (
+        Incident,
+        IncidentInvestigator,
+        IncidentSeverity,
+        InvestigationGuardrails,
+        RunBudgets,
+    )
+
+    allowed = {"engineer", "admin"}
+    if not any(r in allowed for r in user.roles):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident investigation")
+    try:
+        fired_at = datetime.fromisoformat(request.alert_fired_at.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid alert_fired_at: {exc}") from exc
+
+    severity_map = {
+        "critical": IncidentSeverity.P1,
+        "high": IncidentSeverity.P2,
+        "medium": IncidentSeverity.P3,
+        "low": IncidentSeverity.P4,
+    }
+    incident = Incident(
+        incident_id=request.incident_id,
+        title=request.title,
+        service=request.service,
+        severity=severity_map[request.severity],
+        alert_fired_at=fired_at,
+        summary=request.symptom,
+    )
+    investigator = IncidentInvestigator(
+        guardrails=InvestigationGuardrails(budgets=RunBudgets(max_steps=request.max_steps)),
+        use_orchestrator=request.use_orchestrator,
+    )
+    return await investigator.investigate(incident)
+
+
+@app.post("/api/v1/incidents/webhook", tags=["Incident Investigator"])
+async def incident_webhook_endpoint(
+    request: Request,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """HMAC-SHA256-verified alert webhook entry point for Incident Investigator Agent."""
+    from incident_agent import handle_alert_webhook
+
+    allowed = {"engineer", "admin"}
+    if not any(r in allowed for r in user.roles):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident webhook")
+    body = await request.body()
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid JSON payload: {exc}",
+        ) from exc
+    signature = request.headers.get("X-Signature") or request.headers.get("X-Hub-Signature-256")
+    secret = os.getenv("INCIDENT_WEBHOOK_SECRET", "dev-incident-secret")
+    result = handle_alert_webhook(
+        body=body, signature=signature, secret=secret, payload=payload
+    )
+    if result.get("status") == "rejected":
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=result.get("reason", "Invalid signature"))
+    return result
+
+
+@app.post("/api/v1/incidents/eval", tags=["Incident Investigator"])
+async def incident_eval_endpoint(
+    request: IncidentEvalRequest,
+    user: UserIdentity = Depends(get_current_user),
+):
+    """Run the 30-case Incident Investigator replay evaluation scoreboard."""
+    from dataclasses import asdict, is_dataclass
+
+    from incident_agent import ReplayEvaluator
+
+    allowed = {"engineer", "compliance_auditor", "admin", "executive"}
+    if not any(r in allowed for r in user.roles):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident eval")
+    evaluator = ReplayEvaluator(runs=request.runs_per_case)
+    scoreboard = await evaluator.run_suite()
+    return asdict(scoreboard) if is_dataclass(scoreboard) else vars(scoreboard)
+
+
+# ---------------------------------------------------------------------------
 # Autonomous SDLC GitHub Webhook Endpoint (Policy: autonomous_pr_review)
 # ---------------------------------------------------------------------------
 
