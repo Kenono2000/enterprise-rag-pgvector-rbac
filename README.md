@@ -24,6 +24,7 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
   - [9.a 7-Step Roadmap Table & CLI Commands](#9a-7-step-roadmap-table--cli-commands)
 - [10. Interview Q&A](#10-interview-qa-quick-reference)
   - [10.a 15 Architectural & Security Q&A Items](#10a-15-architectural--security-qa-items)
+  - [10.b API and MCP HTTP Error Status Codes](#10b-api-and-mcp-http-error-status-codes)
 ## 1. Architecture & AI Governance Cheat Sheet
 ### 1.a AI Governance and Safety Guardrails
 | Component / Control | Details |
@@ -459,3 +460,18 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 | 13 | **Why run quality gates in diff-only mode on PRs?** | Full-repo scans would block every PR on older issues; diff-only enforces standards on new changes while legacy debt is paid down separately. |
 | 14 | **How do you avoid false positives on secret scanning without weakening security?** | Require explicit inline suppression on the specific line to preserve a code-review audit trail rather than using blanket ignores, and output SARIF for native GitHub Code Scanning line-level tracking. |
 | 15 | **What is the security risk of letting an AI agent run its own quality gate, and what does the attestation prove?** | An agent might add inline suppressions to hide findings (mitigated by flagging new suppressions in diffs). The attestation JSON hashes the exact files checked along with the result and timestamp so reviewers can verify the gate ran on the merged content. |
+### 10.b API and MCP HTTP Error Status Codes
+| Layer | Status | Trigger / Meaning | Source |
+| :--- | :--- | :--- | :--- |
+| **API** | `400` | Malformed `X-User-Roles` / empty roles, invalid `mode` or `thinking_budget`, invalid document/chat params, or invalid SDLC approval input | `app/main.py`, `app/api/rag.py` |
+| **API** | `401` | Missing/invalid Google ID token (`get_current_user`), invalid GitHub webhook signature (`/webhooks/github`), or invalid incident webhook signature | `app/main.py`, `app/api/rag.py` |
+| **API** | `403` | Insufficient RBAC role for document ingest/delete, token limit updates, shared memory fact/cleanup, or incident endpoints | `app/main.py` |
+| **API** | `404` | Document not found on `DELETE /api/v1/documents/{document_id}` or unknown route | `app/main.py` |
+| **API** | `422` | Pydantic schema validation failure (`extra="forbid"`), invalid `alert_fired_at` timestamp, or invalid incident webhook payload | `app/main.py` |
+| **API** | `429` | Prompt-injection, token-budget, or rate-limit circuit breaker triggered on `/api/v1/query`, `/api/v1/query/stream`, or `app/api/rag.py` | `app/main.py`, `app/api/rag.py` |
+| **API** | `500` | Unhandled database error on `GET /api/v1/documents` or unexpected SDLC approval failure | `app/main.py` |
+| **API** | `503` | Database connectivity failure on `/readyz` or shared-memory persistence/DB failures (`/api/v1/memory/*`) | `app/main.py` |
+| **MCP** | `400` / `406` | Malformed JSON-RPC payload or missing `Accept` headers on `/mcp` | `FastMCP` / Starlette |
+| **MCP** | `403` | Origin validation failure in `/mcp` middleware or MCP session principal mismatch (`CVE-2026-52869` guard) | `app/main.py`, `app/mcp/gateway.py` |
+| **MCP** | `404` / `405` | Unknown `/mcp/*` route (`404`) or unsupported HTTP method (`405`) | `FastMCP` / Starlette |
+| **MCP** | `429` | MCP session/token rate-limit guard triggered | `app/mcp/gateway.py` |

@@ -224,3 +224,4 @@ tmp*
 sample*
 spec*
 test*.md
+service-account.json
