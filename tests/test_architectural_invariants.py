@@ -178,7 +178,7 @@ async def test_list_documents_binds_roles_as_text_array_parameter():
 
 def test_schema_sql_declares_jsonb_ops_gin_index():
     """The GIN index must use the default jsonb_ops class so ?| is index-served."""
-    schema = (REPO_ROOT / "schema.sql").read_text(encoding="utf-8")
+    schema = (REPO_ROOT / "migration" / "schema.sql").read_text(encoding="utf-8")
     gin_index_lines = [
         line.strip()
         for line in schema.splitlines()
@@ -425,7 +425,18 @@ def test_get_pool_requires_running_loop():
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _clear_dependency_overrides():
+    yield
+    app.dependency_overrides.clear()
+
+
 def _client() -> TestClient:
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="test-user", roles=["engineer"]
+    )
     return TestClient(app)
 
 

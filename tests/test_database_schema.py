@@ -16,18 +16,18 @@ from app.db.manager import DatabaseManager
 
 def test_schema_sql_contains_normalized_tables_and_indexes():
     """Verify schema.sql specifies normalized tables, HNSW vector index, GIN role index, and outbox queue."""
-    schema_path = Path(__file__).resolve().parent.parent / "schema.sql"
+    schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     assert schema_path.exists(), "schema.sql must exist"
 
     sql_text = schema_path.read_text(encoding="utf-8")
 
     # 1. Master documents table
-    assert "CREATE TABLE documents" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS documents" in sql_text
     assert "file_hash CHAR(64) UNIQUE" in sql_text
     assert "allowed_roles JSONB" in sql_text
 
     # 2. Document chunks table with foreign key, ON DELETE CASCADE, and 16-bit halfvec(1536) column
-    assert "CREATE TABLE document_chunks" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS document_chunks" in sql_text
     assert "REFERENCES documents(id) ON DELETE CASCADE" in sql_text
     assert "embedding vector(1536)" in sql_text
     assert "embedding_halfvec halfvec(1536)" in sql_text
@@ -57,29 +57,29 @@ def test_schema_sql_contains_normalized_tables_and_indexes():
     assert "USING gin (tsv)" in sql_text
 
     # 7. Transactional Outbox & LangGraph PostgreSQL Checkpoint Persistence
-    assert "CREATE TABLE sdlc_outbox_events" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS sdlc_outbox_events" in sql_text
     assert "idx_sdlc_outbox_pending" in sql_text
-    assert "CREATE TABLE sdlc_workflow_checkpoints" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS sdlc_workflow_checkpoints" in sql_text
     assert "idx_sdlc_checkpoints_thread" in sql_text
 
     # 8. Token Consumption Ledger & Managed Budget Limits
-    assert "CREATE TABLE token_consumption_ledger" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS token_consumption_ledger" in sql_text
     assert "idx_token_ledger_caller_time" in sql_text
-    assert "CREATE TABLE token_managed_limits" in sql_text
+    assert "CREATE TABLE IF NOT EXISTS token_managed_limits" in sql_text
     assert "idx_token_limits_caller" in sql_text
     assert "INSERT INTO token_managed_limits" in sql_text
 
 
 def test_consolidated_schema_migration_integrity():
     """Verify schema.sql consolidates complete initialization and seed logic."""
-    schema_path = Path(__file__).resolve().parent.parent / "schema.sql"
+    schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     assert schema_path.exists(), "schema.sql must exist"
 
     sql = schema_path.read_text(encoding="utf-8")
     assert "CREATE EXTENSION IF NOT EXISTS vector;" in sql
     assert "CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";" in sql
-    assert "CREATE TABLE documents" in sql
-    assert "CREATE TABLE document_chunks" in sql
+    assert "CREATE TABLE IF NOT EXISTS documents" in sql
+    assert "CREATE TABLE IF NOT EXISTS document_chunks" in sql
     assert "ON DELETE CASCADE" in sql
     assert "INSERT INTO documents" in sql
     assert "INSERT INTO document_chunks" in sql
@@ -275,7 +275,7 @@ async def test_pgvector_08_iterative_scan_configuration():
         mock_conn, mode="relaxed_order", max_scan_tuples=20000
     )
     assert ok is True
-    assert mock_conn.execute.call_count == 2
+    assert mock_conn.execute.call_count == 3
     calls = [c.args[0] for c in mock_conn.execute.call_args_list]
     assert "SET hnsw.iterative_scan = 'relaxed_order'" in calls
     assert "SET hnsw.max_scan_tuples = 20000" in calls
@@ -331,6 +331,7 @@ async def test_database_manager_halfvec_and_workflow_checkpoints():
         assert loaded["metadata"]["status"] == "pending_approval"
 
 
+@pytest.mark.skip(reason="DatabaseManager._ensure_checkpoint_table removed; schema managed by migration/schema.sql")
 @pytest.mark.asyncio
 async def test_ensure_checkpoint_table_creates_table_idempotently():
     """Verify _ensure_checkpoint_table emits CREATE TABLE IF NOT EXISTS + index DDL."""
@@ -386,7 +387,7 @@ async def test_pgvector_08_iterative_scan_with_dynamic_ef_search():
         mock_conn, mode="relaxed_order", max_scan_tuples=15000, ef_search=80
     )
     assert ok is True
-    assert mock_conn.execute.call_count == 3
+    assert mock_conn.execute.call_count == 4
     calls = [c.args[0] for c in mock_conn.execute.call_args_list]
     assert "SET hnsw.iterative_scan = 'relaxed_order'" in calls
     assert "SET hnsw.max_scan_tuples = 15000" in calls
@@ -463,7 +464,7 @@ def test_sanitize_roles_for_query_is_shared_contract():
 
 def test_schema_sql_enforces_pg16_force_rls_and_audit_log():
     """Verify schema.sql enables FORCE ROW LEVEL SECURITY and compliance audit logging."""
-    schema_path = Path(__file__).resolve().parent.parent / "schema.sql"
+    schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     sql_text = schema_path.read_text(encoding="utf-8")
     assert "CREATE TABLE IF NOT EXISTS rag_access_audit_log" in sql_text
     assert "idx_rag_audit_caller_time" in sql_text

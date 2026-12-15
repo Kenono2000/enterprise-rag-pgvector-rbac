@@ -237,7 +237,14 @@ def test_api_token_usage_endpoint(monkeypatch):
 
 def test_api_token_limit_configure_and_turn_off(monkeypatch):
     """Test POST /api/v1/tokens/limit to turn off enforcement or turn off consumption."""
+    from app.main import UserIdentity, app, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="test-user", roles=["admin"]),
+    )
     with patch.object(DatabaseManager, "set_token_managed_limit", new_callable=AsyncMock) as mock_set:
         mock_set.return_value = {
             "caller_id": "dev-user",

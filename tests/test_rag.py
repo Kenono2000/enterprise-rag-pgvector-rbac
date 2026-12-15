@@ -62,7 +62,14 @@ def test_query_rate_limiter_and_token_circuit_breaker(monkeypatch):
 
 
 def test_query_with_legacy_header_when_require_google_false(monkeypatch):
+    from app.main import UserIdentity, app, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="test-user", roles=["engineer"]),
+    )
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search, \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:

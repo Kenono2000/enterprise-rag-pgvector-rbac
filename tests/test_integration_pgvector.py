@@ -31,7 +31,7 @@ def test_pgvector_container_integration():
     """
     import psycopg2
 
-    schema_path = Path(__file__).resolve().parent.parent / "schema.sql"
+    schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     assert schema_path.exists()
     schema_sql = schema_path.read_text(encoding="utf-8")
 
@@ -66,7 +66,7 @@ def test_schema_sql_container_readiness():
     Validates that schema.sql is syntactically sound and contains all required
     DDL and seed instructions for pgvector/pgvector:pg16 container initialization.
     """
-    schema_path = Path(__file__).resolve().parent.parent / "schema.sql"
+    schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     assert schema_path.exists()
     content = schema_path.read_text(encoding="utf-8")
 

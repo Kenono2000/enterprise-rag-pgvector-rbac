@@ -26,6 +26,9 @@ client = TestClient(app)
 # ---------------------------------------------------------------------------
 
 def test_query_stream_unauthorized_when_require_google_true(monkeypatch):
+    from app.main import app
+
+    app.dependency_overrides.clear()
     """Verify streaming query requires Google ID token when REQUIRE_GOOGLE_AUTH=true."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
     response = client.post("/api/v1/query/stream", json={"question": "Stream test question?"})
@@ -112,6 +115,9 @@ def test_query_stream_empty_roles_returns_refusal(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_list_documents_empty_roles_returns_empty(monkeypatch):
+    from app.main import app
+
+    app.dependency_overrides.clear()
     """Zero-Trust verification: empty role list returns empty catalog without querying database."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     with patch.object(DatabaseManager, "list_documents", new_callable=AsyncMock) as mock_list:
@@ -126,7 +132,14 @@ def test_list_documents_empty_roles_returns_empty(monkeypatch):
 
 def test_list_documents_returns_catalog(monkeypatch):
     """Verify /api/v1/documents returns pre-filtered documents for verified roles."""
+    from app.main import UserIdentity, app, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="test-user", roles=["engineer"]),
+    )
     mock_docs = [
         {
             "id": "11111111-1111-1111-1111-111111111111",
@@ -152,7 +165,14 @@ def test_list_documents_returns_catalog(monkeypatch):
 
 def test_ingest_document_deduplication_skip(monkeypatch):
     """Verify document ingestion performs O(1) deduplication skip on identical SHA-256 hash."""
+    from app.main import UserIdentity, app, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="test-user", roles=["engineer"]),
+    )
 
     with patch.object(DatabaseManager, "get_document_by_hash", new_callable=AsyncMock) as mock_hash_lookup, \
          patch.object(DatabaseManager, "ingest_normalized_document", new_callable=AsyncMock) as mock_ingest:
@@ -181,7 +201,14 @@ def test_ingest_document_deduplication_skip(monkeypatch):
 
 def test_delete_document_success(monkeypatch):
     """Verify authorized caller can delete document."""
+    from app.main import UserIdentity, app, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="test-user", roles=["admin"]),
+    )
     with patch.object(DatabaseManager, "delete_document", new_callable=AsyncMock, return_value=True):
         response = client.delete(
             "/api/v1/documents/ENG-2026-105",
@@ -194,6 +221,9 @@ def test_delete_document_success(monkeypatch):
 
 
 def test_delete_document_forbidden_for_unauthorized_role(monkeypatch):
+    from app.main import app
+
+    app.dependency_overrides.clear()
     """Verify unauthorized role cannot delete documents."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     response = client.delete(

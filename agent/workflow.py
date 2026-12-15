@@ -1571,7 +1571,7 @@ class LangGraphSDLCWorkflow:
             and state["attempt"] < state["max_attempts"]
             and ("repair_patches" in state["payload"] or "patches" not in state["payload"])
         )
-        return "repair" if can_repair else "synthesize_hermes_skill"
+        return "repair" if can_repair else "rollback"
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("5. run_tests", f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}")

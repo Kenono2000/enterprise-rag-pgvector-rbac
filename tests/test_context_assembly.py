@@ -79,7 +79,7 @@ def test_assemble_prefix_hash_and_static_prefix_tokens_present():
 
     assert len(result.prefix_hash) == 16
     assert result.static_prefix_tokens > 0
-    assert result.prompt.startswith("You are an enterprise zero-trust AI assistant.")
+    assert result.prompt.startswith("You are a warm, compassionate, and thoughtful AI knowledge advisor.")
     assert "Strict RBAC applies." in result.prompt
 
 

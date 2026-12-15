@@ -265,10 +265,15 @@ class TestCloudAdaptersShareCanonicalContract:
 class TestRestLegacyHeaderPathsShareContract:
     @pytest.fixture()
     def client(self):
-        from app.main import app
         from fastapi.testclient import TestClient
 
-        return TestClient(app)
+        from app.main import UserIdentity, app, get_current_user
+
+        app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+            sub="test-user", roles=["engineer"]
+        )
+        yield TestClient(app)
+        app.dependency_overrides.clear()
 
     def _post(self, client, path, roles_header):
         import json
@@ -336,6 +341,11 @@ class TestRestLegacyHeaderPathsShareContract:
             mock_chat.return_value = "mock answer"
             mock_limit.return_value = (True, 0, 50000, True, None)
 
+            from app.main import UserIdentity, app, get_current_user
+
+            app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+                sub="test-user", roles=[]
+            )
             response = self._post(client, "/api/v1/query", MALICIOUS_PAYLOADS)
             assert response.status_code == 200
             body = response.json()
@@ -343,6 +353,9 @@ class TestRestLegacyHeaderPathsShareContract:
             assert body["citations"] == []
 
     def test_malformed_header_json_still_rejected_401(self, client):
+        from app.main import app
+
+        app.dependency_overrides.clear()
         """Non-JSON X-User-Roles header must not 500 (legacy compat contract)."""
         response = client.post(
             "/api/v1/query",

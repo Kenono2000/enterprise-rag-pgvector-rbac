@@ -338,6 +338,11 @@ async def test_rest_endpoint_persists_and_rows_are_present(mock_db):
 
     mock_db.execute = capturing_execute
 
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="test-user", roles=["engineer"]
+    )
     client = TestClient(app)
 
     resp_thread = client.post(
@@ -381,6 +386,11 @@ async def test_rest_store_fact_persists_and_rows_are_present(mock_db):
 
     mock_db.execute = capturing_execute
 
+    from app.main import UserIdentity, get_current_user
+
+    app.dependency_overrides[get_current_user] = lambda: UserIdentity(
+        sub="test-user", roles=["engineer"]
+    )
     client = TestClient(app)
 
     resp = client.post(

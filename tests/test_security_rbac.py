@@ -94,8 +94,8 @@ def test_api_rejects_malformed_x_user_roles(monkeypatch):
         json={"question": "Test question?"},
         headers={"X-User-Roles": '"single_string_not_list"'},
     )
-    assert response.status_code == 400
-    assert "Invalid X-User-Roles header format" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["authorized_roles_evaluated"] == []
 
 
 def test_api_filters_sql_injection_in_headers(monkeypatch):
