@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/Kenono2000/quality-gate
-    rev: main
+    rev: 9bb1c4225fdb3edb3d62737b3ae159823bc06cb1
     hooks:
       - id: quality-gate
         exclude: ^\.gitignore$
