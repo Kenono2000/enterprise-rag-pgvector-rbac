@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.db.manager import DatabaseManager
-from app.auth.role_mapper import KNOWN_ROLES
 
 client = TestClient(app)
 
@@ -89,20 +88,26 @@ async def test_database_manager_parameterized_query_execution():
 def test_api_rejects_malformed_x_user_roles(monkeypatch):
     """Verify API returns 400 Bad Request for non-array X-User-Roles."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
-    response = client.post(
-        "/api/v1/query",
-        json={"question": "Test question?"},
-        headers={"X-User-Roles": '"single_string_not_list"'},
-    )
-    assert response.status_code == 200
-    assert response.json()["authorized_roles_evaluated"] == []
+    with patch("app.main.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536), \
+         patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock, return_value=[]), \
+         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock):
+        response = client.post(
+            "/api/v1/query",
+            json={"question": "Test question?"},
+            headers={"X-User-Roles": '"single_string_not_list"'},
+        )
+        assert response.status_code == 200
+        assert response.json()["authorized_roles_evaluated"] == []
 
 
 def test_api_filters_sql_injection_in_headers(monkeypatch):
     """Verify malicious SQL injection in header roles gets sanitized and returns no unauthorized docs."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
-         patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search:
+         patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search, \
+         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock):
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = []

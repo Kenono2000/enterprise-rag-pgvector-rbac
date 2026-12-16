@@ -9,7 +9,7 @@ Unit and integration tests for new enterprise features:
 5. FastMCP `list_documents` tool with role-based access control.
 """
 
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 import json
 import pytest
 from fastapi.testclient import TestClient
@@ -54,6 +54,8 @@ def test_query_stream_sse_successful_flow(monkeypatch):
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
+         patch.object(DatabaseManager, "check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion_stream") as mock_stream:
 
         mock_emb.return_value = [0.1] * 1536
@@ -92,7 +94,9 @@ def test_query_stream_empty_roles_returns_refusal(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
-         patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search:
+         patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
+         patch.object(DatabaseManager, "check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock):
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = []

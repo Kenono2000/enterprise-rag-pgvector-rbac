@@ -9,6 +9,7 @@ from unittest.mock import patch, AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from app.db.manager import DatabaseManager
 from app.main import app, api_rate_limiter, api_token_breaker
 
 client = TestClient(app)
@@ -18,7 +19,17 @@ client = TestClient(app)
 def _reset_api_guardrails():
     api_rate_limiter.reset()
     api_token_breaker.reset()
-    yield
+    with patch.object(
+        DatabaseManager,
+        "check_token_limit",
+        new_callable=AsyncMock,
+        return_value=(True, 0, 50000, True, None),
+    ), patch.object(
+        DatabaseManager,
+        "record_token_consumption",
+        new_callable=AsyncMock,
+    ):
+        yield
     api_rate_limiter.reset()
     api_token_breaker.reset()
 

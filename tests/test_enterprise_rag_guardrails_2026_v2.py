@@ -153,6 +153,12 @@ def test_api_rag_router_blocks_injection_and_records_triad(monkeypatch):
             new_callable=AsyncMock,
             return_value=[{"document_id": "D1", "title": "Spec", "chunk_index": 0, "content": "ok", "similarity": 0.9}],
         ),
+        patch(
+            "app.api.rag.DatabaseManager.check_token_limit",
+            new_callable=AsyncMock,
+            return_value=(True, 0, 50000, True, None),
+        ),
+        patch("app.api.rag.DatabaseManager.record_token_consumption", new_callable=AsyncMock),
         patch("app.api.rag.chat_completion", new_callable=AsyncMock, return_value="Verified [Doc: Spec, Chunk 0]."),
         patch("app.api.rag.tracer.record_rag_triad") as mock_triad,
         patch("app.api.rag.tracer.record_retrieval_audit") as mock_audit,
@@ -196,6 +202,13 @@ def test_stream_rag_emits_guardrail_event_when_grounding_gate_blocks(monkeypatch
                 ],
             ),
             patch("app.main.chat_completion_stream", side_effect=_fake_stream),
+            patch.object(
+                DatabaseManager,
+                "check_token_limit",
+                new_callable=AsyncMock,
+                return_value=(True, 0, 50000, True, None),
+            ),
+            patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock),
         ):
             resp = client.post("/api/v1/query/stream", json={"question": "What is the remote work stipend?"})
             assert resp.status_code == 200
