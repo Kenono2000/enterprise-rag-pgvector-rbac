@@ -25,6 +25,7 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
 - [10. Interview Q&A](#10-interview-qa-quick-reference)
   - [10.a 15 Architectural & Security Q&A Items](#10a-15-architectural--security-qa-items)
   - [10.b API and MCP HTTP Error Status Codes](#10b-api-and-mcp-http-error-status-codes)
+- [11. Database Queries Reference](#11-database-queries-reference)
 ## 1. Architecture & AI Governance Cheat Sheet
 ### 1.a AI Governance and Safety Guardrails
 | Component / Control | Details |
@@ -475,3 +476,157 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 | **MCP** | `403` | Origin validation failure in `/mcp` middleware or MCP session principal mismatch (`CVE-2026-52869` guard) | `app/main.py`, `app/mcp/gateway.py` |
 | **MCP** | `404` / `405` | Unknown `/mcp/*` route (`404`) or unsupported HTTP method (`405`) | `FastMCP` / Starlette |
 | **MCP** | `429` | MCP session/token rate-limit guard triggered | `app/mcp/gateway.py` |
+## 11. Database Queries Reference
+All PostgreSQL (`asyncpg`) queries across `app/memory/store.py`, `app/db/gcp_search.py`, and `app/db/manager.py` use parameterized SQL and RBAC pre-filtering (`allowed_roles ?| $N::text[]`).
+### 11.a Shared Chat and Agent Memory (`app/memory/store.py`)
+```sql
+-- create_thread:213
+INSERT INTO shared_chat_threads (thread_id, title, created_by, allowed_roles)
+VALUES ($1, $2, $3, $4::jsonb);
+
+-- append_message:270, 278
+SELECT allowed_roles FROM shared_chat_threads WHERE thread_id = $1;
+
+INSERT INTO shared_chat_messages (message_id, thread_id, role, content, embedding, metadata)
+VALUES ($1, $2, $3, $4, $5::vector, $6::jsonb);
+
+-- get_thread_messages:316
+SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at
+FROM shared_chat_messages m
+JOIN shared_chat_threads t ON t.thread_id = m.thread_id
+WHERE m.thread_id = $1 AND t.allowed_roles ?| $2::text[]
+ORDER BY m.created_at ASC
+LIMIT $3;
+
+-- list_threads:365
+SELECT thread_id, title, created_by, allowed_roles, created_at
+FROM shared_chat_threads
+WHERE allowed_roles ?| $1::text[]
+ORDER BY created_at DESC
+LIMIT $2;
+
+-- store_fact:427
+INSERT INTO agent_memories (memory_id, memory_key, value, source, allowed_roles, embedding)
+VALUES ($1, $2, $3, $4, $5::jsonb, $6::vector)
+ON CONFLICT (memory_key) DO UPDATE SET
+    value = EXCLUDED.value, source = EXCLUDED.source, allowed_roles = EXCLUDED.allowed_roles,
+    embedding = EXCLUDED.embedding, updated_at = CURRENT_TIMESTAMP;
+
+-- cleanup_expired_messages:496
+SELECT cleanup_expired_shared_messages($1);
+
+-- recall_facts:533
+SELECT memory_id, memory_key, value, source, allowed_roles, created_at,
+       1 - (embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+FROM agent_memories
+WHERE allowed_roles ?| $2::text[]
+ORDER BY embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+LIMIT $3;
+
+-- _recall_chat:636
+SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at,
+       1 - (m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+FROM shared_chat_messages m
+JOIN shared_chat_threads t ON t.thread_id = m.thread_id
+WHERE t.allowed_roles ?| $2::text[]
+ORDER BY m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+LIMIT $3;
+```
+### 11.b GCP Hybrid Search (`app/db/gcp_search.py`)
+```sql
+-- gcp_hybrid_search:260
+SELECT c.id::text as id, d.document_id, d.title, c.content, c.chunk_index, d.allowed_roles
+FROM document_chunks c
+JOIN documents d ON c.document_id = d.id
+WHERE c.id::text = ANY($1::text[]);
+```
+### 11.c Core RAG, Document CRUD, SDLC Outbox, Token Ledger, and Audit (`app/db/manager.py`)
+```sql
+-- configure_rls_context / reset_rls_context:79-97
+SELECT set_config('app.current_user_roles', $1, $2);
+SELECT set_config('app.rls_mode', 'read_only', $1);
+SELECT set_config('app.current_user_roles', '', false);
+SELECT set_config('app.rls_mode', '', false);
+
+-- secure_search:275 (dense pgvector RBAC search; halfvec & vector fallback)
+SELECT d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+       1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) as similarity
+FROM document_chunks c
+JOIN documents d ON c.document_id = d.id
+WHERE d.allowed_roles ?| $2::text[] AND c.embedding_model = 'text-embedding-3-small'
+ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+LIMIT $3;
+
+-- hybrid_search:344-365 (dense + sparse tsvector RRF fusion)
+WITH dense AS (
+    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+           1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity,
+           ROW_NUMBER() OVER (ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS rnk
+    FROM document_chunks c JOIN documents d ON c.document_id = d.id
+    WHERE d.allowed_roles ?| $3::text[] AND c.embedding_model = 'text-embedding-3-small'
+    ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536) LIMIT $4
+), sparse AS (
+    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+           1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity,
+           ts_rank(c.tsv, plainto_tsquery('english', $2)) AS text_rank,
+           ROW_NUMBER() OVER (ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC) AS rnk
+    FROM document_chunks c JOIN documents d ON c.document_id = d.id
+    WHERE d.allowed_roles ?| $3::text[] AND (c.tsv @@ plainto_tsquery('english', $2) OR c.tsv @@ websearch_to_tsquery('english', $2))
+    ORDER BY text_rank DESC LIMIT $4
+)
+SELECT COALESCE(dn.chunk_id_pk, sp.chunk_id_pk) AS chunk_id_pk, COALESCE(dn.document_id, sp.document_id) AS document_id, ...;
+
+-- get_document_by_hash / delete_document / list_documents:698-735
+SELECT id, document_id, title, file_hash, created_at FROM documents WHERE file_hash = $1;
+
+DELETE FROM documents WHERE document_id = $1;
+
+SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at, COUNT(c.id) AS chunk_count
+FROM documents d LEFT JOIN document_chunks c ON d.id = c.document_id
+WHERE d.allowed_roles ?| $1::text[]
+GROUP BY d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at
+ORDER BY d.created_at DESC LIMIT $2 OFFSET $3;
+
+-- save_workflow_checkpoint / load_workflow_checkpoint / list_workflow_checkpoints:782-867
+INSERT INTO sdlc_workflow_checkpoints (thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata)
+VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
+ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id) DO UPDATE SET checkpoint_payload = EXCLUDED.checkpoint_payload, metadata = EXCLUDED.metadata, created_at = CURRENT_TIMESTAMP;
+
+SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata
+FROM sdlc_workflow_checkpoints WHERE thread_id = $1 AND checkpoint_ns = $2 ORDER BY created_at DESC LIMIT 1;
+
+-- enqueue_outbox_event / claim_next_outbox_batch / complete_outbox_event:910-973
+INSERT INTO sdlc_outbox_events (event_key, aggregate_type, payload, status) VALUES ($1, $2, $3::jsonb, 'PENDING') ON CONFLICT (event_key) DO NOTHING RETURNING id;
+
+WITH claimed AS (SELECT id FROM sdlc_outbox_events WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT $2 FOR UPDATE SKIP LOCKED)
+UPDATE sdlc_outbox_events e SET status = 'PROCESSING', locked_by = $1, locked_at = CURRENT_TIMESTAMP, attempts = e.attempts + 1 FROM claimed WHERE e.id = claimed.id RETURNING e.id, e.event_key, e.aggregate_type, e.payload, e.status, e.locked_by, e.attempts;
+
+UPDATE sdlc_outbox_events SET status = $2, processed_at = CURRENT_TIMESTAMP WHERE id = $1::uuid;
+
+-- record_token_consumption / check_token_limit / get_token_managed_limits / set_token_managed_limit / reset_token_usage:1013-1227
+INSERT INTO token_consumption_ledger (caller_id, model, prompt_tokens, completion_tokens, total_tokens, operation_type, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) RETURNING id::text, caller_id, total_tokens, created_at;
+
+SELECT caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked FROM token_managed_limits WHERE caller_id = $1;
+
+INSERT INTO token_managed_limits (caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked, updated_at)
+VALUES ($1, $2, $3, TRUE, FALSE, CURRENT_TIMESTAMP)
+ON CONFLICT (caller_id) DO UPDATE SET
+    current_tokens = token_managed_limits.current_tokens + EXCLUDED.current_tokens,
+    is_blocked = CASE WHEN token_managed_limits.enforce_limit AND (token_managed_limits.current_tokens + EXCLUDED.current_tokens >= token_managed_limits.max_budget_tokens) THEN TRUE ELSE token_managed_limits.is_blocked END,
+    updated_at = CURRENT_TIMESTAMP
+RETURNING caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked;
+
+UPDATE token_managed_limits SET current_tokens = 0, is_blocked = FALSE, last_reset_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE caller_id = $1;
+
+-- get_token_usage_ledger:1251-1264
+SELECT id::text, caller_id, model, prompt_tokens, completion_tokens, total_tokens, operation_type, metadata, created_at
+FROM token_consumption_ledger WHERE caller_id = $1 ORDER BY created_at DESC LIMIT $2;
+
+-- record_rag_access_audit:1291
+INSERT INTO rag_access_audit_log (caller_id, roles, query_sha256, document_ids, chunk_indices, retrieval_backend, triad_status)
+VALUES ($1, $2::jsonb, $3, $4::jsonb, $5::jsonb, $6, $7);
+
+-- record_evaluation_score:1327
+INSERT INTO rag_evaluation_scores (caller_id, roles, layer, model, query_sha256, context_relevance, faithfulness, answer_relevance, composite_score, status, gate_blocked, diagnostics, duration_ms)
+VALUES ($1, $2::jsonb, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13);
+```
