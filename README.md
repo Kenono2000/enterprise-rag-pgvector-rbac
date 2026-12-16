@@ -257,26 +257,26 @@ flowchart LR
 | **Recall & Parity** | `recall()` runs fail-closed `sanitize_roles_for_query()`, `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?| roles` pre-filtering, and `halfvec(1536)` cosine search; 6-method parity across `/api/v1/memory/*` (`app/main.py`) and FastMCP `memory_*` tools (`app/mcp/gateway.py`). |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
-flowchart TB
+flowchart LR
   subgraph S1 ["1. Store Shared Memory"]
     direction TB
-    A["Caller: Chat UI / REST / FastMCP"] --> B{"Memory Type?"}
-    B -->|"Chat Message"| C["create_thread / append_message"]
-    B -->|"Agent Fact"| D["store_fact / store_thread_summary"]
-    C --> E["SecretScanner + PromptInjectionSanitizer"]
-    D --> F["RBAC + MINJA + DLP Guard"]
-    E --> G["Embed 1536-dim Vector"]
+    A["Caller: Chat UI /<br/>REST / FastMCP"] --> B{"Memory Type?"}
+    B -->|"Chat Message"| C["create_thread /<br/>append_message"]
+    B -->|"Agent Fact"| D["store_fact /<br/>store_thread_summary"]
+    C --> E["SecretScanner +<br/>InjectionSanitizer"]
+    D --> F["RBAC + MINJA +<br/>DLP Guard"]
+    E --> G["Embed 1536-dim<br/>Vector"]
     F --> G
-    G --> H[("PostgreSQL: shared_chat_threads / messages &amp; agent_memories")]
+    G --> H["PostgreSQL:<br/>shared_chat_threads &amp;<br/>agent_memories"]
   end
   subgraph S2 ["2. Retrieve Shared Memory"]
     direction TB
-    I["recall(query, user_roles, scope)"] --> J["sanitize_roles_for_query (fail-closed)"]
-    J --> K["_embed(query) + _configure_scan(RLS, ef_search)"]
-    K --> L["GIN Pre-Filter: allowed_roles ?| roles"]
-    L --> M["halfvec(1536) Cosine Similarity Search"]
-    M --> N["reset_rls_context + Tracer Telemetry"]
-    N --> O["Ranked Memories &amp; Chat Messages"]
+    I["recall(query,<br/>user_roles, scope)"] --> J["sanitize_roles_for_query<br/>(fail-closed)"]
+    J --> K["_embed(query) +<br/>_configure_scan(RLS)"]
+    K --> L["GIN Pre-Filter:<br/>allowed_roles ?| roles"]
+    L --> M["halfvec(1536) Cosine<br/>Similarity Search"]
+    M --> N["reset_rls_context +<br/>Tracer Telemetry"]
+    N --> O["Ranked Memories &amp;<br/>Chat Messages"]
   end
   H -.->|"RBAC-Scoped Recall"| L
   style S1 fill:#f0f9ff,stroke:#0284c7,color:#0f172a
