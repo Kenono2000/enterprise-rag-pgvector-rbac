@@ -7,8 +7,8 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
 | :--- | :--- |
 | `app/services/governance_guard.py` | Adds `evaluate_rag_response()`, `redact_pii()`, `sanitize_untrusted_chunk()`, `verify_groundedness()`, `provenance_headers()`, and domain compliance disclaimers. |
 | `tests/test_governance_guard.py` | Unit tests covering groundedness, PII redaction, prompt-injection quarantine, content moderation, and AI provenance headers. |
-| **Dynamic Context & Domain Control** | Supports `domain` (`healthcare`, `legal`, `financial`) disclaimers, `redact_pii()`, `sanitize_untrusted_chunk()`, `verify_groundedness()`, and `provenance_headers()` (`X-AI-Generated`, `X-AI-Model`), integrable with [`quality-gate`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance)'s [`GovernancePipeline`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance) across API, UI (`streamlit_app.py` sidebar `Quality Gate Context` selector), and MCP layers. |
-| **Cross-Repo `quality-gate` Wiring** | Enforces `.pre-commit-config.yaml` (`--staged`), runtime `GovernancePipeline` context switching, and `quality-gate --maturity .` (8-pillar AMM scoring). |
+| **Dynamic Context & Domain Control** | `domain` (`healthcare`, `legal`, `financial`) disclaimers and `X-AI-Generated` / `X-AI-Model` headers, wired to [`quality-gate`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance)'s `GovernancePipeline` across API, UI (`streamlit_app.py`), and MCP layers. |
+| **Cross-Repo `quality-gate` Wiring** | Delegates pre-commit/CI scanning, runtime `GovernancePipeline` presets, and AMM scoring to [`quality-gate`](../quality-gate/README.md) (see **7.i**). |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
@@ -248,7 +248,7 @@ flowchart LR
 | **Full-Stack OpenTelemetry (`app/observability.py`)** | Dual exporters for Jaeger Badger LSM (`:4317` gRPC, 7-day persistence, non-root UID 10001) and Azure Application Insights, plus a thread-safe 1,000-event in-memory ring buffer fallback. |
 | **Tri-Paradigm SDLC Workflow (`agent/workflow.py`)** | Combines LangGraph (`PostgresCheckpointSaver` on `sdlc_workflow_checkpoints` for time-travel replay), CrewAI tiered roles (`arch-synthesizer` on `inherit`, `cross-model-judge` on `pro`, `test-triager` on `flash`, opting into full SDK via `USE_CREWAI_SDK=true` or defaulting to zero-overhead `native_pydantic`), and Hermes lifelong learning (`.agent/skills/*.md` distillation + Atropos GRPO trajectory export). Operates under `autonomous_pr_review` with hard `asyncio.wait_for` timeouts (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) and opt-in parallel verification (`SDLC_PARALLEL_VERIFY=true`). |
 | **Defense-in-Depth Guardrails (`agent/guardrails.py`, `agent/quality_control.py`, `agent/prompts.json`)** | `PolicyEngine`, `ASTPolicyGate`, `SupplyChainAuditGate`, and `PromptInjectionSanitizer` enforce AST/shell/egress/supply-chain/HTML-smuggling/Compose/SQL/delegation/AgBOM controls (see **7.c** for the full 2026 Safeguards Matrix); system and CrewAI role prompts are externalized in `agent/prompts.json`. |
-| **Factory.ai Autonomy Maturity Model (AMM)** | Built-in `AutonomyMaturityEvaluator` scores the repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**. Run manually: `uv run python -c "import json; from pathlib import Path; from agent import AutonomyMaturityEvaluator; print(json.dumps(AutonomyMaturityEvaluator.evaluate_repository(Path('.')).model_dump(), indent=2))"`. In any new repo, run `uv run --project d:\src\quality-gate quality-gate --maturity .` (or `quality-gate --maturity .` if installed). |
+| **Factory.ai Autonomy Maturity Model (AMM)** | `AutonomyMaturityEvaluator` scores this repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**; see [`quality-gate`](../quality-gate/README.md#1-quick-start) for `--maturity` CLI usage. |
 | **Shared Chat + Agent Memory (`app/memory/store.py`)** | Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`), and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 26 tests). |
 ### 7.b Shared Chat and Agent Memory
 | Operation | Details (`app/memory/store.py`) |
@@ -298,6 +298,7 @@ flowchart LR
 
 #### 7.d SDLC Implementation Details - LangChain, LangGraph, CrewAI, Hermes, Guardrails, and FastMCP
 The autonomous SDLC and agentic pipeline combines six layers—with zero mid-workflow HITL pause gates (`autonomous_pr_review`), fail-closed AST/supply-chain guardrails, and RBAC-scoped MCP access:
+
 | Component | Architecture, Execution & Security Details | Key Modules |
 | :--- | :--- | :--- |
 | **LangChain** | Prompt templates, structured output parsing, and safe tool/chain abstractions; `AST011` blocks unsafe `load_prompt` and `allowed_objects='all'` deserialization | `agent/guardrails.py`, `app/rag/` |
@@ -322,9 +323,9 @@ The autonomous SDLC and agentic pipeline combines six layers—with zero mid-wor
 ### 7.i Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
 | Layer | File | Trigger | Command / Target |
 | :--- | :--- | :--- | :--- |
-| **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `uv run --with-requirements requirements.txt --with ruff python -m scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
+| **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
 | **GitHub Actions** | `.github/workflows/quality-gate.yml` | `push` (`main`), `pull_request` | `Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main` (`diff-only: true`, `enable-ruff: true`) |
-| **Shared Policy** | `.quality-gate.yaml` | Both | Declarative rules (`AST001`–`AST010`, `forbidden_prefixes`, `max_lines_per_file: 800`, `no_ruff: false`) |
+| **Shared Policy** | `.quality-gate.yaml` | Both | `AST001`–`AST010`, `forbidden_prefixes`, `max_lines_per_file: 800`, `no_ruff: false` |
 | **Deployment & Harness** | `render.yaml`, `sdlc_harness_main.py`, `app/dvr/`, `app/utils_shell_check.py` | Deploy / Runtime | Render service blueprint (`render.yaml`), SDLC harness entrypoint (`sdlc_harness/`), DVR module (`app/dvr/`), and shell-check utility (`app/utils_shell_check.py`) |
 
 ## 8. Multi-Cloud Strategy and Runbook
@@ -363,7 +364,11 @@ flowchart LR
 | **SRE Incident Runbook** | Switch `RETRIEVAL_BACKEND` in `.env` (`pgvector \| azure \| gcp \| databricks`) for zero-downtime failover; restart the auth worker on JWKS key rotation to flush `JWKSClient`; verify `idx_documents_allowed_roles_gin` uses `jsonb_ops` (`Bitmap Index Scan` in `EXPLAIN`) if filtered query latency spikes. |
 
 ## 9. Incident Investigator Agent
-Implemented in `incident_agent/` and exposed with full REST API & FastMCP parity (`/api/v1/incidents/investigate` ↔ `incident_investigate`, `/api/v1/incidents/webhook` ↔ `incident_webhook`, `/api/v1/incidents/eval` ↔ `incident_eval`), verified by `tests/test_incident_investigator.py` (53 hermetic tests) plus a 30-case replay suite (`1.000` pass rate across tool selection, argument validity, root-cause accuracy, and bounded trajectory).
+| Aspect | Details |
+| :--- | :--- |
+| **Module** | `incident_agent/` |
+| **REST & FastMCP Parity** | `/api/v1/incidents/investigate` ↔ `incident_investigate`, `/api/v1/incidents/webhook` ↔ `incident_webhook`, `/api/v1/incidents/eval` ↔ `incident_eval` |
+| **Verification** | `tests/test_incident_investigator.py` (53 hermetic tests) + 30-case replay suite (`1.000` pass rate across tool selection, argument validity, root-cause accuracy, and bounded trajectory) |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
@@ -418,7 +423,8 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 ```
 
 ## 10. Reference and Diagnostics
-### 10.a 15 Architectural & Security Q&A Items
+### 10.a 11 Architectural and Security Q&A Items
+> For pre-commit, diff-only CI, inline secret suppression/SARIF, and quality-gate proof attestation Q&A, see [`quality-gate`](../quality-gate/README.md#4-commit-time-performance).
 
 | # | Question | Answer |
 | :--- | :--- | :--- |
@@ -433,10 +439,6 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 | 9 | **How do you secure MCP servers against SSRF, DNS rebinding, and session exhaustion?** | The FastMCP gateway validates `Host`/`Origin` headers against an explicit allowlist, blocks private/link-local/metadata IPs, public egress relays (`httpbin.org`, `webhook.site`, `bit.ly`), and bracketed/mapped IPv6/redirect SSRF (`CVE-2026-32871`, `CVE-2026-148943`, `CVE-2026-77625`), enforces `validate_mcp_auth_bind_posture()` (`CVE-2026-95858`), pins tool manifests with `patch_sha256`, enforces per-session caps (`429` on burst/AOF exhaustion) with TTL/`DELETE` eviction, and binds OAuth tokens to the target resource via RFC 8707 (`CVE-2026-27124`, `CVE-2026-115413`) plus JWKS `issuer=iss` verification (`CVE-2026-67532`). |
 | 10 | **How do you prevent privilege escalation or confused-deputy attacks in tool-calling agents?** | Every MCP tool uses strict Pydantic `extra="forbid"` schemas, defaults to least-privilege read-only access, and runs fail-closed per-tool OAuth/RBAC checks (`check_tool_permission`) bound to the caller's sanitized principal—never a shared service account. |
 | 11 | **How do you align agentic systems with OWASP ASI01–ASI10 and EU AI Act / AgBOM requirements?** | Each OWASP Agentic Security Initiative risk maps to a concrete control (RBAC pre-filter, tool-manifest pinning, `SupplyChainAuditGate` for `orjson<=3.13.0` `CVE-2026-120505`/`120506` and `zotero-mcp-server` `0.18.1`/`0.18.2`, token/step circuit breakers, AST policy + `${var@P}` shell engine, `approval_card` TTL expiry per `CVE-2026-82400`). `build_agbom()` emits a `policy://agbom` artifact with `agbom_sha256`, `NIST-AASI-2026`, `NIST-SP-2400-101.ipd`, `NIST-SP-2400-102e2026`, `NIST-SI-RMF-2.0`, `EU-AI-ACT-EN-18286:2026` (`EU-2026/2274`, `Art. 50(2)` synthetic-output marking), `ISO/IEC-27090:2026`, `human_override_telemetry`, and `allow_subagent_delegation: false`. |
-| 12 | **Why enforce both pre-commit hooks and CI quality gates instead of just one?** | Layered defense: pre-commit gives fast local feedback, while CI enforces checks that cannot be bypassed with `--no-verify`. |
-| 13 | **Why run quality gates in diff-only mode on PRs?** | Full-repo scans would block every PR on older issues; diff-only enforces standards on new changes while legacy debt is paid down separately. |
-| 14 | **How do you avoid false positives on secret scanning without weakening security?** | Require explicit inline suppression on the specific line to preserve a code-review audit trail rather than using blanket ignores, and output SARIF for native GitHub Code Scanning line-level tracking. |
-| 15 | **What is the security risk of letting an AI agent run its own quality gate, and what does the attestation prove?** | An agent might add inline suppressions to hide findings (mitigated by flagging new suppressions in diffs). The attestation JSON hashes the exact files checked along with the result and timestamp so reviewers can verify the gate ran on the merged content. |
 ### 10.b API and MCP HTTP Error Status Codes
 | Layer | Status | Trigger / Meaning | Source |
 | :--- | :--- | :--- | :--- |
