@@ -31,13 +31,17 @@ import os
 import time
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Security, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.auth.jwks import verify_google_token
-from app.auth.role_mapper import extract_roles
+from app.auth.dependencies import (
+    UserIdentity,
+    bearer_scheme,  # noqa: F401
+    current_user_ctx,
+    get_current_user,  # noqa: F401
+    require_auth,
+)
 from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
 from app.db.manager import DatabaseManager
 from app.observability import tracer
@@ -45,13 +49,7 @@ from app.rag import ContextAssembler
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/v1")
-
-# ---------------------------------------------------------------------------
-# Security scheme
-# ---------------------------------------------------------------------------
-
-bearer_scheme = HTTPBearer(auto_error=False)
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_auth)])
 
 
 # ---------------------------------------------------------------------------
@@ -86,59 +84,6 @@ class RAGResponse(BaseModel):
     citations: List[Citation]
     confidence_score: float
     authorized_roles_evaluated: List[str]
-
-
-class UserIdentity(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    sub: str
-    email: Optional[str] = None
-    roles: List[str]
-
-
-# ---------------------------------------------------------------------------
-# Auth dependency
-# ---------------------------------------------------------------------------
-
-
-async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-) -> UserIdentity:
-    """
-    Resolve the caller's identity and application roles via Google OAuth Bearer token.
-    """
-    require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
-
-    # --- Path 1: Bearer token ---
-    if credentials and credentials.credentials:
-        try:
-            payload = verify_google_token(credentials.credentials)
-        except Exception as exc:
-            logger.warning("Token verification failed: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or expired Google ID token",
-                headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
-
-        roles = extract_roles(payload)
-        return UserIdentity(
-            sub=payload["sub"],
-            email=payload.get("email"),
-            roles=roles,
-        )
-
-    # --- Path 2: No credentials ---
-    if require_google:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header with a Google ID token is required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    # Permissive default for local dev (no REQUIRE_GOOGLE_AUTH, no headers)
-    logger.debug("No auth credentials provided — using empty role list (local dev)")
-    return UserIdentity(sub="anonymous", roles=[])
 
 
 # ---------------------------------------------------------------------------
@@ -251,16 +196,14 @@ async def _record_tokens_safe(
 
 
 @router.post("/query", response_model=RAGResponse)
-async def query_rag(
-    request: RAGQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+async def query_rag(request: RAGQueryRequest):
     """
     Zero-Trust RAG query.
 
     The caller's roles (extracted from the verified Google ID token) are passed
     directly into the pgvector RBAC SQL filter — no post-processing step.
     """
+    user = current_user_ctx.get()
     prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
     if prompt is None:
         return RAGResponse(
@@ -331,16 +274,14 @@ async def query_rag(
 
 
 @router.post("/query/stream")
-async def stream_rag(
-    request: RAGQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+async def stream_rag(request: RAGQueryRequest):
     """
     Zero-Trust RAG SSE streaming endpoint.
 
     Retrieves authorized context and releases the DB connection before
     streaming LLM tokens over Server-Sent Events.
     """
+    user = current_user_ctx.get()
     prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
 
     async def event_generator():

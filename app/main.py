@@ -25,14 +25,20 @@ from typing import List, Optional, Any
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Security, Request, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.auth.dependencies import (
+    UserIdentity,  # noqa: F401
+    bearer_scheme,  # noqa: F401
+    current_user_ctx,
+    get_current_user,  # noqa: F401
+    require_auth,
+    require_roles,  # noqa: F401
+)
 from app.db import DatabaseManager, generate_embedding, chat_completion, chat_completion_stream, get_vector_search_adapter
 from app.rag import ContextAssembler, RAGTriadEvaluator
-from app.auth import verify_google_token, extract_roles
 from agent.guardrails import PolicyEngine
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.role_mapper import sanitize_roles_for_query
@@ -53,8 +59,6 @@ logging.basicConfig(
     format="%(levelname)s:     %(name)s - %(message)s",
 )
 logger = logging.getLogger("enterprise_rag")
-
-bearer_scheme = HTTPBearer(auto_error=False)
 
 
 # ---------------------------------------------------------------------------
@@ -230,14 +234,6 @@ class RAGResponse(BaseModel):
     authorized_roles_evaluated: List[str]
 
 
-class UserIdentity(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    sub: str
-    email: Optional[str] = None
-    roles: List[str]
-
-
 class TokenLimitUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -368,43 +364,10 @@ class MemorySummaryRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Auth Dependency
+# Secured Router (global auth dependency + ContextVar population)
 # ---------------------------------------------------------------------------
 
-async def get_current_user(
-    credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-) -> UserIdentity:
-    """
-    Authenticate caller via Google OAuth Bearer token.
-    """
-    require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
-
-    if credentials and credentials.credentials:
-        try:
-            payload = verify_google_token(credentials.credentials)
-        except Exception as exc:
-            logger.warning("Token verification failed: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail=f"Invalid or expired Google ID token: {exc}",
-                headers={"WWW-Authenticate": "Bearer"},
-            ) from exc
-
-        roles = extract_roles(payload)
-        return UserIdentity(
-            sub=payload["sub"],
-            email=payload.get("email"),
-            roles=roles,
-        )
-
-    if require_google:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authorization header with a Google ID token is required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
-    return UserIdentity(sub="anonymous", roles=[])
+secured_router = APIRouter(dependencies=[Depends(require_auth)])
 
 
 # ---------------------------------------------------------------------------
@@ -579,7 +542,7 @@ async def readyz():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Service not ready: {exc}",
-        )
+        ) from exc
 
 
 @app.get("/api/v1/metrics/observability", tags=["Observability"])
@@ -602,11 +565,8 @@ async def scan_codebase():
     }
 
 
-@app.post("/api/v1/query", response_model=RAGResponse, tags=["RAG"])
-async def query_rag(
-    request: RAGQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/query", response_model=RAGResponse, tags=["RAG"])
+async def query_rag(request: RAGQueryRequest):
     """
     Execute Zero-Trust Hybrid or Dense Vector Search:
     User roles are verified from Google ID token and enforced inside the
@@ -614,6 +574,7 @@ async def query_rag(
     Combines dense HNSW cosine similarity and sparse GIN full-text search with RRF,
     guarded by per-caller sliding-window rate limiting and token circuit breakers.
     """
+    user = current_user_ctx.get()
     caller_key = user.email or user.sub or "anonymous"
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
@@ -813,11 +774,8 @@ async def query_rag(
     )
 
 
-@app.post("/api/v1/query/stream", tags=["RAG"])
-async def query_rag_stream(
-    request: RAGQueryRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/query/stream", tags=["RAG"])
+async def query_rag_stream(request: RAGQueryRequest):
     """
     Execute Zero-Trust Hybrid or Dense Vector Search with real-time SSE token streaming.
     Streams event chunks:
@@ -825,6 +783,7 @@ async def query_rag_stream(
     - {"event": "token", "token": "..."}
     - {"event": "done", "confidence_score": 0.95}
     """
+    user = current_user_ctx.get()
     caller_key = user.email or user.sub or "anonymous"
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
@@ -1022,16 +981,13 @@ async def query_rag_stream(
 # Document Ingestion & Catalog Endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/api/v1/documents", response_model=List[DocumentMetadataResponse], tags=["Documents"])
-async def list_documents(
-    limit: int = 50,
-    offset: int = 0,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.get("/api/v1/documents", response_model=List[DocumentMetadataResponse], tags=["Documents"])
+async def list_documents(limit: int = 50, offset: int = 0):
     """
     List documents pre-filtered by caller's verified roles using PostgreSQL GIN index.
     Fails closed if user has no roles.
     """
+    user = current_user_ctx.get()
     if not user.roles:
         return []
     try:
@@ -1050,18 +1006,16 @@ async def list_documents(
         ]
     except Exception as exc:
         logger.error("Failed to list documents: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error retrieving document catalog.")
+        raise HTTPException(status_code=500, detail="Database error retrieving document catalog.") from exc
 
 
-@app.post("/api/v1/documents", response_model=DocumentIngestResponse, tags=["Documents"])
-async def ingest_document(
-    doc: DocumentIngestRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/documents", response_model=DocumentIngestResponse, tags=["Documents"])
+async def ingest_document(doc: DocumentIngestRequest):
     """
     Ingest a document with 64KB block SHA-256 deduplication and halfvec(1536) embedding upsert.
     Requires caller to possess at least one of the roles assigned to the document, or role 'admin'.
     """
+    user = current_user_ctx.get()
     if not ("admin" in user.roles or any(r in user.roles for r in doc.allowed_roles)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1137,15 +1091,13 @@ async def ingest_document(
     )
 
 
-@app.delete("/api/v1/documents/{document_id}", response_model=DocumentDeleteResponse, tags=["Documents"])
-async def delete_document(
-    document_id: str,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.delete("/api/v1/documents/{document_id}", response_model=DocumentDeleteResponse, tags=["Documents"])
+async def delete_document(document_id: str):
     """
     Delete a document and cascade deletion to all associated document chunks.
     Requires role 'admin' or role 'engineer'.
     """
+    user = current_user_ctx.get()
     if "admin" not in user.roles and "engineer" not in user.roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1170,15 +1122,13 @@ async def delete_document(
 # Token Consumption & Managed Limits Endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/api/v1/tokens/usage", response_model=List[TokenManagedLimitResponse], tags=["Token Budget"])
-async def get_token_usage(
-    caller_id: Optional[str] = None,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.get("/api/v1/tokens/usage", response_model=List[TokenManagedLimitResponse], tags=["Token Budget"])
+async def get_token_usage(caller_id: Optional[str] = None):
     """
     Retrieve token consumption and managed limits for a caller or global fleet.
     Caller identity defaults to authenticated user's sub/email if caller_id is not specified.
     """
+    user = current_user_ctx.get()
     target = caller_id or user.email or user.sub or "anonymous"
     try:
         limits = await DatabaseManager.get_token_managed_limits(caller_id=target)
@@ -1223,15 +1173,13 @@ async def get_token_usage(
         ]
 
 
-@app.post("/api/v1/tokens/limit", tags=["Token Budget"])
-async def configure_token_limit(
-    request: TokenLimitUpdateRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/tokens/limit", tags=["Token Budget"])
+async def configure_token_limit(request: TokenLimitUpdateRequest):
     """
     Configure a managed token limit, toggle limit enforcement (`enforce_limit`),
     or toggle emergency shutoff (`is_blocked`) to turn off token consumption.
     """
+    user = current_user_ctx.get()
     if "admin" not in user.roles and "engineer" not in user.roles and request.caller_id not in (user.email, user.sub, "anonymous", "legacy-header-user"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1265,11 +1213,8 @@ async def configure_token_limit(
         }
 
 
-@app.post("/api/v1/tokens/reset", tags=["Token Budget"])
-async def reset_token_usage(
-    request: TokenResetRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/tokens/reset", tags=["Token Budget"])
+async def reset_token_usage(request: TokenResetRequest):
     """Reset accumulated token usage and clear blocked state for a caller."""
     api_token_breaker.reset(request.caller_id)
     try:
@@ -1280,13 +1225,10 @@ async def reset_token_usage(
         return {"status": "success", "caller_id": request.caller_id, "reset_db": False}
 
 
-@app.get("/api/v1/tokens/ledger", tags=["Token Budget"])
-async def get_token_ledger(
-    caller_id: Optional[str] = None,
-    limit: int = 50,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.get("/api/v1/tokens/ledger", tags=["Token Budget"])
+async def get_token_ledger(caller_id: Optional[str] = None, limit: int = 50):
     """Retrieve individual token consumption transaction ledger events from the database."""
+    user = current_user_ctx.get()
     target = caller_id or user.email or user.sub or "anonymous"
     try:
         events = await DatabaseManager.get_token_usage_ledger(caller_id=target, limit=limit)
@@ -1302,16 +1244,14 @@ async def get_token_ledger(
 # ---------------------------------------------------------------------------
 
 
-@app.post("/api/v1/memory/chat", tags=["Shared Memory"])
-async def memory_chat(
-    request: MemoryChatRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/memory/chat", tags=["Shared Memory"])
+async def memory_chat(request: MemoryChatRequest):
     """
     Append a message to a shared chat thread (or start a new thread), persisted
     in PostgreSQL so every worker, agent, and chat session sees it. Thread
     visibility is governed by allowed_roles (defaults to the caller's roles).
     """
+    user = current_user_ctx.get()
     thread_roles = sanitize_roles_for_query(request.allowed_roles) if request.allowed_roles else list(user.roles)
     if not thread_roles:
         # Fail closed: a thread with no authorized roles is not shareable.
@@ -1358,16 +1298,14 @@ async def memory_chat(
         ) from exc
 
 
-@app.post("/api/v1/memory/recall", tags=["Shared Memory"])
-async def memory_recall(
-    request: MemoryRecallRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/memory/recall", tags=["Shared Memory"])
+async def memory_recall(request: MemoryRecallRequest):
     """
     Recall shared memories — semantically relevant agent facts and chat messages
     visible to the caller's roles — from the pgvector-backed shared memory store.
     Fails closed to an empty result when the caller resolves to zero roles.
     """
+    user = current_user_ctx.get()
     try:
         recall = await SharedMemoryStore.recall(
             query=request.query,
@@ -1381,15 +1319,13 @@ async def memory_recall(
         return {"query": request.query, "memories": [], "chat_messages": [], "total": 0, "error": str(exc)}
 
 
-@app.post("/api/v1/memory/fact", tags=["Shared Memory"])
-async def memory_store_fact(
-    request: MemoryFactRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/memory/fact", tags=["Shared Memory"])
+async def memory_store_fact(request: MemoryFactRequest):
     """
     Store a durable cross-agent memory fact (key/value) with a semantic embedding,
     visible to the authorized roles. Upserts on key. Engineer/Admin only.
     """
+    user = current_user_ctx.get()
     if "admin" not in user.roles and "engineer" not in user.roles:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1421,12 +1357,10 @@ async def memory_store_fact(
         ) from exc
 
 
-@app.get("/api/v1/memory/threads", tags=["Shared Memory"])
-async def memory_list_threads(
-    limit: int = 50,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.get("/api/v1/memory/threads", tags=["Shared Memory"])
+async def memory_list_threads(limit: int = 50):
     """List shared chat threads visible to the caller's roles (RBAC pre-filtered)."""
+    user = current_user_ctx.get()
     try:
         threads = await SharedMemoryStore.list_threads(
             user_roles=list(user.roles), limit=limit,
@@ -1437,12 +1371,10 @@ async def memory_list_threads(
         return {"count": 0, "threads": [], "error": str(exc)}
 
 
-@app.post("/api/v1/memory/cleanup", tags=["Shared Memory"])
-async def memory_cleanup_endpoint(
-    request: MemoryCleanupRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/memory/cleanup", tags=["Shared Memory"])
+async def memory_cleanup_endpoint(request: MemoryCleanupRequest):
     """Purge expired shared chat messages older than ``older_than_days`` (engineer/admin only)."""
+    user = current_user_ctx.get()
     caller_roles = {r.lower() for r in user.roles}
     if not caller_roles.intersection({"engineer", "admin"}):
         raise HTTPException(
@@ -1460,12 +1392,10 @@ async def memory_cleanup_endpoint(
         ) from exc
 
 
-@app.post("/api/v1/memory/summary", tags=["Shared Memory"])
-async def memory_store_summary_endpoint(
-    request: MemorySummaryRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/memory/summary", tags=["Shared Memory"])
+async def memory_store_summary_endpoint(request: MemorySummaryRequest):
     """Store a rolling summary of a shared chat thread as a durable agent memory fact."""
+    user = current_user_ctx.get()
     try:
         summary_roles = (
             sanitize_roles_for_query(request.allowed_roles)
@@ -1519,12 +1449,10 @@ class IncidentEvalRequest(BaseModel):
     runs_per_case: int = Field(default=1, ge=1, le=5)
 
 
-@app.post("/api/v1/incidents/investigate", tags=["Incident Investigator"])
-async def incident_investigate_endpoint(
-    request: IncidentInvestigateRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/incidents/investigate", tags=["Incident Investigator"])
+async def incident_investigate_endpoint(request: IncidentInvestigateRequest):
     """Run the guarded Incident Investigator Agent on a structured alert."""
+    user = current_user_ctx.get()
     from datetime import datetime
 
     from incident_agent import (
@@ -1564,12 +1492,10 @@ async def incident_investigate_endpoint(
     return await investigator.investigate(incident)
 
 
-@app.post("/api/v1/incidents/webhook", tags=["Incident Investigator"])
-async def incident_webhook_endpoint(
-    request: Request,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/incidents/webhook", tags=["Incident Investigator"])
+async def incident_webhook_endpoint(request: Request):
     """HMAC-SHA256-verified alert webhook entry point for Incident Investigator Agent."""
+    user = current_user_ctx.get()
     from incident_agent import handle_alert_webhook
 
     allowed = {"engineer", "admin"}
@@ -1593,12 +1519,10 @@ async def incident_webhook_endpoint(
     return result
 
 
-@app.post("/api/v1/incidents/eval", tags=["Incident Investigator"])
-async def incident_eval_endpoint(
-    request: IncidentEvalRequest,
-    user: UserIdentity = Depends(get_current_user),
-):
+@secured_router.post("/api/v1/incidents/eval", tags=["Incident Investigator"])
+async def incident_eval_endpoint(request: IncidentEvalRequest):
     """Run the 30-case Incident Investigator replay evaluation scoreboard."""
+    user = current_user_ctx.get()
     from dataclasses import asdict, is_dataclass
 
     from incident_agent import ReplayEvaluator
@@ -1724,6 +1648,8 @@ async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
 # sub-app's internal /mcp endpoint is reachable at the outer /mcp path with no
 # redirect, and the combined lifespan (above) keeps its session manager alive.
 # See https://gofastmcp.com/deployment/http#integration-with-web-frameworks
+app.include_router(secured_router)
+
 if mcp_http_app is not None:
     app.mount("/", mcp_http_app)
     logger.info("Mounted FastMCP 4 Streamable HTTP application at /mcp")

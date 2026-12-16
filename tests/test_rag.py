@@ -112,8 +112,8 @@ def test_query_with_legacy_header_when_require_google_false(monkeypatch):
 
 def test_query_with_verified_google_token(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
-    with patch("app.main.verify_google_token") as mock_verify, \
-         patch("app.main.extract_roles") as mock_extract, \
+    with patch("app.auth.dependencies.verify_google_token") as mock_verify, \
+         patch("app.auth.dependencies.extract_roles") as mock_extract, \
          patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search, \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:

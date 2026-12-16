@@ -1,9 +1,12 @@
 import hashlib
+import inspect
 import json
 import logging
 import os
 import sys
 import time
+from contextvars import ContextVar
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
@@ -634,6 +637,60 @@ def check_tool_permission(tool_name: str, roles: Optional[List[str]]) -> Tuple[b
     if any(r in required for r in roles):
         return True, None
     return False, f"Tool authorization error: Tool '{tool_name}' requires one of {required}. Current roles: {roles}"
+
+
+mcp_roles_ctx: ContextVar[Optional[List[str]]] = ContextVar("mcp_roles_ctx", default=None)
+
+
+def secured_mcp_tool(tool_name: str):
+    """
+    Reusable FastMCP tool decorator that enforces Bearer/auth_token verification
+    and tool-level RBAC via ``check_tool_permission``, storing the resolved
+    roles in ``mcp_roles_ctx`` for the duration of the call.
+    """
+
+    def decorator(fn):
+        if inspect.iscoroutinefunction(fn):
+
+            @mcp.tool(annotations=TOOL_ANNOTATIONS[tool_name])
+            @wraps(fn)
+            async def async_wrapper(*args, **kwargs):
+                roles, auth_err = _resolve_tool_roles(
+                    kwargs.get("auth_token"), kwargs.get("user_roles")
+                )
+                if auth_err:
+                    return f"⛔ {auth_err}"
+                allowed_acl, acl_err = check_tool_permission(tool_name, roles)
+                if not allowed_acl:
+                    return f"⛔ {acl_err}"
+                ctx_tok = mcp_roles_ctx.set(roles)
+                try:
+                    return await fn(*args, **kwargs)
+                finally:
+                    mcp_roles_ctx.reset(ctx_tok)
+
+            return async_wrapper
+
+        @mcp.tool(annotations=TOOL_ANNOTATIONS[tool_name])
+        @wraps(fn)
+        def sync_wrapper(*args, **kwargs):
+            roles, auth_err = _resolve_tool_roles(
+                kwargs.get("auth_token"), kwargs.get("user_roles")
+            )
+            if auth_err:
+                return f"⛔ {auth_err}"
+            allowed_acl, acl_err = check_tool_permission(tool_name, roles)
+            if not allowed_acl:
+                return f"⛔ {acl_err}"
+            ctx_tok = mcp_roles_ctx.set(roles)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                mcp_roles_ctx.reset(ctx_tok)
+
+        return sync_wrapper
+
+    return decorator
 
 
 def _resolve_caller_attribution(auth_token: Optional[str] = None) -> Dict[str, str]:
@@ -2105,7 +2162,7 @@ async def memory_store_summary(
         return f"⛔ {err_msg}"
 
 
-@mcp.tool(annotations=TOOL_ANNOTATIONS["incident_investigate"])
+@secured_mcp_tool("incident_investigate")
 async def incident_investigate(
     incident_id: str,
     title: str,
@@ -2123,12 +2180,7 @@ async def incident_investigate(
     from incident_agent import Incident, IncidentInvestigator, IncidentSeverity, RunBudgets
 
     t_start = time.perf_counter()
-    roles, auth_err = _resolve_tool_roles(auth_token)
-    if auth_err:
-        return f"⛔ {auth_err}"
-    allowed_acl, acl_err = check_tool_permission("incident_investigate", roles)
-    if not allowed_acl:
-        return f"⛔ {acl_err}"
+    roles = mcp_roles_ctx.get()
     try:
         fired_at = datetime.fromisoformat(alert_fired_at.replace("Z", "+00:00"))
         incident = Incident(
@@ -2154,7 +2206,7 @@ async def incident_investigate(
         return f"⛔ Incident investigation failed: {exc}"
 
 
-@mcp.tool(annotations=TOOL_ANNOTATIONS["incident_webhook"])
+@secured_mcp_tool("incident_webhook")
 async def incident_webhook(
     payload_json: str,
     signature: Optional[str] = None,
@@ -2164,12 +2216,7 @@ async def incident_webhook(
     from incident_agent import handle_alert_webhook
 
     t_start = time.perf_counter()
-    roles, auth_err = _resolve_tool_roles(auth_token)
-    if auth_err:
-        return f"⛔ {auth_err}"
-    allowed_acl, acl_err = check_tool_permission("incident_webhook", roles)
-    if not allowed_acl:
-        return f"⛔ {acl_err}"
+    roles = mcp_roles_ctx.get()
     secret = os.getenv("INCIDENT_WEBHOOK_SECRET", "dev-incident-secret")
     result = handle_alert_webhook(body=payload_json.encode("utf-8"), signature=signature, secret=secret)
     tracer.record_mcp_tool_execution(
@@ -2182,7 +2229,7 @@ async def incident_webhook(
     return json.dumps(result, indent=2)
 
 
-@mcp.tool(annotations=TOOL_ANNOTATIONS["incident_eval"])
+@secured_mcp_tool("incident_eval")
 async def incident_eval(
     use_orchestrator: bool = True,
     runs_per_case: int = 1,
@@ -2194,12 +2241,7 @@ async def incident_eval(
     from incident_agent import ReplayEvaluator
 
     t_start = time.perf_counter()
-    roles, auth_err = _resolve_tool_roles(auth_token)
-    if auth_err:
-        return f"⛔ {auth_err}"
-    allowed_acl, acl_err = check_tool_permission("incident_eval", roles)
-    if not allowed_acl:
-        return f"⛔ {acl_err}"
+    roles = mcp_roles_ctx.get()
     evaluator = ReplayEvaluator(runs=runs_per_case)
     scoreboard = await evaluator.run_suite()
     result = asdict(scoreboard) if is_dataclass(scoreboard) else vars(scoreboard)
