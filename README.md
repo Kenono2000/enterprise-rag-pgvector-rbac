@@ -60,6 +60,15 @@ flowchart LR
 | **Runaway Agent Loops / Spend** | Sliding-window rate limit (60/min), token circuit breakers (8K/50K), 12-step cap, DB kill switch (`is_blocked`), webhook timeout | `app/mcp/gateway.py`, `token_managed_limits.is_blocked`, `incident_agent/loop.py` | "Agents hit hard token, step, and rate ceilings plus a DB kill switch before cost or loops can spiral." |
 | **Unsafe Tool Calls / Prompt Drift** | Strict Pydantic v2 `extra="forbid"`, JWT `UserClaims` validation, read-only default tools | `app/auth/claims.py::UserClaims`, `app/mcp/gateway.py`, `incident_agent/tools.py` | "Every REST and MCP contract rejects unknown fields with 422 and defaults to least-privilege read-only access." |
 | **Unverified AI-Generated Code** | AST static analysis (`exec`/`eval`/`__import__`), secret/quality gate, hermetic `pytest -W error` | `agent/guardrails.py::PolicyEngine`, `quality-gate`, `tests/test_architectural_invariants.py` | "Generated patches are treated as untrusted until they pass AST checks, zero-warning tests, and architectural invariants." |
+### 1.d 15-Minute Reviewer Walkthrough
+| Focus Area | Entry Point | What to Inspect | Verification |
+| :--- | :--- | :--- | :--- |
+| **In-DB RBAC & HNSW** | `app/db/manager.py` | `allowed_roles ?\| $2::text[]` GIN pre-filter, `halfvec(1536)`, `configure_iterative_scan()`, CTE RRF | `tests/test_security_rbac.py`, `tests/test_hybrid_search.py` |
+| **Auth, Claims & Roles** | `app/auth/claims.py`, `app/auth/role_mapper.py` | Strict `UserClaims` (`extra="forbid"`), `sanitize_roles_for_query()`, JWKS `exp`/`iat`/`iss`/`aud` | `tests/test_auth.py`, `tests/test_role_sanitization_contract.py` |
+| **FastMCP Gateway** | `app/mcp/gateway.py` | Zero-Trust MCP tools, 60 req/min limiter, 8K/50K token circuit breakers, `/api/v1/memory/*` parity | `tests/test_all_mcp_tools.py`, `tests/test_shared_memory.py` |
+| **RAG Triad Evaluator** | `app/rag/evaluator.py`, `app/rag/context.py` | Context Relevance, Faithfulness, Answer Relevance, `[Doc, Chunk]` citation grounding | `tests/test_deep_eval.py`, `tests/test_context_assembly.py` |
+| **Autonomous SDLC** | `agent/workflow.py`, `agent/guardrails.py` | LangGraph `PostgresCheckpointSaver`, CrewAI tiered roles, Hermes skills, AST `PolicyEngine` | `tests/test_agent.py`, `tests/test_architectural_invariants.py` |
+| **Incident Replay Suite** | `incident_agent/eval.py`, `incident_agent/guardrails.py` | 30-case replay (10 incidents $\times$ 3 permutations $\times$ 3 runs), `requires_human_approval` gate | `tests/test_incident_investigator.py` |
 ## 2. Architectural Invariants and Engineering Ownership
 ### 2.a Six Non-Negotiable Architectural Invariants (`tests/test_architectural_invariants.py`)
 | # | Invariant | Enforcement |
@@ -75,6 +84,12 @@ flowchart LR
 | :--- | :--- |
 | **What I Designed & Enforced** | System architecture, fail-closed in-DB RBAC pre-filtering, OAuth 2.0 PKCE / JWT `UserClaims` validation, FastMCP gateway contracts, token circuit breakers, and AST/CI quality gates. |
 | **How AI-Assisted Code Is Governed** | Where coding agents accelerated boilerplate, tests, or helper functions, every change is pinned by the full `pytest -W error` suite (390 passed, 1 skipped), `tests/test_architectural_invariants.py`, `tests/test_role_sanitization_contract.py` (24 cross-engine tests), and `quality-gate` secret/AST checks—so an agent cannot silently weaken RBAC or introduce unsafe calls. |
+### 2.c Multi-Tenant, Revocation and Adversarial Threat Matrix
+| Threat Vector | Enforcement & Design Boundary | Known Limit / Scale-Out Trade-Off | Test Coverage |
+| :--- | :--- | :--- | :--- |
+| **Cross-Tenant + Role Leakage** | Fail-closed `sanitize_roles_for_query()` + `WHERE d.allowed_roles ?\| $2::text[]` before vector ranking; empty roles short-circuit to `[]` without hitting the DB pool across all 4 engines. | Current schema models tenant/role boundaries inside `allowed_roles` JSONB; at high tenant count, partition `document_chunks` by `tenant_id` for physical isolation. | `tests/test_security_rbac.py`, `tests/test_role_sanitization_contract.py` |
+| **Token Expiry & Worker Revocation** | Stateless OAuth 2.0 PKCE + HMAC-SHA256 cookies (5-min PKCE state TTL) + JWKS RS256 verification requiring `exp`, `iat`, `sub`, `iss`, and `aud`. | Stateless JWT validation scales across workers with zero Redis, meaning mid-TTL revocation relies on short token lifetimes (or adding a shared `jti` denylist / `token_managed_limits.is_blocked` check). | `tests/test_auth.py`, `tests/test_mcp_auth.py` |
+| **Indirect Prompt Injection** | `app/services/governance_guard.py::sanitize_untrusted_chunk()` + `quality-gate` `UntrustedContentSanitizer` + `[Doc, Chunk]` citation fencing and `extra="forbid"` MCP tool schemas. | Regex/structural quarantine catches known directive/DOM smuggling; novel semantic jailbreaks are bounded by read-only default tools and groundedness checks. | `tests/test_rag_context_fencing.py`, `tests/test_governance_guard.py` |
 ## 3. In-Database RBAC and Vector Storage
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
@@ -116,6 +131,12 @@ LIMIT $3;
 | **Future: Denormalize `allowed_roles`** | Copy `allowed_roles` onto `document_chunks` with a GIN index so pgvector iterative scans filter directly on chunks and join `documents` only after `LIMIT $3`. |
 | **Future: Binary Quantization (`bit`) + Rescore** | Index `binary_quantize(embedding)::bit(1536)` with `bit_hamming_ops` (~32x smaller than `float32`) to fetch top-100 candidates, then rescore with `halfvec(1536)` or `float32`. |
 | **Future: Neighboring-Chunk Expansion & Partitioning** | Fetch `chunk_index ± 1` around matched chunks for richer LLM context; partition `document_chunks` by tenant/role and bind `$1::halfvec(1536)` directly as scale grows. |
+### 3.a Architecture Trade-Offs and Failure Boundaries
+| Design Choice | Benefit | Failure Mode / Cost Trade-Off | Mitigation |
+| :--- | :--- | :--- | :--- |
+| **`halfvec(1536)` + `hnsw.iterative_scan = 'relaxed_order'`** | ~50% vector RAM savings vs. `float32` and zero post-filter recall starvation on narrow roles. | Very selective roles (e.g., 1% of corpus) force deeper HNSW graph traversal, increasing tail query latency. | Dynamic `hnsw.max_scan_tuples` scaling by role cardinality (1 role 2x, 2 roles 1x, 3+ roles 0.5x) + partial HNSW index on `embedding_model`. |
+| **Single-Pass SQL CTE RRF** | Merges dense `halfvec` and sparse `tsvector` ranks in one DB round-trip without score-scale distortion. | Slightly heavier SQL plan and requires both dense/sparse branches to share the same `allowed_roles ?\|` pre-filter. | Automatic Python RRF fallback when needed; optional `CrossEncoder` (`ms-marco-MiniLM-L-6-v2`) re-ranking on top candidates. |
+| **`thinking_budget` Context Scaling** | Expands `ContextAssembler` budget (`4000 + thinking_budget / 4`, capped at 32K) for complex multi-hop queries. | Higher prompt token spend and TTFT latency when `thinking_budget` is elevated unnecessarily. | Opt-in per `RAGQueryRequest` (`DEFAULT_MAX_CONTEXT_TOKENS = 4000` by default) + SHA-256 `prefix_hash` for KV prefix caching. |
 ## 4. 5-Minute Quickstart and Runtime Stack
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
@@ -425,6 +446,11 @@ flowchart LR
 python -m incident_agent.mcp_server --transport streamable-http --port 8001  # Six read-only incident tools over FastMCP
 python -m pytest tests/test_incident_investigator.py -v                        # 53 hermetic tests + 30-case replay suite
 ```
+### 9.b Failure Taxonomy and Autonomy Boundaries
+| Scenario / Failure Class | What Breaks Without Guardrails | Implemented Control & Judgment Call |
+| :--- | :--- | :--- |
+| **Ambiguous Multi-Change Incidents** | Single-pass triage misattributes root cause when multiple deploys overlap (`CHG-4001`/`CHG-4002`). | `fixed_triage_pipeline` escalates to `ReasonActLoop` (12-step cap, repeat guard, confidence $\ge 0.85$) and parallel `logs`/`metrics`/`changes` analysts, verified across 30 replayed permutations (`1.000` pass rate). |
+| **SDLC Loops vs. Production Mutations** | Mid-workflow HITL prompts stall autonomous CI/test-fix loops, while unguarded prod writes risk outages. | Bounded SDLC runs under `autonomous_pr_review` (human gate at final PR review + AST/Ruff/`pytest -W error` invariants), whereas `incident_agent/guardrails.py` enforces `requires_human_approval=True` (`oncall-lead`) before any rollback or feature-flag flip. |
 
 ## 10. Reference and Diagnostics
 ### 10.a 11 Architectural and Security Q&A Items
