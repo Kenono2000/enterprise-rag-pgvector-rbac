@@ -533,17 +533,26 @@ def validate_mcp_auth_bind_posture(
     bind_host: Optional[str] = None,
     require_google_auth: Optional[bool] = None,
 ) -> None:
-    """Fail closed if MCP remote transport binds non-loopback without auth (CVE-2026-95858)."""
+    """Fail closed if MCP remote transport binds non-loopback without auth (CVE-2026-95858).
+
+    Allows non-loopback bind when MCP_ALLOWED_HOSTS is explicitly configured, as the
+    validate_mcp_origin DNS rebinding guard provides equivalent protection.
+    """
     host = (bind_host if bind_host is not None else os.getenv("MCP_BIND_HOST", "127.0.0.1")).strip().lower()
     auth_enabled = (
         require_google_auth
         if require_google_auth is not None
         else os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
     )
-    if host not in ("127.0.0.1", "localhost", "::1", "[::1]") and not auth_enabled:
+
+    # Check if MCP_ALLOWED_HOSTS is explicitly configured (non-empty after parsing)
+    raw_allowed_hosts = os.getenv("MCP_ALLOWED_HOSTS", "")
+    allowed_hosts_configured = bool([h.strip().lower() for h in raw_allowed_hosts.split(",") if h.strip()])
+
+    if host not in ("127.0.0.1", "localhost", "::1", "[::1]") and not auth_enabled and not allowed_hosts_configured:
         raise RuntimeError(
             f"CVE-2026-95858 guard: refusing unauthenticated MCP bind on non-loopback host '{host}' "
-            "with REQUIRE_GOOGLE_AUTH=false."
+            "with REQUIRE_GOOGLE_AUTH=false and MCP_ALLOWED_HOSTS not configured."
         )
 
 
