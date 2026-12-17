@@ -106,6 +106,7 @@ async def test_fastmcp_pre_and_post_call_guardrails(monkeypatch):
     patch_res = await propose_patch(
         branch_name="feature/safe",
         patch_content='url = "http://169.254.169.254/latest/meta-data/"',
+        user_roles=["engineer"],
     )
     assert "⛔ Patch security gate failed" in patch_res
 

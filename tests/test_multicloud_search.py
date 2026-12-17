@@ -151,7 +151,7 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
             {
                 "document_id": "gcp-doc-1",
                 "title": "Google Cloud Reference",
-                "content": "Vertex AI Vector Search content.",
+                "content": "Vertex AI Vector Search integration is active.",
                 "chunk_index": 0,
                 "allowed_roles": ["engineer"],
                 "similarity": 0.94,

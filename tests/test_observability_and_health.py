@@ -98,8 +98,15 @@ def test_chat_completion_stream_sync_generator():
     assert len(full_text.strip()) > 0
 
 
-def test_observability_metrics_endpoint():
+def test_observability_metrics_endpoint(monkeypatch):
     """Verify /api/v1/metrics/observability returns structured telemetry summary and recent traces."""
+    from app.main import UserIdentity, get_current_user
+
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="obs-admin", roles=["admin"]),
+    )
     response = client.get("/api/v1/metrics/observability")
     assert response.status_code == 200
     data = response.json()

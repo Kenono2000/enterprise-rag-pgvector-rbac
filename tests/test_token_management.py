@@ -213,7 +213,14 @@ async def test_db_set_managed_limit_and_reset():
 
 def test_api_token_usage_endpoint(monkeypatch):
     """Test GET /api/v1/tokens/usage returns quota and usage metrics."""
+    from app.main import UserIdentity, get_current_user
+
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setitem(
+        app.dependency_overrides,
+        get_current_user,
+        lambda: UserIdentity(sub="dev-user", roles=["engineer"]),
+    )
     with patch.object(DatabaseManager, "get_token_managed_limits", new_callable=AsyncMock) as mock_limits:
         mock_limits.return_value = [
             {
