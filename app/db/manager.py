@@ -230,10 +230,14 @@ class DatabaseManager:
 
             # Use SSL if connecting to a cloud provider (common requirement)
             # Most hosted DBs require SSL; 'require' is a safe default for production.
+            from app.config import get_db_pool_config
+
+            pool_config = get_db_pool_config()
             cls._pool = await asyncpg.create_pool(
                 db_url,
-                min_size=1,
-                max_size=5,
+                min_size=pool_config["min_size"],
+                max_size=pool_config["max_size"],
+                command_timeout=pool_config["command_timeout"],
                 init=cls.configure_iterative_scan,
                 ssl="require" if "localhost" not in db_url else None
             )

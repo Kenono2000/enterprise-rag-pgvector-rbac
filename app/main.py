@@ -1,4 +1,4 @@
-""""
+"""
 app/main.py
 -----------
 Primary FastAPI application entry point for Zero-Trust Enterprise RAG.
@@ -23,11 +23,10 @@ import re
 from pathlib import Path
 from typing import List, Optional, Any
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from app.auth.dependencies import (
     UserIdentity,  # noqa: F401
@@ -37,17 +36,16 @@ from app.auth.dependencies import (
     require_auth,
     require_roles,  # noqa: F401
 )
-from app.db import DatabaseManager, generate_embedding, chat_completion, chat_completion_stream, get_vector_search_adapter
+from app.db import DatabaseManager, generate_embedding, get_active_chat_model, chat_completion, chat_completion_stream, get_vector_search_adapter
+from app.services.governance_guard import evaluate_rag_response, provenance_headers
 from app.rag import ContextAssembler, RAGTriadEvaluator
+from app.rag.runtime import api_rate_limiter, api_token_breaker
 from agent.guardrails import PolicyEngine
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.role_mapper import sanitize_roles_for_query
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
-from agent.guardrails import (
-    SlidingWindowRateLimiter,
-    TokenCircuitBreaker,
-)
+from agent.guardrails import TokenCircuitBreaker
 
 
 def get_db() -> DatabaseManager:
@@ -188,15 +186,21 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
     }
 
 
-# Gateway-level sliding-window rate limiter & token circuit breaker
-api_rate_limiter = SlidingWindowRateLimiter(
-    max_requests=int(os.getenv("API_RATE_LIMIT_MAX_REQUESTS", "60")),
-    window_seconds=float(os.getenv("API_RATE_LIMIT_WINDOW_SECONDS", "60")),
-)
-api_token_breaker = TokenCircuitBreaker(
-    max_tokens_per_request=int(os.getenv("API_MAX_TOKENS_PER_REQUEST", "8000")),
-    max_tokens_per_issue=int(os.getenv("API_MAX_TOKENS_PER_ISSUE", "50000")),
-)
+def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool) -> tuple[str, bool]:
+    """Apply moderation, PII redaction, and domain disclaimers to a final answer."""
+    gov = evaluate_rag_response(
+        prompt=question,
+        draft_answer=answer_text,
+        authorized_chunks=[],
+        domain=os.getenv("GOVERNANCE_DOMAIN") or None,
+        check_groundedness=False,
+    )
+    if gov.blocked:
+        return (
+            gov.blocked_message or "Your request or response was blocked by the active governance policy.",
+            True,
+        )
+    return gov.sanitized_text, gate_blocked
 
 
 # ---------------------------------------------------------------------------
@@ -213,16 +217,30 @@ class Citation(BaseModel):
 
 
 class RAGQueryRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    question: str = Field(..., min_length=1, json_schema_extra={"example": "What is my life purpose in God's eyes?"})
-    mode: str = Field(default="hybrid", description="Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense'")
+    question: str = Field(..., min_length=1, max_length=4000, json_schema_extra={"example": "What is my life purpose in God's eyes?"})
+    mode: str = Field(
+        default="hybrid",
+        validation_alias=AliasChoices("mode", "search_mode"),
+        description="Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')",
+    )
     thinking_budget: Optional[int] = Field(
         default=0,
         ge=0,
         le=128000,
         description="Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex queries)",
     )
+
+    @field_validator("mode")
+    @classmethod
+    def _validate_mode(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized == "vector":
+            normalized = "dense"
+        if normalized not in {"hybrid", "dense"}:
+            raise ValueError("mode must be 'hybrid' or 'dense'")
+        return normalized
 
 
 class RAGResponse(BaseModel):
@@ -545,18 +563,30 @@ async def readyz():
         ) from exc
 
 
-@app.get("/api/v1/metrics/observability", tags=["Observability"])
+@secured_router.get("/api/v1/metrics/observability", tags=["Observability"])
 async def get_observability_metrics():
-    """Return in-memory telemetry snapshot, trace summary counts, and OpenTelemetry status."""
+    """Return in-memory telemetry snapshot (admin/compliance_auditor only)."""
+    user = current_user_ctx.get()
+    if not {"admin", "compliance_auditor"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: observability telemetry requires admin or compliance_auditor role.",
+        )
     return {
         "summary": tracer.get_metrics_summary(),
         "recent_traces": tracer.get_recent_metrics(limit=20),
     }
 
 
-@app.get("/api/v1/scan", tags=["Observability"])
+@secured_router.get("/api/v1/scan", tags=["Observability"])
 async def scan_codebase():
-    """Scan all project source code and print events & errors to the service console."""
+    """Scan all project source code for events & errors (admin only)."""
+    user = current_user_ctx.get()
+    if "admin" not in user.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: codebase scan requires admin role.",
+        )
     result = scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
     return {
         "status": "completed",
@@ -566,7 +596,7 @@ async def scan_codebase():
 
 
 @secured_router.post("/api/v1/query", response_model=RAGResponse, tags=["RAG"])
-async def query_rag(request: RAGQueryRequest):
+async def query_rag(request: RAGQueryRequest, response: Response):
     """
     Execute Zero-Trust Hybrid or Dense Vector Search:
     User roles are verified from Google ID token and enforced inside the
@@ -626,9 +656,7 @@ async def query_rag(request: RAGQueryRequest):
     query_vector = await generate_embedding(request.question)
 
     backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
-    if isinstance(DatabaseManager.secure_search, (AsyncMock, MagicMock)) and not isinstance(DatabaseManager.hybrid_search, (AsyncMock, MagicMock)):
-        rows = await DatabaseManager.secure_search(query_vector, user.roles)
-    elif backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
+    if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
         adapter = get_vector_search_adapter(backend)
         rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
@@ -681,6 +709,8 @@ async def query_rag(request: RAGQueryRequest):
     )
     prompt = assembly.prompt
 
+    active_model = get_active_chat_model()
+    response.headers.update(provenance_headers(active_model))
     gen_start = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
     sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -696,6 +726,7 @@ async def query_rag(request: RAGQueryRequest):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
+    answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
     p_tokens = len(prompt.split())
     c_tokens = len(answer_text.split())
     tracer.record_rag_triad(
@@ -718,7 +749,7 @@ async def query_rag(request: RAGQueryRequest):
         triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
     tracer.record_generation(
-        model="gpt-4o-mini",
+        model=active_model,
         prompt_tokens=p_tokens,
         completion_tokens=c_tokens,
         duration_ms=gen_ms,
@@ -728,7 +759,7 @@ async def query_rag(request: RAGQueryRequest):
         answer=answer_text,
         roles=user.roles,
         duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-        model="gpt-4o-mini",
+        model=active_model,
     )
 
     # Record extended thinking budget usage in observability
@@ -746,7 +777,7 @@ async def query_rag(request: RAGQueryRequest):
             caller_id=caller_key,
             prompt_tokens=p_tokens,
             completion_tokens=c_tokens,
-            model="gpt-4o-mini",
+            model=active_model,
             operation_type="rag_query",
             metadata={"mode": request.mode, "citations_count": len(citations)},
         )
@@ -761,10 +792,24 @@ async def query_rag(request: RAGQueryRequest):
             document_ids=doc_ids,
             chunk_indices=chunk_idxs,
             retrieval_backend=backend,
-            triad_status=triad_score.status,
+            triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
         )
     except Exception as exc:
         logger.debug("Database retrieval audit recording deferred: %s", exc)
+
+    try:
+        await DatabaseManager.record_evaluation_score(
+            caller_id=caller_key,
+            roles=user.roles,
+            layer="api",
+            model=active_model,
+            query_sha256=query_sha,
+            triad_score=triad_score,
+            gate_blocked=gate_blocked,
+            duration_ms=gen_ms,
+        )
+    except Exception as exc:
+        logger.debug("Database evaluation score recording deferred: %s", exc)
 
     return RAGResponse(
         answer=answer_text,
@@ -785,6 +830,7 @@ async def query_rag_stream(request: RAGQueryRequest):
     """
     user = current_user_ctx.get()
     caller_key = user.email or user.sub or "anonymous"
+    active_model = get_active_chat_model()
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
         if not v.startswith("Syntax error in code:")
@@ -832,9 +878,7 @@ async def query_rag_stream(request: RAGQueryRequest):
     query_vector = await generate_embedding(request.question)
 
     backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
-    if isinstance(DatabaseManager.secure_search, (AsyncMock, MagicMock)) and not isinstance(DatabaseManager.hybrid_search, (AsyncMock, MagicMock)):
-        rows = await DatabaseManager.secure_search(query_vector, user.roles)
-    elif backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
+    if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
         adapter = get_vector_search_adapter(backend)
         rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
@@ -902,6 +946,7 @@ async def query_rag_stream(request: RAGQueryRequest):
             answer=sanitized_stream_answer,
             context_chunks=rows,
         )
+        answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
         if gate_blocked:
             yield f"data: {json.dumps({'event': 'guardrail', 'blocked': True, 'safe_answer': answer_text, 'triad_status': triad_score.status})}\n\n"
         c_tokens = len(answer_text.split())
@@ -925,7 +970,7 @@ async def query_rag_stream(request: RAGQueryRequest):
             triad_status=triad_score.status,
         )
         tracer.record_generation(
-            model="gpt-4o-mini",
+            model=active_model,
             prompt_tokens=p_tokens,
             completion_tokens=c_tokens,
             duration_ms=gen_ms,
@@ -935,7 +980,7 @@ async def query_rag_stream(request: RAGQueryRequest):
             answer=answer_text,
             roles=user.roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-            model="gpt-4o-mini",
+            model=active_model,
         )
 
         try:
@@ -943,7 +988,7 @@ async def query_rag_stream(request: RAGQueryRequest):
                 caller_id=caller_key,
                 prompt_tokens=p_tokens,
                 completion_tokens=c_tokens,
-                model="gpt-4o-mini",
+                model=active_model,
                 operation_type="rag_query_stream",
                 metadata={"mode": request.mode, "citations_count": len(citations)},
             )
@@ -963,6 +1008,20 @@ async def query_rag_stream(request: RAGQueryRequest):
         except Exception as exc:
             logger.debug("Database retrieval audit recording deferred: %s", exc)
 
+        try:
+            await DatabaseManager.record_evaluation_score(
+                caller_id=caller_key,
+                roles=user.roles,
+                layer="api",
+                model=active_model,
+                query_sha256=query_sha,
+                triad_score=triad_score,
+                gate_blocked=gate_blocked,
+                duration_ms=gen_ms,
+            )
+        except Exception as exc:
+            logger.debug("Database evaluation score recording deferred: %s", exc)
+
         yield f"data: {json.dumps({'event': 'done', 'confidence_score': avg_confidence})}\n\n"
 
         # Record extended thinking budget usage in observability
@@ -974,7 +1033,11 @@ async def query_rag_stream(request: RAGQueryRequest):
             mode=f"{request.mode}:thinking-{thinking_budget}",
         )
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers=provenance_headers(active_model),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1125,10 +1188,21 @@ async def delete_document(document_id: str):
 @secured_router.get("/api/v1/tokens/usage", response_model=List[TokenManagedLimitResponse], tags=["Token Budget"])
 async def get_token_usage(caller_id: Optional[str] = None):
     """
-    Retrieve token consumption and managed limits for a caller or global fleet.
-    Caller identity defaults to authenticated user's sub/email if caller_id is not specified.
+    Retrieve token consumption and managed limits for the authenticated caller.
+    Cross-caller inspection requires the admin role.
     """
     user = current_user_ctx.get()
+    if not {"admin", "engineer", "compliance_auditor"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: token usage requires admin, engineer, or compliance_auditor role.",
+        )
+    self_ids = {v for v in (user.email, user.sub) if v}
+    if caller_id and caller_id not in self_ids and "admin" not in user.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: viewing another caller's token usage requires admin role.",
+        )
     target = caller_id or user.email or user.sub or "anonymous"
     try:
         limits = await DatabaseManager.get_token_managed_limits(caller_id=target)
@@ -1215,7 +1289,13 @@ async def configure_token_limit(request: TokenLimitUpdateRequest):
 
 @secured_router.post("/api/v1/tokens/reset", tags=["Token Budget"])
 async def reset_token_usage(request: TokenResetRequest):
-    """Reset accumulated token usage and clear blocked state for a caller."""
+    """Reset accumulated token usage and clear blocked state for a caller (admin/engineer)."""
+    user = current_user_ctx.get()
+    if not {"admin", "engineer"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: resetting token usage requires admin or engineer role.",
+        )
     api_token_breaker.reset(request.caller_id)
     try:
         success = await DatabaseManager.reset_token_usage(request.caller_id)
@@ -1227,8 +1307,19 @@ async def reset_token_usage(request: TokenResetRequest):
 
 @secured_router.get("/api/v1/tokens/ledger", tags=["Token Budget"])
 async def get_token_ledger(caller_id: Optional[str] = None, limit: int = 50):
-    """Retrieve individual token consumption transaction ledger events from the database."""
+    """Retrieve token consumption ledger events for the caller (admin can view others)."""
     user = current_user_ctx.get()
+    if not {"admin", "engineer", "compliance_auditor"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: token ledger requires admin, engineer, or compliance_auditor role.",
+        )
+    self_ids = {v for v in (user.email, user.sub) if v}
+    if caller_id and caller_id not in self_ids and "admin" not in user.roles:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: viewing another caller's token ledger requires admin role.",
+        )
     target = caller_id or user.email or user.sub or "anonymous"
     try:
         events = await DatabaseManager.get_token_usage_ledger(caller_id=target, limit=limit)
@@ -1264,6 +1355,7 @@ async def memory_chat(request: MemoryChatRequest):
                 message=request.message,
                 role=request.role,
                 metadata={"caller_sub": user.sub, "caller_email": user.email},
+                user_roles=list(user.roles),
             )
         else:
             tid = await SharedMemoryStore.create_thread(
@@ -1281,6 +1373,7 @@ async def memory_chat(request: MemoryChatRequest):
                 message=request.message,
                 role=request.role,
                 metadata={"caller_sub": user.sub, "caller_email": user.email},
+                user_roles=list(user.roles),
             )
         if not msg_id:
             raise HTTPException(
@@ -1396,6 +1489,11 @@ async def memory_cleanup_endpoint(request: MemoryCleanupRequest):
 async def memory_store_summary_endpoint(request: MemorySummaryRequest):
     """Store a rolling summary of a shared chat thread as a durable agent memory fact."""
     user = current_user_ctx.get()
+    if not {"admin", "engineer"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: storing thread summaries requires admin or engineer role.",
+        )
     try:
         summary_roles = (
             sanitize_roles_for_query(request.allowed_roles)
@@ -1407,6 +1505,7 @@ async def memory_store_summary_endpoint(request: MemorySummaryRequest):
             summary=request.summary,
             allowed_roles=summary_roles,
             message_count=request.message_count,
+            user_roles=list(user.roles),
         )
         if not memory_id:
             raise HTTPException(
@@ -1622,9 +1721,15 @@ class SDLCApproveRequest(BaseModel):
     expected_patch_sha256: Optional[str] = None
 
 
-@app.post("/api/v1/sdlc/approve", tags=["SDLC"])
+@secured_router.post("/api/v1/sdlc/approve", tags=["SDLC"])
 async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
     """Resume a paused HITL SDLC workflow checkpoint with human approval."""
+    user = current_user_ctx.get()
+    if not {"admin", "engineer", "executive"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: SDLC approval requires admin, engineer, or executive role.",
+        )
     from agent.workflow import LangGraphSDLCWorkflow
 
     try:

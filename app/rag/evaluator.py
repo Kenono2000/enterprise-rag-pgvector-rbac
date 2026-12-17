@@ -370,7 +370,7 @@ class RAGTriadEvaluator:
         strict_mode = (
             strict
             if strict is not None
-            else os.getenv("RAG_STRICT_GROUNDING_GATE", "false").lower() == "true"
+            else os.getenv("RAG_STRICT_GROUNDING_GATE", "true").lower() != "false"
         )
         sim_floor = (
             float(min_context_similarity)

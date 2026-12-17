@@ -7,7 +7,7 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
 | :--- | :--- |
 | `app/services/governance_guard.py` | Adds `evaluate_rag_response()`, `redact_pii()`, `sanitize_untrusted_chunk()`, `verify_groundedness()`, `provenance_headers()`, and domain compliance disclaimers. |
 | `tests/test_governance_guard.py` | Unit tests covering groundedness, PII redaction, prompt-injection quarantine, content moderation, and AI provenance headers. |
-| **Dynamic Context & Domain Control** | `domain` (`healthcare`, `legal`, `financial`) disclaimers and `X-AI-Generated` / `X-AI-Model` headers, wired to [`quality-gate`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance)'s `GovernancePipeline` across API, UI (`streamlit_app.py`), and MCP layers. |
+| **Dynamic Context & Domain Control** | `app/services/governance_guard.py::evaluate_rag_response()` applies output moderation, PII redaction, and optional `GOVERNANCE_DOMAIN` (`healthcare`, `legal`, `financial`) disclaimers in REST (`app/main.py`, `app/api/rag.py`) and Streamlit (`streamlit_app.py`); `provenance_headers()` emits `X-AI-Generated` / `X-AI-Model` response headers. The Streamlit UI also delegates to [`quality-gate`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance)'s `GovernancePipeline` when installed. |
 | **Cross-Repo `quality-gate` Wiring** | Delegates pre-commit/CI scanning, runtime `GovernancePipeline` presets, and AMM scoring to [`quality-gate`](../quality-gate/README.md) (see **7.i**). |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
@@ -18,7 +18,7 @@ flowchart LR
     end
     subgraph Gateways ["Gateways and Observability"]
         direction TB
-        API["FastAPI and FastMCP<br/>(RFC 9728 and ACLs)"] --> OTel["OpenTelemetry SDK<br/>(Jaeger Badger LSM)"]
+        API["FastAPI and FastMCP<br/>(RFC 9728 and ACLs)"] --> OTel["OpenTelemetry SDK<br/>(OTLP gRPC / App Insights)"]
     end
     subgraph SharedMem ["Shared Chat + Agent Memory"]
         direction TB
@@ -47,7 +47,7 @@ flowchart LR
 | # | Pillar | Core Focus | Key Outcome |
 | :--- | :--- | :--- | :--- |
 | **1** | **In-DB RBAC & Storage** | Pre-filtered `jsonb_ops` GIN + HNSW iterative scan | **~75% RAM savings**, zero recall starvation, in-DB token audit |
-| **2** | **Quickstart & Runtime** | Event-loop-scoped async pools, `SKIP LOCKED` outbox, Settings pool sizing | Kubernetes probe ready, **196 tests pass (0 skipped, 0 warnings)** |
+| **2** | **Quickstart & Runtime** | Event-loop-scoped async pools, `SKIP LOCKED` outbox, Settings pool sizing | Kubernetes probe ready, **390 tests pass (1 skipped, 0 warnings)** |
 | **3** | **Identity & Sessions** | Stateless OAuth 2.0 PKCE, HMAC state & encrypted cookies | F5 reload resilience, multi-worker scale-out, zero Redis, SOC-2 bounds |
 | **4** | **Ingestion & Hybrid RAG** | Contextual headers, 64KB SHA-256 de-dup, Adaptive RRF | **>0.90 Context Precision**, $O(1)$ skip for unchanged files |
 | **5** | **Gateways, OTel & SDLC** | Zero-Trust FastMCP Gateway, token budgets, OpenTelemetry, SDLC workflow | 60 req/min limits, JWT/TLS auth, 8K/50K token circuit breakers |
@@ -55,7 +55,7 @@ flowchart LR
 ### 1.c 🛡️ AI Governance & Control Matrix (60-Second Interview Cheat Sheet)
 | Governance Risk | Enforcement Mechanism in Code | Exact File / Symbol | Plain-Spoken Interview Answer |
 | :--- | :--- | :--- | :--- |
-| **Unauthorized Data Exposure** | Fail-closed role sanitization + SQL `allowed_roles ?| $2::text[]` pre-filter before vector ranking | `app/auth/role_mapper.py::sanitize_roles_for_query`, `app/db/manager.py` | "Permissions are enforced in SQL before vectors are ranked, so restricted chunks never enter the prompt." |
+| **Unauthorized Data Exposure** | Fail-closed role sanitization + SQL `allowed_roles ?\| $2::text[]` pre-filter before vector ranking | `app/auth/role_mapper.py::sanitize_roles_for_query`, `app/db/manager.py` | "Permissions are enforced in SQL before vectors are ranked, so restricted chunks never enter the prompt." |
 | **Hallucination / Ungrounded Claims** | Citation-tagged context assembly (`[Doc: <Title>, Chunk <N>]`) + regex grounding check + RAG Triad eval | `app/rag/context.py::ContextAssembler`, `agent/guardrails.py::GroundingGuardrail`, `app/rag/evaluator.py` | "Every chunk carries a source tag, and answers without verifiable `[Doc, Chunk]` citations are rejected." |
 | **Runaway Agent Loops / Spend** | Sliding-window rate limit (60/min), token circuit breakers (8K/50K), 12-step cap, DB kill switch (`is_blocked`), webhook timeout | `app/mcp/gateway.py`, `token_managed_limits.is_blocked`, `incident_agent/loop.py` | "Agents hit hard token, step, and rate ceilings plus a DB kill switch before cost or loops can spiral." |
 | **Unsafe Tool Calls / Prompt Drift** | Strict Pydantic v2 `extra="forbid"`, JWT `UserClaims` validation, read-only default tools | `app/auth/claims.py::UserClaims`, `app/mcp/gateway.py`, `incident_agent/tools.py` | "Every REST and MCP contract rejects unknown fields with 422 and defaults to least-privilege read-only access." |
@@ -64,7 +64,7 @@ flowchart LR
 ### 2.a Six Non-Negotiable Architectural Invariants (`tests/test_architectural_invariants.py`)
 | # | Invariant | Enforcement |
 | :--- | :--- | :--- |
-| 1 | **In-DB RBAC Pre-Filter** | Every retrieval SQL contains `allowed_roles ?| $N::text[]` with roles bound as parameters (never inlined); `schema.sql` GIN index uses default `jsonb_ops`. |
+| 1 | **In-DB RBAC Pre-Filter** | Every retrieval SQL contains `allowed_roles ?\| $N::text[]` with roles bound as parameters (never inlined); `migration/schema.sql` GIN index uses default `jsonb_ops`. |
 | 2 | **Empty-Role Short-Circuit** | `secure_search`, `hybrid_search`, `list_documents`, shared memory recall, and all four cloud adapters return `[]` without touching the DB pool when roles resolve to empty. |
 | 3 | **Structural Subtyping** | All retrieval adapters satisfy the `runtime_checkable` `VectorSearchProvider` protocol (`isinstance` + coroutine contract). |
 | 4 | **Event-Loop-Scoped Pools** | `DatabaseManager.get_pool()` caches per running event loop, reuses within a loop, and cleanly closes/recreates across loop changes (preventing `Event loop is closed` across Streamlit reruns). |
@@ -74,7 +74,7 @@ flowchart LR
 | Aspect | Scope |
 | :--- | :--- |
 | **What I Designed & Enforced** | System architecture, fail-closed in-DB RBAC pre-filtering, OAuth 2.0 PKCE / JWT `UserClaims` validation, FastMCP gateway contracts, token circuit breakers, and AST/CI quality gates. |
-| **How AI-Assisted Code Is Governed** | Where coding agents accelerated boilerplate, tests, or helper functions, every change is pinned by `tests/test_architectural_invariants.py` (196 tests, `pytest -W error`), `tests/test_role_sanitization_contract.py` (24 cross-engine tests), and `quality-gate` secret/AST checks—so an agent cannot silently weaken RBAC or introduce unsafe calls. |
+| **How AI-Assisted Code Is Governed** | Where coding agents accelerated boilerplate, tests, or helper functions, every change is pinned by the full `pytest -W error` suite (390 passed, 1 skipped), `tests/test_architectural_invariants.py`, `tests/test_role_sanitization_contract.py` (24 cross-engine tests), and `quality-gate` secret/AST checks—so an agent cannot silently weaken RBAC or introduce unsafe calls. |
 ## 3. In-Database RBAC and Vector Storage
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
@@ -122,11 +122,11 @@ LIMIT $3;
 flowchart LR
     subgraph DevBootstrap ["1. Bootstrap and Verify"]
         direction TB
-        Venv["Install .venv and Deps"] --> Pytest["Run 196 Pytest Tests<br/>(196 pass, 0 skipped)"]
+        Venv["Install .venv and Deps"] --> Pytest["Run Pytest Suite<br/>(390 pass, 1 skipped)"]
     end
     subgraph Containers ["2. Docker Infrastructure"]
         direction TB
-        PG16["PG16 + pgvector (:5432)"] --> Jaeger["Jaeger Badger (:16686)"]
+        PG18["PG18 + pgvector (:5432)<br/>auto-loads migration/schema.sql"]
     end
     subgraph Services ["3. App Runtime"]
         direction TB
@@ -141,8 +141,8 @@ flowchart LR
 ```bash
 git clone https://github.com/Kenono2000/enterprise-rag-pgvector-rbac.git && cd enterprise-rag-pgvector-rbac
 python -m venv .venv && .\.venv\Scripts\Activate.ps1 && python -m pip install -r requirements.txt
-python -m pytest -W error -v                                # 1. Run full test suite (196 pass, 0 skipped, 0 warnings)
-docker compose up -d && psql -U postgres -d enterprise_rag -f schema.sql  # 2. Start PG16 + pgvector & Jaeger Badger
+python -m pytest -W error -v                                # 1. Run full test suite (390 pass, 1 skipped, 0 warnings)
+docker compose up -d                                        # 2. Start PG18 + pgvector (auto-loads migration/schema.sql)
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload        # 3. Launch FastAPI Backend (:8000)
 python -m streamlit run streamlit_app.py --server.port 8501               # 4. Launch Streamlit UI (:8501)
 python -m app.mcp --transport http                                        # 5. Launch local co-hosted FastMCP Gateway (dev only)
@@ -152,10 +152,10 @@ python -m agent checkpoints "<thread_id>"                                 # 7. I
 ### 4.a 🚀 Runtime Environment & Key Optimizations
 | Area | Details |
 | :--- | :--- |
-| **Local Endpoints** | Streamlit UI (`http://localhost:8501`) · Swagger Docs (`http://localhost:8000/docs`) · FastMCP 4 Streamable HTTP Gateway (`http://localhost:8001/mcp`, deployed as `enterprise-rag-gateway`, or co-hosted at `http://localhost:8000/mcp` in dev) · SSE Stream (`/api/v1/query/stream`) · Document Catalog (`/api/v1/documents`) · SDLC HITL Approval (`/api/v1/sdlc/approve`) · Health Probes (`/healthz`, `/readyz`) · Token Budget Controls (`/api/v1/tokens/usage`, `/api/v1/tokens/limit`) · Telemetry (`/api/v1/metrics/observability`) · Jaeger UI (`http://localhost:16686`). |
+| **Local Endpoints** | Streamlit UI (`http://localhost:8501`) · Swagger Docs (`http://localhost:8000/docs`) · FastMCP Streamable HTTP Gateway (co-hosted at `http://localhost:8000/mcp`; standalone `python -m app.mcp --transport http` defaults to `:8000` with `MCP_PORT` override; deployed as `enterprise-rag-gateway` with `REQUIRE_GOOGLE_AUTH=true`) · SSE Stream (`/api/v1/query/stream`) · Document Catalog (`/api/v1/documents`) · SDLC HITL Approval (`/api/v1/sdlc/approve`) · Health Probes (`/healthz`, `/readyz`) · Token Budget Controls (`/api/v1/tokens/usage`, `/api/v1/tokens/limit`) · Telemetry (`/api/v1/metrics/observability`) · OTLP Trace Collector (`OTEL_EXPORTER_OTLP_ENDPOINT`, default `http://localhost:4317`; point at Jaeger or another OTLP backend). |
 | **Loop-Scoped Async Concurrency** | `DatabaseManager` and `get_openai_client()` scope connection pools to `asyncio.get_running_loop()`, preventing `RuntimeError: Event loop is closed` across Streamlit threads. |
 | **Centralized Pool Sizing Under Settings** | `DB_POOL_MIN_SIZE` (default 5), `DB_POOL_MAX_SIZE` (default 20), and `DB_POOL_COMMAND_TIMEOUT` (default 60) are governed via `app/config.Settings` (`get_db_pool_config()`), replacing hard-coded literals. |
-| **Hermetic Testing & Strict Warning Gate** | `conftest.py` pins deterministic environment variables (`OTEL_ENABLED=false`, blank `DATABASE_URL` / `GITHUB_TOKEN`, `SDLC_PUSH=false`, `USE_CREWAI_SDK=false`) *before* app import, and CI enforces `python -m pytest -W error` with zero warnings tolerated. |
+| **Hermetic Testing & Strict Warning Gate** | `conftest.py` pins deterministic environment variables (`ENVIRONMENT=test`, `REQUIRE_GOOGLE_AUTH=false`, blank `DATABASE_URL`, `GITHUB_TOKEN`, `OPENAI_API_KEY`, `AZURE_OPENAI_API_KEY`, and `GEMINI_API_KEY`, `OTEL_ENABLED=false`, `RETRIEVAL_BACKEND=pgvector`, `SDLC_PUSH=false`, `USE_CREWAI_SDK=false`, and a non-existent `GOOGLE_APPLICATION_CREDENTIALS`) *before* app import; the strict gate is `python -m pytest -W error` (zero warnings tolerated). |
 ## 5. Identity and OAuth 2.0 PKCE Security
 ```mermaid
 %%{init: {'sequence': {'mirrorActors': false, 'actorMargin': 18, 'boxMargin': 4, 'messageMargin': 22}}}%%
@@ -245,17 +245,17 @@ flowchart LR
 ### 7.a Core Protections & Subsystems
 | Subsystem | Details |
 | :--- | :--- |
-| **Zero-Trust FastMCP 4 Gateway (`app/mcp/gateway.py`)** | Implements Streamable HTTP transport (MCP 2025-03-26 spec) with `Mcp-Method` / `Mcp-Name` header reflection, RFC 9728 Protected Resource Metadata discovery, RFC 8707 tool-level RBAC (`check_tool_permission`), strict Pydantic `extra="forbid"` schemas, `SlidingWindowRateLimiter` (60 req/min), and `TokenCircuitBreaker` (8,000 tokens/request, 50,000 tokens/issue) backed by `token_consumption_ledger` and the `is_blocked` emergency kill switch. |
-| **Full-Stack OpenTelemetry (`app/observability.py`)** | Dual exporters for Jaeger Badger LSM (`:4317` gRPC, 7-day persistence, non-root UID 10001) and Azure Application Insights, plus a thread-safe 1,000-event in-memory ring buffer fallback. |
+| **Zero-Trust FastMCP Gateway (`app/mcp/gateway.py`)** | Implements Streamable HTTP transport (MCP 2025-03-26 spec) with `Mcp-Method` / `Mcp-Name` header reflection, RFC 9728 Protected Resource Metadata discovery, RFC 8707 tool-level RBAC (`check_tool_permission`), strict Pydantic `extra="forbid"` schemas, `SlidingWindowRateLimiter` (60 req/min), and `TokenCircuitBreaker` (8,000 tokens/request, 50,000 tokens/issue) backed by `token_consumption_ledger` and the `is_blocked` emergency kill switch. |
+| **Full-Stack OpenTelemetry (`app/observability.py`)** | OTLP gRPC exporter (`OTEL_EXPORTER_OTLP_ENDPOINT`, default `http://localhost:4317`; Jaeger-compatible) and Azure Application Insights exporter (when `APPLICATIONINSIGHTS_CONNECTION_STRING` is set), plus a thread-safe 1,000-event in-memory ring buffer fallback. |
 | **Tri-Paradigm SDLC Workflow (`agent/workflow.py`)** | Combines LangGraph (`PostgresCheckpointSaver` on `sdlc_workflow_checkpoints` for time-travel replay), CrewAI tiered roles (`arch-synthesizer` on `inherit`, `cross-model-judge` on `pro`, `test-triager` on `flash`, opting into full SDK via `USE_CREWAI_SDK=true` or defaulting to zero-overhead `native_pydantic`), and Hermes lifelong learning (`.agent/skills/*.md` distillation + Atropos GRPO trajectory export). Operates under `autonomous_pr_review` with hard `asyncio.wait_for` timeouts (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) and opt-in parallel verification (`SDLC_PARALLEL_VERIFY=true`). |
 | **Defense-in-Depth Guardrails (`agent/guardrails.py`, `agent/quality_control.py`, `agent/prompts.json`)** | `PolicyEngine`, `ASTPolicyGate`, `SupplyChainAuditGate`, and `PromptInjectionSanitizer` enforce AST/shell/egress/supply-chain/HTML-smuggling/Compose/SQL/delegation/AgBOM controls (see **7.c** for the full 2026 Safeguards Matrix); system and CrewAI role prompts are externalized in `agent/prompts.json`. |
 | **Factory.ai Autonomy Maturity Model (AMM)** | `AutonomyMaturityEvaluator` scores this repo across all 8 technical pillars at **106/100 (Level 5 Software Factory)**; see [`quality-gate`](../quality-gate/README.md#1-quick-start) for `--maturity` CLI usage. |
-| **Shared Chat + Agent Memory (`app/memory/store.py`)** | Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`), and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 26 tests). |
+| **Shared Chat + Agent Memory (`app/memory/store.py`)** | Role-tagged (`allowed_roles` JSONB) conversation threads and long-term facts stored in PostgreSQL + `halfvec(1536)`, exposed via FastMCP `memory.*` tools, `/api/v1/memory/*` REST endpoints (`chat`, `recall`, `fact`, `threads`, `cleanup`, `summary`), and an opt-in Streamlit sharing toggle (`tests/test_shared_memory.py`, 27 tests). |
 ### 7.b Shared Chat and Agent Memory
 | Operation | Details (`app/memory/store.py`) |
 | :--- | :--- |
 | **Store** | `create_thread`, `append_message`, `store_fact`, `store_thread_summary`, and `cleanup_expired_messages()` persist role-tagged (`allowed_roles` JSONB) threads/facts with `SecretScanner`, `PromptInjectionSanitizer`, MINJA, and ASI06 DLP guards. |
-| **Recall & Parity** | `recall()` runs fail-closed `sanitize_roles_for_query()`, `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?| roles` pre-filtering, and `halfvec(1536)` cosine search; 6-method parity across `/api/v1/memory/*` (`app/main.py`) and FastMCP `memory_*` tools (`app/mcp/gateway.py`). |
+| **Recall & Parity** | `recall()` runs fail-closed `sanitize_roles_for_query()`, `_configure_scan()` (RLS + HNSW `ef_search`), GIN `allowed_roles ?\| roles` pre-filtering, and `halfvec(1536)` cosine search; 6-method parity across `/api/v1/memory/*` (`app/main.py`) and FastMCP `memory_*` tools (`app/mcp/gateway.py`). |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
@@ -297,37 +297,37 @@ flowchart LR
 | 7 | **Compose/SQL RCE, Delegated Identity Escalation, Opaque Handoffs & EU CRA (`CVE-2026-150649`, `150496`, `ASI07`/`ASI10`, `EU-CRA-2026`)** | `docker-compose.yml` (`127.0.0.1:5432:5432`), `validate_sql_safety()`, `validate_compose_security()`, `validate_delegated_agent_spec()`, `validate_inter_agent_message()`, `generate_agbom()` | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_14_2026` | `COPY FROM PROGRAM`, wildcard Compose DB/hardcoded pass, non-admin secret/unpinned skill/MCP refs, opaque handoffs, and unallowlisted peers blocked; `EU-CRA-2026` in AgBOM |
 | 8 | **MCP Toolbox Auth, Deeplink UI Misrepresentation, LangGraph Webhook/Cache CVEs & CBAC (`CVE-2026-115487`, `149027`, `55235`/`55236`, `14742`)** | `validate_mcp_tool_auth_posture()`, `validate_mcp_install_uri()`, `validate_webhook_target()`, `filter_tools_for_phase()`, `SupplyChainAuditGate` (`DEP003`–`DEP005`) | `python -m pytest -q tests/test_safeguards_2026_daily.py -k dec_15_2026` | Unauth/non-OAuth privileged MCP overrides, tab-padded/double-encoded deeplinks, relative/loopback webhooks, vulnerable `genai-toolbox`/`langgraph-api`/`langgraph` pins, and tainted write tools blocked |
 
-#### 7.d SDLC Implementation Details - LangChain, LangGraph, CrewAI, Hermes, Guardrails, and FastMCP
+### 7.d SDLC Implementation Details - LangChain, LangGraph, CrewAI, Hermes, Guardrails, and FastMCP
 The autonomous SDLC and agentic pipeline combines six layers—with zero mid-workflow HITL pause gates (`autonomous_pr_review`), fail-closed AST/supply-chain guardrails, and RBAC-scoped MCP access:
 
 | Component | Architecture, Execution & Security Details | Key Modules |
 | :--- | :--- | :--- |
 | **LangChain** | Prompt templates, structured output parsing, and safe tool/chain abstractions; `AST011` blocks unsafe `load_prompt` and `allowed_objects='all'` deserialization | `agent/guardrails.py`, `app/rag/` |
-| **LangGraph** | Stateful `LangGraphSDLCWorkflow` with Postgres checkpointing; `run_autonomous_sdlc()` executes under `asyncio.wait_for(..., timeout=60.0)` (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) with `policy_applied="autonomous_pr_review"` and `approval_card=None` | `agent/sdlc_workflow.py` |
-| **CrewAI** | Multi-tier orchestrator routing work across `arch-synthesizer` (`inherit`, Principal Architect), `cross-model-judge` (`pro`, AST Security Judge), and `test-triager` (`flash`, Pytest Diagnostician) | `agent/crew.py` |
-| **Hermes** | Hardened OAuth 2.0 PKCE state verification, timing-safe token/state comparison, and HMAC-signed session/cookie handling for delegated agent auth | `app/auth/`, `agent/security.py` |
+| **LangGraph** | Stateful `LangGraphSDLCWorkflow` with Postgres checkpointing; `run_autonomous_sdlc()` executes under `asyncio.wait_for(..., timeout=60.0)` (`SDLC_WEBHOOK_TIMEOUT_SECONDS`) with `policy_applied="autonomous_pr_review"` and `approval_card=None` | `agent/workflow.py` |
+| **CrewAI** | Multi-tier orchestrator routing work across `arch-synthesizer` (`inherit`, Principal Architect), `cross-model-judge` (`pro`, AST Security Judge), and `test-triager` (`flash`, Pytest Diagnostician) | `agent/workflow.py` |
+| **Hermes** | Hardened OAuth 2.0 PKCE state verification, timing-safe token/state comparison, and HMAC-signed session/cookie handling for delegated agent auth | `app/auth/`, `app/auth/pkce.py`, `app/auth/jwks.py` |
 | **Guardrails** | `PolicyEngine` enforces AST call blocking (`exec`, `eval`, `__import__`, `compile`), `AST001`–`AST011`, `DEP001`–`DEP002`, shell/SQL/compose gates; `GroundingGuardrail` enforces `[Doc: ..., Chunk ...]` citation format | `agent/quality_control.py`, `agent/guardrails.py` |
 | **FastMCP** | Co-hosted `/mcp` StreamableHTTP gateway exposing RBAC-scoped RAG & Shared Memory tools with `aud`/origin (`Sec-Fetch-Site`) validation | `app/mcp/gateway.py`, `app/main.py` |
-#### 7.e Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
+### 7.e Model Evaluation and Scoring (RAG Triad & SDLC Diff Judge)
 | Component / Layer | What It Measures | Scoring & Behavior |
 | :--- | :--- | :--- |
 | **Context Relevance (`app/rag/evaluator.py`)** | Retrieved chunk quality vs. query | `0.70 * query_term_coverage + 0.30 * avg_chunk_similarity` (0.0–1.0). |
 | **Faithfulness (`app/rag/evaluator.py`)** | Groundedness in authorized context | `0.40 * valid_citation_ratio + 0.60 * sentence_support` (`1.0` for safe refusals; `0.0` if ungrounded). |
 | **Answer Relevance (`app/rag/evaluator.py`)** | Directness of answer vs. query | `0.80 * query_answer_term_overlap + 0.20 * length_factor` (`0.5` penalty if `< 15` chars). |
 | **Composite & Gate (`evaluate_triad`)** | Overall RAG Triad verdict | `(cr + 1.5 * faith + ar) / 3.5`. `PASS` (`>= 0.70` on composite & faith), `WARNING` (`>= 0.45`), else `FAIL`. Strict mode returns `SAFE_REFUSAL_TEXT`. |
-| **Governance Guard (`app/services/governance_guard.py`)** | Output safety & compliance | Runs moderation regex, prompt-injection sanitization, groundedness check (`>= 0.3` overlap), PII redaction, and disclaimers. |
-| **API (`app/api/rag.py`)** | Live RAG endpoint enforcement | Runs `RAGTriadEvaluator.enforce_grounding_gate()` on standard & streaming responses; logs `GATE_BLOCKED` or triad status. |
-| **UI App (`streamlit_app.py`)** | Pre-query guard & live triad eval | Runs `GovernancePipeline().evaluate_output()` on input, `RAGTriadEvaluator.enforce_grounding_gate()` on output, and persists scores (`layer="ui"`). |
+| **Governance Guard (`app/services/governance_guard.py`)** | Output safety & compliance | Wired into REST (`app/main.py`, `app/api/rag.py`) and Streamlit output paths; runs moderation regex, prompt-injection sanitization, groundedness check (`>= 0.3` overlap, or skipped when the triad gate already enforced grounding), PII redaction, and `GOVERNANCE_DOMAIN` disclaimers; emits `X-AI-Generated`/`X-AI-Model` headers. |
+| **API (`app/main.py`, `app/api/rag.py`)** | Live RAG endpoint enforcement | Runs `RAGTriadEvaluator.enforce_grounding_gate()` and governance output checks on standard & streaming responses; logs `GATE_BLOCKED` or triad status. |
+| **UI App (`streamlit_app.py`)** | Pre-query guard & live triad eval | Runs `GovernancePipeline().evaluate_output()` when installed plus `app.services.governance_guard.evaluate_rag_response()` on input/output, `RAGTriadEvaluator.enforce_grounding_gate()` on output, and persists scores (`layer="ui"`). |
 | **MCP (`app/mcp/gateway.py`)** | Tool output fencing & triad eval | Sanitizes output, runs `RAGTriadEvaluator.enforce_grounding_gate()`, logs `GATE_BLOCKED` or triad status, and persists scores (`layer="mcp"`). |
 | **SDLC (`agent/workflow.py`, `agent/quality_control.py`)** | Code patch & diff quality | Runs `PolicyEngine.evaluate_patch()`, `RuffStandardsGate`, `QualityControlGate`, and `CrossModelJudgeSubagent.evaluate_diff()`; `score = max(0.0, 1.0 - penalties)`. |
 | **Audit Storage (`app/observability.py`, `app/db/manager.py`)** | Traceability & reporting | Persisted to PostgreSQL (`rag_evaluation_scores` via `DatabaseManager.record_evaluation_score()`), kept in a 1,000-entry in-memory ring buffer (`self._metrics`), `logger.info` logs, and OpenTelemetry spans (`rag_triad_evaluation`, `rag_access_audit`). |
-### 7.i Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
+### 7.f Quality Gate Configuration (Local Pre-Commit & GitHub Actions)
 | Layer | File | Trigger | Command / Target |
 | :--- | :--- | :--- | :--- |
 | **Local Pre-Commit** | `.git/hooks/pre-commit` | `git commit` | `scripts.agent_quality_gate --staged --prove .pytest_cache/quality_proof.json` |
 | **GitHub Actions** | `.github/workflows/quality-gate.yml` | `push` (`main`), `pull_request` | `Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@main` (`diff-only: true`, `enable-ruff: true`) |
 | **Shared Policy** | `.quality-gate.yaml` | Both | `AST001`–`AST010`, `forbidden_prefixes`, `max_lines_per_file: 800`, `no_ruff: false` |
-| **Deployment & Harness** | `render.yaml`, `sdlc_harness_main.py`, `app/dvr/`, `app/utils_shell_check.py` | Deploy / Runtime | Render service blueprint (`render.yaml`), SDLC harness entrypoint (`sdlc_harness/`), DVR module (`app/dvr/`), and shell-check utility (`app/utils_shell_check.py`) |
+| **Deployment & Harness** | `render.yaml`, `Dockerfile`, `docker-compose.yml`, `sdlc_harness_main.py`, `sdlc_harness/` | Deploy / Runtime | Render service blueprint (`render.yaml`; gateway requires Google auth), container definitions (`Dockerfile`, `docker-compose.yml` auto-loading `migration/schema.sql`), and SDLC harness entrypoint (`sdlc_harness_main.py`, `sdlc_harness/`) |
 
 ## 8. Multi-Cloud Strategy and Runbook
 ```mermaid
@@ -354,7 +354,7 @@ flowchart LR
 ### 8.a Multi-Cloud Adapter Matrix & SRE Incident Runbook
 | Backend (`RETRIEVAL_BACKEND`) | Vector & Hybrid Engine | In-Database RBAC Pre-Filter | LLM & Observability |
 | :--- | :--- | :--- | :--- |
-| **`pgvector`** (Local/Default) | PG16 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + Jaeger OTel |
+| **`pgvector`** (Local/Default) | PG18 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?\| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + OTLP OTel / App Insights |
 | **`azure`** (Microsoft Azure) | Azure AI Search + Semantic Ranker | OData `allowed_roles/any(r: ...)` | Azure OpenAI `gpt-4o` + App Insights |
 | **`gcp`** (Google Cloud) | Vertex AI ScaNN + Ranking API | ScaNN `restricts` (`allowList`) | Gemini Pro + Cloud Trace |
 | **`databricks`** (Databricks) | Mosaic AI Vector Search (Delta Sync) | Unity Catalog `filters_json` (`OR`) | Llama 3.1 70B + MLflow Tables |
@@ -430,7 +430,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 | # | Question | Answer |
 | :--- | :--- | :--- |
 | 1 | **Why enforce RBAC inside PostgreSQL instead of filtering vector results in Python?** | Post-filtering top-k results in Python causes recall starvation when a user's role only matches a small slice of documents, and it brings restricted chunks into application memory. Pushing `allowed_roles ?\| $2::text[]` into SQL with a `jsonb_ops` GIN index and `hnsw.iterative_scan = 'relaxed_order'` ensures unauthorized rows are excluded before ranking and prompt assembly. |
-| 2 | **Why use `jsonb_ops` instead of `jsonb_path_ops` on `allowed_roles`?** | `jsonb_path_ops` only supports containment (`@>`) and JSONPath operators—it does not accelerate the array overlap operator `?|`. Using default `jsonb_ops` ensures PostgreSQL actually uses a Bitmap Index Scan for multi-role checks. |
+| 2 | **Why use `jsonb_ops` instead of `jsonb_path_ops` on `allowed_roles`?** | `jsonb_path_ops` only supports containment (`@>`) and JSONPath operators—it does not accelerate the array overlap operator `?\|`. Using default `jsonb_ops` ensures PostgreSQL actually uses a Bitmap Index Scan for multi-role checks. |
 | 3 | **How do you combine semantic and keyword search without score-scale distortion?** | Dense cosine similarity (`halfvec(1536)`) and sparse full-text rank (`tsvector`) sit on incompatible numeric scales. Reciprocal Rank Fusion ($\frac{\text{dense weight}}{k + \text{rank}} + \frac{\text{sparse weight}}{k + \text{rank}}$, $k=60$) merges both lists by ordinal rank inside a single-pass SQL CTE, capturing both conceptual matches and exact identifiers. |
 | 4 | **How do you prevent multi-cloud adapter drift across pgvector, Azure, GCP, and Databricks?** | All four adapters implement the runtime-checked `VectorSearchProvider` protocol and delegate role parsing to one canonical function (`sanitize_roles_for_query()`). A 24-test contract suite pins identical fail-closed behavior across every backend. |
 | 5 | **How do you stop an autonomous agent from looping forever or blowing up token spend?** | Layered brakes: 60 req/min sliding-window rate limits, per-request (8K) and per-issue (50K) token budgets backed by a PostgreSQL ledger and `is_blocked` emergency kill switch, a 12-step loop cap, per-tool repeat guards, and hard `asyncio.wait_for` timeouts. |
@@ -457,7 +457,7 @@ python -m pytest tests/test_incident_investigator.py -v                        #
 | **MCP** | `429` | MCP session/token rate-limit guard triggered | `app/mcp/gateway.py` |
 ### 10.c Database Queries Reference
 All PostgreSQL (`asyncpg`) queries across `app/memory/store.py`, `app/db/gcp_search.py`, and `app/db/manager.py` use parameterized SQL and RBAC pre-filtering (`allowed_roles ?| $N::text[]`).
-### 11.a Shared Chat and Agent Memory (`app/memory/store.py`)
+### 10.d Shared Chat and Agent Memory (`app/memory/store.py`)
 ```sql
 -- create_thread:213
 INSERT INTO shared_chat_threads (thread_id, title, created_by, allowed_roles)
@@ -511,7 +511,7 @@ WHERE t.allowed_roles ?| $2::text[]
 ORDER BY m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
-### 11.b GCP Hybrid Search (`app/db/gcp_search.py`)
+### 10.e GCP Hybrid Search (`app/db/gcp_search.py`)
 ```sql
 -- gcp_hybrid_search:260
 SELECT c.id::text as id, d.document_id, d.title, c.content, c.chunk_index, d.allowed_roles
@@ -519,7 +519,7 @@ FROM document_chunks c
 JOIN documents d ON c.document_id = d.id
 WHERE c.id::text = ANY($1::text[]);
 ```
-### 11.c Core RAG, Document CRUD, SDLC Outbox, Token Ledger, and Audit (`app/db/manager.py`)
+### 10.f Core RAG, Document CRUD, SDLC Outbox, Token Ledger, and Audit (`app/db/manager.py`)
 ```sql
 -- configure_rls_context / reset_rls_context:79-97
 SELECT set_config('app.current_user_roles', $1, $2);

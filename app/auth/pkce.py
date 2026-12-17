@@ -99,9 +99,24 @@ def generate_pkce_pair(length: int = 64) -> Tuple[str, str]:
 # Stateless HMAC-signed OAuth state helpers
 # ---------------------------------------------------------------------------
 
+_EPHEMERAL_SESSION_SECRET = secrets.token_bytes(32)
+
+
 def _get_hmac_secret() -> bytes:
-    """Return a consistent secret key derived from environment configuration."""
-    raw = os.getenv("SESSION_SECRET") or os.getenv("GOOGLE_CLIENT_ID") or "enterprise-rag-default-key"
+    """Return a consistent secret key derived from environment configuration.
+
+    Production (``ENVIRONMENT=production``) MUST provide a real ``SESSION_SECRET``;
+    there is no hard-coded fallback. Development/tests use ``GOOGLE_CLIENT_ID`` if
+    present or a per-process random secret so no static key ships in source.
+    """
+    session_secret = os.getenv("SESSION_SECRET")
+    env = os.getenv("ENVIRONMENT", "development").strip().lower()
+    if session_secret:
+        raw = session_secret
+    elif env in ("production", "prod"):
+        raise RuntimeError("SESSION_SECRET must be set in production")
+    else:
+        raw = os.getenv("GOOGLE_CLIENT_ID") or _EPHEMERAL_SESSION_SECRET.hex()
     return hashlib.sha256(raw.encode("utf-8")).digest()
 
 
@@ -124,7 +139,7 @@ def encode_pkce_state(code_verifier: str, nonce: Optional[str] = None) -> str:
     return f"{b64_data}.{sig}"
 
 
-def decode_pkce_state(state: str, max_age_seconds: int = 86400) -> Optional[str]:
+def decode_pkce_state(state: str, max_age_seconds: int = 300) -> Optional[str]:
     """
     Verify the HMAC signature and timestamp of the returned OAuth state,
     returning the original code_verifier if valid and not expired (default: 5 min).

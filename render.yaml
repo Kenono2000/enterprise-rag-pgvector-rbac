@@ -24,7 +24,7 @@ services:
       - key: PYTHON_VERSION
         value: 3.11.0
       - key: REQUIRE_GOOGLE_AUTH
-        value: "false"
+        value: "true"
       - key: RETRIEVAL_BACKEND
         value: pgvector
       - key: MCP_HOST

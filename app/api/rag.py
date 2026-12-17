@@ -1,7 +1,7 @@
 """
 app/api/rag.py
 --------------
-FastAPI router for the Zero-Trust RAG endpoint.
+FastAPI router for the Zero-Trust RAG endpoints.
 
 Authentication
 --------------
@@ -15,10 +15,13 @@ application roles are extracted from the ``app_roles`` Firebase custom claim
 
 Backward-compatibility / local dev
 -----------------------------------
-If no Authorization header is present AND the request includes the legacy
-``X-User-Roles`` header, the legacy header is honoured so that existing tests
-and demo scripts continue to work.  This fallback is disabled in production
-by setting the ``REQUIRE_GOOGLE_AUTH=true`` environment variable.
+If no Authorization header is present AND REQUIRE_GOOGLE_AUTH=false, the legacy
+``X-User-Roles`` JSON header is honoured. Bearer tokens and legacy roles are
+both sanitized before any role reaches PostgreSQL.
+
+This router intentionally mirrors the request/response schema and guardrail
+pipeline of ``app/main.py`` so mounting it alongside the main application does
+not silently weaken rate limiting, token accounting, grounding, or audit.
 """
 
 from __future__ import annotations
@@ -31,10 +34,12 @@ import os
 import time
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
+from agent.guardrails import PolicyEngine, TokenCircuitBreaker
+from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.dependencies import (
     UserIdentity,
     bearer_scheme,  # noqa: F401
@@ -42,10 +47,12 @@ from app.auth.dependencies import (
     get_current_user,  # noqa: F401
     require_auth,
 )
-from app.db.llm import chat_completion, chat_completion_stream, generate_embedding
+from app.db.llm import chat_completion, chat_completion_stream, generate_embedding, get_active_chat_model
 from app.db.manager import DatabaseManager
 from app.observability import tracer
-from app.rag import ContextAssembler
+from app.rag import ContextAssembler, RAGTriadEvaluator
+from app.rag.runtime import api_rate_limiter, api_token_breaker
+from app.services.governance_guard import evaluate_rag_response, provenance_headers
 
 logger = logging.getLogger(__name__)
 
@@ -63,10 +70,11 @@ class Citation(BaseModel):
     document_id: str
     title: str
     similarity_score: float
+    chunk_index: Optional[int] = 0
 
 
 class RAGQueryRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     question: str = Field(
         ...,
@@ -74,7 +82,27 @@ class RAGQueryRequest(BaseModel):
         max_length=4000,
         json_schema_extra={"example": "What is my life purpose in God's eyes?"},
     )
-    search_mode: str = Field(default="hybrid", pattern="^(hybrid|vector)$")
+    mode: str = Field(
+        default="hybrid",
+        validation_alias=AliasChoices("mode", "search_mode"),
+        description="Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')",
+    )
+    thinking_budget: Optional[int] = Field(
+        default=0,
+        ge=0,
+        le=128000,
+        description="Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex queries)",
+    )
+
+    @field_validator("mode")
+    @classmethod
+    def _validate_mode(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized == "vector":
+            normalized = "dense"
+        if normalized not in {"hybrid", "dense"}:
+            raise ValueError("mode must be 'hybrid' or 'dense'")
+        return normalized
 
 
 class RAGResponse(BaseModel):
@@ -86,36 +114,33 @@ class RAGResponse(BaseModel):
     authorized_roles_evaluated: List[str]
 
 
+def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool) -> tuple[str, bool]:
+    """Apply moderation, PII redaction, and domain disclaimers to a final answer."""
+    gov = evaluate_rag_response(
+        prompt=question,
+        draft_answer=answer_text,
+        authorized_chunks=[],
+        domain=os.getenv("GOVERNANCE_DOMAIN") or None,
+        check_groundedness=False,
+    )
+    if gov.blocked:
+        return (
+            gov.blocked_message or "Your request or response was blocked by the active governance policy.",
+            True,
+        )
+    return gov.sanitized_text, gate_blocked
+
+
 # ---------------------------------------------------------------------------
-# Endpoint
+# Shared request pre-flight and retrieval
 # ---------------------------------------------------------------------------
 
 
-async def _retrieve_and_build_prompt(
-    request: RAGQueryRequest,
-    user: UserIdentity,
-):
-    """Validate input, enforce token limits, retrieve authorized chunks, and build a fenced prompt."""
+async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) -> str:
+    """Run AST, prompt-injection, rate-limit, and token-budget checks."""
     caller_key = user.email or user.sub or "anonymous"
-    from agent.guardrails import PolicyEngine
-    from agent.quality_control import PromptInjectionSanitizer
-
-    injection_hits = PromptInjectionSanitizer.detect(request.question)
-    if injection_hits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
-        )
-    clean_question = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-        PromptInjectionSanitizer.strip_invisible_chars(request.question)
-    ).strip()
-    if not clean_question:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Question must not be empty",
-        )
     ast_violations = [
-        v for v in PolicyEngine.verify_ast(clean_question)
+        v for v in PolicyEngine.verify_ast(request.question)
         if not v.startswith("Syntax error in code:")
     ]
     if ast_violations:
@@ -123,114 +148,171 @@ async def _retrieve_and_build_prompt(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"AST security violation: {'; '.join(ast_violations)}",
         )
-    est_tokens = max(len(clean_question.split()), (len(clean_question) + 3) // 4)
+    injection_hits = PromptInjectionSanitizer.detect(request.question)
+    if injection_hits:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
+        )
+
+    allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
+    if not allowed_rate:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded for caller '{caller_key}'. Retry after {retry_after}s.",
+            headers={"Retry-After": str(int(retry_after) or 1)},
+        )
+
+    req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
+    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(caller_key, req_tokens)
+    if not allowed_tokens:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=token_err,
+        )
+
     try:
-        allowed, cur_tok, max_tok, enforce, err_reason = await DatabaseManager.check_token_limit(caller_key, est_tokens)
-        if not allowed:
+        db_allowed, cur_tok, max_tok, _enforce, db_err = await DatabaseManager.check_token_limit(
+            caller_key, req_tokens
+        )
+        if not db_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=err_reason or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                detail=db_err or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
             )
     except HTTPException:
         raise
     except Exception as exc:
         logger.debug("Database token limit check bypassed in rag router: %s", exc)
 
-    logger.info(
-        "RAG query: sub=%s roles=%s mode=%s question=%r",
-        user.sub,
-        user.roles,
-        request.search_mode,
-        clean_question[:80],
-    )
+    return caller_key
 
-    query_vector = await generate_embedding(clean_question)
-    if request.search_mode == "hybrid":
-        rows = await DatabaseManager.hybrid_search(clean_question, query_vector, user.roles)
-    else:
+
+async def _retrieve_rows(
+    request: RAGQueryRequest,
+    user: UserIdentity,
+    query_vector: List[float],
+) -> tuple[List[dict], str]:
+    backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
+    if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
+        from app.db.adapters import get_vector_search_adapter
+
+        adapter = get_vector_search_adapter(backend)
+        rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
+    elif request.mode == "dense":
         rows = await DatabaseManager.secure_search(query_vector, user.roles)
+    else:
+        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+    return rows, backend
 
-    if not rows:
-        return None, [], 0.0, caller_key, []
 
-    citations = [
+def _build_citations(rows: List[dict]) -> List[Citation]:
+    return [
         Citation(
             document_id=r["document_id"],
             title=r["title"],
-            similarity_score=round(float(r.get("similarity", r.get("rrf_score", 0.0))), 3),
+            similarity_score=round(float(r["similarity"]), 3),
+            chunk_index=int(r.get("chunk_index", 0) or 0),
         )
         for r in rows
     ]
-    avg_confidence = round(
-        sum(c.similarity_score for c in citations) / len(citations), 3
-    )
-
-    assembly = ContextAssembler.assemble(rows, clean_question)
-    return assembly.prompt, citations, avg_confidence, caller_key, rows
 
 
-async def _record_tokens_safe(
+def _context_max_tokens(request: RAGQueryRequest) -> tuple[int, int]:
+    thinking_budget = int(request.thinking_budget or 0)
+    context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
+    if thinking_budget > 0:
+        context_max_tokens = min(32000, ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4)
+    return thinking_budget, context_max_tokens
+
+
+async def _record_evaluation_safe(
     caller_key: str,
-    prompt: str,
-    answer_text: str,
-    citations_count: int,
-    operation_type: str,
-    search_mode: str,
-    model: Optional[str] = None,
+    user: UserIdentity,
+    active_model: str,
+    query_sha: str,
+    triad_score,
+    gate_blocked: bool,
+    gen_ms: float,
 ) -> None:
-    """Record token consumption without failing the response on DB errors."""
     try:
-        from app.db.llm import get_active_chat_model
-
-        resolved_model = model or get_active_chat_model()
-        await DatabaseManager.record_token_consumption(
+        await DatabaseManager.record_evaluation_score(
             caller_id=caller_key,
-            prompt_tokens=len(prompt.split()),
-            completion_tokens=len(answer_text.split()),
-            model=resolved_model,
-            operation_type=operation_type,
-            metadata={"citations_count": citations_count, "search_mode": search_mode},
+            roles=user.roles,
+            layer="api",
+            model=active_model,
+            query_sha256=query_sha,
+            triad_score=triad_score,
+            gate_blocked=gate_blocked,
+            duration_ms=gen_ms,
         )
     except Exception as exc:
-        logger.debug("Token consumption recording deferred in %s: %s", operation_type, exc)
+        logger.debug("RAG evaluation score recording deferred in rag router: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Endpoints
+# ---------------------------------------------------------------------------
 
 
 @router.post("/query", response_model=RAGResponse)
-async def query_rag(request: RAGQueryRequest):
+async def query_rag(request: RAGQueryRequest, response: Response):
     """
     Zero-Trust RAG query.
 
     The caller's roles (extracted from the verified Google ID token) are passed
-    directly into the pgvector RBAC SQL filter — no post-processing step.
+    directly into the pgvector RBAC SQL filter - no post-processing step.
     """
     user = current_user_ctx.get()
-    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
-    if prompt is None:
+    caller_key = await _preflight_guardrails(request, user)
+
+    t_start = time.perf_counter()
+    query_vector = await generate_embedding(request.question)
+    rows, backend = await _retrieve_rows(request, user, query_vector)
+    retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
+    tracer.record_retrieval(
+        query=request.question,
+        roles=user.roles,
+        result_count=len(rows) if rows else 0,
+        duration_ms=retrieval_ms,
+        mode=request.mode,
+    )
+    thinking_budget, context_max_tokens = _context_max_tokens(request)
+
+    if not rows:
         return RAGResponse(
-            answer="No authorized documentation found.",
+            answer="No authorized documentation found for your verified role claims.",
             citations=[],
             confidence_score=0.0,
             authorized_roles_evaluated=user.roles,
         )
 
-    from agent.quality_control import PromptInjectionSanitizer, SecretScanner
-    from app.db.llm import get_active_chat_model
-    from app.rag.evaluator import RAGTriadEvaluator
+    citations = _build_citations(rows)
+    avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
+    assembly = ContextAssembler.assemble(rows, request.question, max_context_tokens=context_max_tokens)
+    prompt = assembly.prompt
 
     active_model = get_active_chat_model()
-    t_gen = time.perf_counter()
+    response.headers.update(provenance_headers(active_model))
+    gen_start = time.perf_counter()
     raw_answer_text = await chat_completion(prompt)
     sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
         PromptInjectionSanitizer.strip_invisible_chars(
             SecretScanner.redact_secrets(raw_answer_text)
         )
     )
-    gen_ms = round((time.perf_counter() - t_gen) * 1000, 2)
+    gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
     answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
         question=request.question,
         answer=sanitized_answer,
         context_chunks=rows,
     )
+    if gate_blocked:
+        logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
+    answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+
+    p_tokens = len(prompt.split())
+    c_tokens = len(answer_text.split())
     tracer.record_rag_triad(
         question=request.question,
         answer=answer_text,
@@ -239,31 +321,70 @@ async def query_rag(request: RAGQueryRequest):
         duration_ms=gen_ms,
         model=active_model,
     )
+    query_sha = hashlib.sha256(request.question.encode("utf-8")).hexdigest()
+    doc_ids = [str(c.document_id) for c in citations]
+    chunk_idxs = [int(c.chunk_index or 0) for c in citations]
     tracer.record_retrieval_audit(
         caller_id=caller_key,
         roles=user.roles,
-        query_sha256=hashlib.sha256(request.question.encode("utf-8")).hexdigest(),
-        document_ids=[str(c.document_id) for c in citations],
-        chunk_indices=[int(r.get("chunk_index", 0)) for r in rows],
-        retrieval_backend=os.getenv("RETRIEVAL_BACKEND", "pgvector").lower(),
+        query_sha256=query_sha,
+        document_ids=doc_ids,
+        chunk_indices=chunk_idxs,
+        retrieval_backend=backend,
         triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
-    await _record_tokens_safe(
-        caller_key, prompt, answer_text, len(citations), "rag_query", request.search_mode, model=active_model
+    tracer.record_generation(
+        model=active_model,
+        prompt_tokens=p_tokens,
+        completion_tokens=c_tokens,
+        duration_ms=gen_ms,
+    )
+    tracer.record_chat_interaction(
+        question=request.question,
+        answer=answer_text,
+        roles=user.roles,
+        duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
+        model=active_model,
+    )
+    tracer.record_retrieval(
+        query=f"[thinking_budget={thinking_budget}] {request.question}",
+        roles=user.roles,
+        result_count=len(rows),
+        duration_ms=retrieval_ms,
+        mode=f"{request.mode}:thinking-{thinking_budget}",
     )
     try:
-        await DatabaseManager.record_evaluation_score(
+        await DatabaseManager.record_token_consumption(
             caller_id=caller_key,
-            roles=user.roles,
-            layer="api",
+            prompt_tokens=p_tokens,
+            completion_tokens=c_tokens,
             model=active_model,
-            query_sha256=hashlib.sha256(request.question.encode("utf-8")).hexdigest(),
-            triad_score=triad_score,
-            gate_blocked=gate_blocked,
-            duration_ms=gen_ms,
+            operation_type="rag_query",
+            metadata={"mode": request.mode, "citations_count": len(citations)},
         )
     except Exception as exc:
-        logger.warning("Failed to persist RAG evaluation score: %s", exc)
+        logger.debug("RAG token consumption recording deferred in rag router: %s", exc)
+    try:
+        await DatabaseManager.record_rag_access_audit(
+            caller_id=caller_key,
+            roles=user.roles,
+            query_sha256=query_sha,
+            document_ids=doc_ids,
+            chunk_indices=chunk_idxs,
+            retrieval_backend=backend,
+            triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
+        )
+    except Exception as exc:
+        logger.debug("RAG retrieval audit recording deferred in rag router: %s", exc)
+    await _record_evaluation_safe(
+        caller_key,
+        user,
+        active_model,
+        query_sha,
+        triad_score,
+        gate_blocked,
+        gen_ms,
+    )
 
     return RAGResponse(
         answer=answer_text,
@@ -282,56 +403,136 @@ async def stream_rag(request: RAGQueryRequest):
     streaming LLM tokens over Server-Sent Events.
     """
     user = current_user_ctx.get()
-    prompt, citations, avg_confidence, caller_key, rows = await _retrieve_and_build_prompt(request, user)
+    caller_key = await _preflight_guardrails(request, user)
+
+    t_start = time.perf_counter()
+    query_vector = await generate_embedding(request.question)
+    rows, backend = await _retrieve_rows(request, user, query_vector)
+    retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
+    tracer.record_retrieval(
+        query=request.question,
+        roles=user.roles,
+        result_count=len(rows) if rows else 0,
+        duration_ms=retrieval_ms,
+        mode=request.mode,
+    )
+    thinking_budget, context_max_tokens = _context_max_tokens(request)
+    stream_model = get_active_chat_model()
 
     async def event_generator():
+        if not rows:
+            yield f"data: {json.dumps({'event': 'refusal', 'answer': 'No authorized documentation found for your verified role claims.', 'citations': []})}\n\n"
+            yield f"data: {json.dumps({'event': 'done', 'confidence_score': 0.0})}\n\n"
+            return
+
+        citations = _build_citations(rows)
+        avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
+        yield f"data: {json.dumps({'event': 'citations', 'citations': [c.model_dump() for c in citations]})}\n\n"
+
+        assembly = ContextAssembler.assemble(rows, request.question, max_context_tokens=context_max_tokens)
+        prompt = assembly.prompt
+        full_answer: List[str] = []
+        gen_start = time.perf_counter()
+        async for token in chat_completion_stream(prompt):
+            full_answer.append(token)
+            yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
+        gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
+
+        sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(
+                SecretScanner.redact_secrets("".join(full_answer))
+            )
+        )
+        answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+            question=request.question,
+            answer=sanitized,
+            context_chunks=rows,
+        )
+        answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+        if gate_blocked:
+            yield f"data: {json.dumps({'event': 'guardrail', 'blocked': True, 'safe_answer': answer_text, 'triad_status': triad_score.status})}\n\n"
+
+        p_tokens = len(prompt.split())
+        c_tokens = len(answer_text.split())
+        query_sha = hashlib.sha256(request.question.encode("utf-8")).hexdigest()
+        doc_ids = [str(c.document_id) for c in citations]
+        chunk_idxs = [int(c.chunk_index or 0) for c in citations]
+        tracer.record_rag_triad(
+            question=request.question,
+            answer=answer_text,
+            triad_score=triad_score,
+            roles=user.roles,
+            duration_ms=gen_ms,
+        )
+        tracer.record_retrieval_audit(
+            caller_id=caller_key,
+            roles=user.roles,
+            query_sha256=query_sha,
+            document_ids=doc_ids,
+            chunk_indices=chunk_idxs,
+            retrieval_backend=backend,
+            triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
+        )
+        tracer.record_generation(
+            model=stream_model,
+            prompt_tokens=p_tokens,
+            completion_tokens=c_tokens,
+            duration_ms=gen_ms,
+        )
+        tracer.record_chat_interaction(
+            question=request.question,
+            answer=answer_text,
+            roles=user.roles,
+            duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
+            model=stream_model,
+        )
         try:
-            meta = {
-                "citations": [c.model_dump() for c in citations],
-                "confidence_score": avg_confidence,
-                "authorized_roles_evaluated": user.roles,
-            }
-            yield f"event: metadata\ndata: {json.dumps(meta)}\n\n"
-            if prompt is None:
-                yield f"data: {json.dumps({'token': 'No authorized documentation found.'})}\n\n"
-                yield "data: [DONE]\n\n"
-                return
-
-            from agent.quality_control import PromptInjectionSanitizer, SecretScanner
-            from app.rag.evaluator import RAGTriadEvaluator
-
-            chunks: List[str] = []
-            async for token in chat_completion_stream(prompt):
-                chunks.append(token)
-                yield f"data: {json.dumps({'token': token})}\n\n"
-            sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-                PromptInjectionSanitizer.strip_invisible_chars(
-                    SecretScanner.redact_secrets("".join(chunks))
-                )
+            await DatabaseManager.record_token_consumption(
+                caller_id=caller_key,
+                prompt_tokens=p_tokens,
+                completion_tokens=c_tokens,
+                model=stream_model,
+                operation_type="rag_query_stream",
+                metadata={"mode": request.mode, "citations_count": len(citations)},
             )
-            final_text, _triad, _blocked = RAGTriadEvaluator.enforce_grounding_gate(
-                question=request.question,
-                answer=sanitized,
-                context_chunks=rows,
+        except Exception as exc:
+            logger.debug("RAG streaming token recording deferred in rag router: %s", exc)
+        try:
+            await DatabaseManager.record_rag_access_audit(
+                caller_id=caller_key,
+                roles=user.roles,
+                query_sha256=query_sha,
+                document_ids=doc_ids,
+                chunk_indices=chunk_idxs,
+                retrieval_backend=backend,
+                triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
             )
-            yield "data: [DONE]\n\n"
-            await _record_tokens_safe(
-                caller_key,
-                prompt,
-                final_text,
-                len(citations),
-                "rag_query_stream",
-                request.search_mode,
-            )
-        except asyncio.CancelledError:
-            logger.debug("Client disconnected from SSE stream")
-            raise
+        except Exception as exc:
+            logger.debug("RAG streaming audit recording deferred in rag router: %s", exc)
+        await _record_evaluation_safe(
+            caller_key,
+            user,
+            stream_model,
+            query_sha,
+            triad_score,
+            gate_blocked,
+            gen_ms,
+        )
+        yield f"data: {json.dumps({'event': 'done', 'confidence_score': avg_confidence})}\n\n"
+        tracer.record_retrieval(
+            query=f"[thinking_budget={thinking_budget}] {request.question}",
+            roles=user.roles,
+            result_count=len(rows),
+            duration_ms=retrieval_ms,
+            mode=f"{request.mode}:thinking-{thinking_budget}",
+        )
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
-    )
+    try:
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers=provenance_headers(stream_model),
+        )
+    except asyncio.CancelledError:
+        logger.debug("Client disconnected from SSE stream")
+        raise

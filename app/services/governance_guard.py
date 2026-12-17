@@ -91,8 +91,14 @@ def evaluate_rag_response(
     draft_answer: str,
     authorized_chunks: list[str],
     domain: str | None = None,
+    check_groundedness: bool = True,
 ) -> GovernanceCheckResult:
-    """Run moderation, injection sanitization, groundedness, PII, and domain checks."""
+    """Run moderation, injection sanitization, groundedness, PII, and domain checks.
+
+    Set ``check_groundedness=False`` when an upstream gate (e.g. the RAG Triad
+    evaluator) has already enforced citation-groundedness, so this guard only
+    applies moderation, PII redaction, and domain disclaimers.
+    """
     if _MODERATION_RX.search(prompt) or _MODERATION_RX.search(draft_answer):
         return GovernanceCheckResult(
             allowed=False,
@@ -102,15 +108,16 @@ def evaluate_rag_response(
             blocked_message=_DEFAULT_BLOCKED_MESSAGE,
         )
 
-    safe_chunks = [sanitize_untrusted_chunk(c) for c in authorized_chunks]
-    if not verify_groundedness(draft_answer, safe_chunks):
-        return GovernanceCheckResult(
-            allowed=True,
-            sanitized_text=(
-                "I do not have verified, authorized information to answer that."
-            ),
-            grounded=False,
-        )
+    if check_groundedness:
+        safe_chunks = [sanitize_untrusted_chunk(c) for c in authorized_chunks]
+        if not verify_groundedness(draft_answer, safe_chunks):
+            return GovernanceCheckResult(
+                allowed=True,
+                sanitized_text=(
+                    "I do not have verified, authorized information to answer that."
+                ),
+                grounded=False,
+            )
 
     sanitized = redact_pii(draft_answer)
     disclaimer = _DOMAIN_DISCLAIMERS.get(domain.lower()) if domain else None

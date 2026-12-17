@@ -1382,6 +1382,18 @@ def _render_rag_interface() -> None:
             st.error(f"⛔ AST security violation: {'; '.join(ast_violations)}")
             st.stop()
 
+        from app.services.governance_guard import evaluate_rag_response
+
+        _pre_governance = evaluate_rag_response(
+            prompt=prompt_input,
+            draft_answer="",
+            authorized_chunks=[],
+            check_groundedness=False,
+        )
+        if _pre_governance.blocked:
+            st.error(f"? {_pre_governance.blocked_message}")
+            st.stop()
+
         try:
             from quality_gate.governance import GovernancePipeline
         except ModuleNotFoundError:
@@ -1577,6 +1589,21 @@ def _render_rag_interface() -> None:
                     status.update(label="Response Streaming", state="complete", expanded=False)
                     response_text = st.write_stream(chat_completion_stream_sync(result["prompt"]))
                     citations = result["rows"]
+                    _output_governance = evaluate_rag_response(
+                        prompt=prompt_input,
+                        draft_answer=response_text,
+                        authorized_chunks=[
+                            str(r.get("content", "")) for r in citations
+                        ],
+                        domain=os.getenv("GOVERNANCE_DOMAIN") or None,
+                    )
+                    if _output_governance.blocked:
+                        response_text = (
+                            _output_governance.blocked_message
+                            or "Response blocked by the active governance policy."
+                        )
+                    else:
+                        response_text = _output_governance.sanitized_text
                     try:
                         p_tokens = max(len(result["prompt"].split()), (len(result["prompt"]) + 3) // 4)
                         c_tokens = max(len(response_text.split()), (len(response_text) + 3) // 4)
@@ -1706,12 +1733,14 @@ def _render_rag_interface() -> None:
                             message=prompt_input,
                             role="user",
                             metadata={"caller_sub": caller_key, "citations": len(citations)},
+                            user_roles=list(roles),
                         )
                         await SharedMemoryStore.append_message(
                             thread_id=tid,
                             message=response_text,
                             role="assistant",
                             metadata={"caller_sub": caller_key},
+                            user_roles=list(roles),
                         )
                     return tid
 

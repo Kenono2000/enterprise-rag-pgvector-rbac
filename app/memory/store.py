@@ -181,6 +181,21 @@ def _safe_key(value: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _coerce_roles(raw: Any) -> List[str]:
+    """Normalize JSONB/list/text role payloads into a sanitized role list."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        try:
+            decoded = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+        raw = decoded
+    if not isinstance(raw, (list, tuple, set)):
+        return []
+    return sanitize_roles_for_query(raw)
+
+
 class SharedMemoryStore:
     """
     pgvector-backed shared chat + agent memory store.
@@ -233,6 +248,7 @@ class SharedMemoryStore:
         allowed_roles: Optional[List[str]] = None,
         metadata: Optional[Dict[str, Any]] = None,
         embedding: Optional[List[float]] = None,
+        user_roles: Optional[List[str]] = None,
     ) -> Optional[str]:
         """
         Append a message to a shared thread.
@@ -243,6 +259,12 @@ class SharedMemoryStore:
         thread is semantically searchable.
         """
         if not thread_id or not message:
+            return None
+        caller_roles = sanitize_roles_for_query(
+            user_roles if user_roles is not None else (allowed_roles or [])
+        )
+        if not caller_roles:
+            logger.warning("append_message refused for thread=%s: no caller roles (fail-closed).", thread_id)
             return None
         from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
@@ -266,12 +288,16 @@ class SharedMemoryStore:
                 # RBAC invariant: the thread governs visibility; we only insert
                 # when the thread exists. allowed_roles on the message mirrors
                 # the thread so per-message recall can pre-filter too.
-                thread_roles = await conn.fetchval(
+                thread_roles_raw = await conn.fetchval(
                     "SELECT allowed_roles FROM shared_chat_threads WHERE thread_id = $1",
                     thread_id,
                 )
-                if thread_roles is None:
+                if thread_roles_raw is None:
                     logger.warning("append_message: thread %s not found; refusing.", thread_id)
+                    return None
+                thread_roles = _coerce_roles(thread_roles_raw)
+                if not set(caller_roles).intersection(thread_roles):
+                    logger.warning("append_message: caller roles %s cannot access thread %s; refusing.", caller_roles, thread_id)
                     return None
                 msg_id = str(uuid.uuid4())
                 await conn.execute(
@@ -454,6 +480,7 @@ class SharedMemoryStore:
         allowed_roles: List[str],
         source: str = "summary",
         message_count: Optional[int] = None,
+        user_roles: Optional[List[str]] = None,
     ) -> Optional[str]:
         """
         Store a rolling summary of a long thread as an agent-memory fact.
@@ -464,8 +491,30 @@ class SharedMemoryStore:
         duplicating. Fails closed when no valid roles are provided.
         """
         roles = sanitize_roles_for_query(allowed_roles)
-        if not roles:
-            logger.warning("store_thread_summary refused for thread=%s: no valid allowed_roles (fail-closed).", thread_id)
+        caller_roles = sanitize_roles_for_query(
+            user_roles if user_roles is not None else allowed_roles
+        )
+        if not roles or not caller_roles:
+            logger.warning("store_thread_summary refused for thread=%s: no valid roles (fail-closed).", thread_id)
+            return None
+        try:
+            pool = await DatabaseManager.get_pool()
+            async with pool.acquire() as conn:
+                thread_roles_raw = await conn.fetchval(
+                    "SELECT allowed_roles FROM shared_chat_threads WHERE thread_id = $1",
+                    thread_id,
+                )
+        except Exception as exc:
+            logger.error("store_thread_summary failed to verify thread=%s: %s", thread_id, exc)
+            return None
+        thread_roles = _coerce_roles(thread_roles_raw)
+        if not set(caller_roles).intersection(thread_roles):
+            logger.warning("store_thread_summary: caller roles %s cannot access thread %s; refusing.", caller_roles, thread_id)
+            return None
+        # Never widen visibility beyond the source thread's access contract.
+        safe_roles = [r for r in roles if r in thread_roles]
+        if not safe_roles:
+            logger.warning("store_thread_summary refused for thread=%s: requested roles not on thread (fail-closed).", thread_id)
             return None
         key = f"thread_summary:{thread_id}"
         value = summary
@@ -474,7 +523,7 @@ class SharedMemoryStore:
         return await cls.store_fact(
             key=key,
             value=value,
-            allowed_roles=roles,
+            allowed_roles=safe_roles,
             source=source,
         )
 

@@ -1,23 +1,18 @@
-"""
-app/auth/dependencies.py
-------------------------
-Centralized, reusable FastAPI authentication dependencies and request-scoped
-identity ContextVar shared across app/main.py and app/api/ routers.
-"""
-
 from __future__ import annotations
 
+import json
 import logging
 import os
 from contextvars import ContextVar
 from typing import Callable, List, Optional
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import Depends, Header, HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict
 
+from app.auth.claims import claims_from_payload
 from app.auth.jwks import verify_google_token
-from app.auth.role_mapper import extract_roles
+from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
 
 logger = logging.getLogger(__name__)
 
@@ -37,8 +32,26 @@ class UserIdentity(BaseModel):
     roles: List[str]
 
 
+def _parse_legacy_roles_header(raw: Optional[str]) -> List[str]:
+    """Parse the development-only X-User-Roles JSON header and sanitize its roles."""
+    if raw is None:
+        return []
+    raw = raw.strip()
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed X-User-Roles header: expected a JSON array of roles.",
+        ) from exc
+    if not isinstance(decoded, list):
+        return []
+    return sanitize_roles_for_query(decoded)
+
+
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),  # noqa: B008
+    x_user_roles: Optional[str] = Header(default=None, alias="X-User-Roles"),
 ) -> UserIdentity:
     """Resolve caller identity and application roles via Google OAuth Bearer token."""
     require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
@@ -54,9 +67,19 @@ async def get_current_user(
                 headers={"WWW-Authenticate": "Bearer"},
             ) from exc
 
+        try:
+            claims = claims_from_payload(payload)
+        except Exception as exc:
+            logger.warning("Verified token claims failed strict validation: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Invalid Google ID token claims: {exc}",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+
         identity = UserIdentity(
-            sub=payload["sub"],
-            email=payload.get("email"),
+            sub=claims.sub,
+            email=claims.email,
             roles=extract_roles(payload),
         )
         current_user_ctx.set(identity)
@@ -68,6 +91,14 @@ async def get_current_user(
             detail="Authorization header with a Google ID token is required",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    # Development-only legacy fallback: honour X-User-Roles when Google auth is
+    # explicitly disabled. Never active when REQUIRE_GOOGLE_AUTH=true.
+    legacy_roles = _parse_legacy_roles_header(x_user_roles)
+    if legacy_roles:
+        identity = UserIdentity(sub="legacy-header-user", roles=legacy_roles)
+        current_user_ctx.set(identity)
+        return identity
 
     identity = UserIdentity(sub="anonymous", roles=[])
     current_user_ctx.set(identity)

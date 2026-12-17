@@ -24,7 +24,7 @@ from app.db.manager import DatabaseManager
 from app.db.llm import generate_embedding, chat_completion
 from app.db.adapters import get_vector_search_adapter
 from app.auth.jwks import verify_google_token
-from app.auth.role_mapper import extract_roles
+from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 from app.rag import ContextAssembler
@@ -103,6 +103,7 @@ class MCPPatchRequest(BaseModel):
     branch_name: str = Field(..., min_length=1, description="Target git branch name.")
     patch_content: str = Field(..., min_length=1, description="Unified diff or file patch content.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
+    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
 
 class MCPSDLCCrewRequest(BaseModel):
@@ -111,6 +112,7 @@ class MCPSDLCCrewRequest(BaseModel):
     issue_title: str = Field(..., min_length=1, description="GitHub issue title for the CrewAI SDLC crew.")
     issue_description: str = Field(default="", description="Detailed issue body or reproduction steps.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
+    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
 
 class MCPHermesSkillRequest(BaseModel):
@@ -119,6 +121,7 @@ class MCPHermesSkillRequest(BaseModel):
     query: str = Field(..., min_length=1, description="Search query to recall matching Hermes SKILL.md playbooks.")
     max_skills: int = Field(default=2, ge=1, le=10, description="Maximum number of skills to recall.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
+    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
 
 
 class MCPListDocumentsRequest(BaseModel):
@@ -604,9 +607,12 @@ def _resolve_tool_roles(
     if require_google:
         return None, "Authorization required: provide a valid Google ID token via 'auth_token'."
 
-    # Dev/testing fallback when REQUIRE_GOOGLE_AUTH=false
-    fallback_roles = user_roles if user_roles is not None else ["finance_executive"]
-    logger.debug("MCP unauthenticated fallback using roles: %s", fallback_roles)
+    # Dev/testing fallback when REQUIRE_GOOGLE_AUTH=false: only caller-supplied
+    # roles are honoured; an unauthenticated caller without explicit roles
+    # resolves to [] and is denied by check_tool_permission (never a default
+    # privileged role).
+    fallback_roles = sanitize_roles_for_query(user_roles or [])
+    logger.debug("MCP unauthenticated fallback using explicit roles: %s", fallback_roles)
     return fallback_roles, None
 
 
@@ -1041,6 +1047,7 @@ async def propose_patch(
     branch_name: str,
     patch_content: str,
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """
     Submit a code patch for review.
@@ -1049,67 +1056,46 @@ async def propose_patch(
     - branch_name: Target git branch name.
     - patch_content: The patch content.
     - auth_token: Optional Google ID token to verify submitter identity.
+    - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
     """
     t_start = time.perf_counter()
     validated = MCPPatchRequest(
         branch_name=branch_name,
         patch_content=patch_content,
         auth_token=auth_token,
+        user_roles=user_roles,
     )
-    submitter = "anonymous"
-    if validated.auth_token:
-        try:
-            payload = verify_google_token(validated.auth_token)
-            binding_err = validate_mcp_token_binding(payload)
-            if binding_err:
-                duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-                err_msg = f"⛔ {binding_err}"
-                tracer.record_mcp_tool_execution(
-                    tool_name="propose_patch",
-                    parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-                    result=err_msg,
-                    roles=None,
-                    duration_ms=duration_ms,
-                    error=binding_err,
-                )
-                return err_msg
-            submitter = payload.get("email") or payload.get("sub", "authenticated-user")
-            caller_roles = extract_roles(payload)
-            allowed_acl, acl_err = check_tool_permission("propose_patch", caller_roles)
-            if not allowed_acl:
-                duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-                err_msg = f"⛔ {acl_err}"
-                tracer.record_mcp_tool_execution(
-                    tool_name="propose_patch",
-                    parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-                    result=err_msg,
-                    roles=caller_roles,
-                    duration_ms=duration_ms,
-                    error=acl_err,
-                )
-                return err_msg
-        except Exception as exc:
-            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-            err_msg = f"⛔ Authentication failed: {str(exc)}"
-            tracer.record_mcp_tool_execution(
-                tool_name="propose_patch",
-                parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-                result=err_msg,
-                roles=None,
-                duration_ms=duration_ms,
-                error=str(exc),
-            )
-            return err_msg
-    elif os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true":
+    caller_roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
+    attribution = _resolve_caller_attribution(validated.auth_token)
+    caller_email = attribution.get("caller_email", "unknown")
+    submitter = (
+        caller_email
+        if caller_email and caller_email != "unknown"
+        else attribution.get("caller_sub", "anonymous")
+    )
+    if error:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_msg = "⛔ Authorization required: provide a valid Google ID token via 'auth_token'."
+        err_msg = f"⛔ {error}"
         tracer.record_mcp_tool_execution(
             tool_name="propose_patch",
             parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
             result=err_msg,
-            roles=None,
+            roles=caller_roles,
             duration_ms=duration_ms,
-            error="Unauthorized",
+            error=error,
+        )
+        return err_msg
+    allowed_acl, acl_err = check_tool_permission("propose_patch", caller_roles)
+    if not allowed_acl:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err_msg = f"⛔ {acl_err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="propose_patch",
+            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
+            result=err_msg,
+            roles=caller_roles,
+            duration_ms=duration_ms,
+            error=acl_err,
         )
         return err_msg
 
@@ -1121,7 +1107,7 @@ async def propose_patch(
             tool_name="propose_patch",
             parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
             result=err_msg,
-            roles=[submitter],
+            roles=caller_roles,
             duration_ms=duration_ms,
             error="RateLimitExceeded",
         )
@@ -1138,7 +1124,7 @@ async def propose_patch(
             tool_name="propose_patch",
             parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
             result=err_msg,
-            roles=[submitter],
+            roles=caller_roles,
             duration_ms=duration_ms,
             error=token_err,
         )
@@ -1166,7 +1152,7 @@ async def propose_patch(
             tool_name="propose_patch",
             parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
             result=err_msg,
-            roles=[submitter],
+            roles=caller_roles,
             duration_ms=duration_ms,
             error=err_detail,
         )
@@ -1191,7 +1177,7 @@ async def propose_patch(
             "token_budget_remaining": remaining_tokens,
         },
         result=res,
-        roles=[submitter],
+        roles=caller_roles,
         duration_ms=duration_ms,
     )
     return res
@@ -1202,6 +1188,7 @@ async def run_sdlc_crew(
     issue_title: str,
     issue_description: str = "",
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """
     Assemble and kick off the CrewAI SDLC multi-agent crew (`Architect -> Auditor -> Triager`)
@@ -1214,8 +1201,9 @@ async def run_sdlc_crew(
         issue_title=issue_title,
         issue_description=issue_description,
         auth_token=auth_token,
+        user_roles=user_roles,
     )
-    roles, error = _resolve_tool_roles(validated.auth_token)
+    roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
     attribution = _resolve_caller_attribution(validated.auth_token)
     caller_key = attribution["caller_sub"]
 
@@ -1331,6 +1319,7 @@ async def recall_hermes_skills(
     query: str,
     max_skills: int = 2,
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """
     Recall portable Hermes Agent SKILL.md playbooks (`.agent/skills/hermes-*/SKILL.md`)
@@ -1343,8 +1332,9 @@ async def recall_hermes_skills(
         query=query,
         max_skills=max_skills,
         auth_token=auth_token,
+        user_roles=user_roles,
     )
-    roles, error = _resolve_tool_roles(validated.auth_token)
+    roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
     attribution = _resolve_caller_attribution(validated.auth_token)
     caller_key = attribution["caller_sub"]
 
@@ -1623,6 +1613,7 @@ async def memory_chat(
                 message=safe_message,
                 role="user",
                 metadata={"caller_sub": caller_key},
+                user_roles=list(roles or []),
             )
         else:
             tid = await SharedMemoryStore.create_thread(
@@ -1637,6 +1628,7 @@ async def memory_chat(
                 message=safe_message,
                 role="user",
                 metadata={"caller_sub": caller_key},
+                user_roles=list(roles or []),
             )
         if not msg_id:
             raise RuntimeError("Failed to append message to shared thread.")
@@ -2138,6 +2130,7 @@ async def memory_store_summary(
             allowed_roles=validated_roles,
             source="summary",
             message_count=validated.message_count,
+            user_roles=list(roles or []),
         )
         if not memory_id:
             raise RuntimeError("Failed to store thread summary (no valid allowed_roles).")
@@ -2173,6 +2166,7 @@ async def incident_investigate(
     use_orchestrator: bool = True,
     max_steps: int = 12,
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """Run the guarded Incident Investigator Agent on a structured production alert."""
     from datetime import datetime
@@ -2211,6 +2205,7 @@ async def incident_webhook(
     payload_json: str,
     signature: Optional[str] = None,
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """HMAC-SHA256-verified alert webhook entry point for Incident Investigator Agent."""
     from incident_agent import handle_alert_webhook
@@ -2234,6 +2229,7 @@ async def incident_eval(
     use_orchestrator: bool = True,
     runs_per_case: int = 1,
     auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
 ) -> str:
     """Run the 30-case Incident Investigator replay evaluation scoreboard."""
     from dataclasses import asdict, is_dataclass
@@ -2603,6 +2599,9 @@ def run_server(
     selected_transport = (transport or args.transport or "stdio").lower()
     selected_host = host or args.host or "127.0.0.1"
     selected_port = port or args.port or 8000
+
+    # Fail closed on non-loopback MCP binds without OAuth (CVE-2026-95858).
+    validate_mcp_auth_bind_posture(bind_host=selected_host)
 
     if selected_transport in ("sse", "http", "streamable-http"):
         logger.info(
