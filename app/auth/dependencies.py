@@ -30,6 +30,7 @@ class UserIdentity(BaseModel):
     sub: str
     email: Optional[str] = None
     roles: List[str]
+    tenant_id: str = "default"
 
 
 def _parse_legacy_roles_header(raw: Optional[str]) -> List[str]:
@@ -52,6 +53,7 @@ def _parse_legacy_roles_header(raw: Optional[str]) -> List[str]:
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),  # noqa: B008
     x_user_roles: Optional[str] = Header(default=None, alias="X-User-Roles"),
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-Id"),
 ) -> UserIdentity:
     """Resolve caller identity and application roles via Google OAuth Bearer token."""
     require_google = os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true"
@@ -81,6 +83,7 @@ async def get_current_user(
             sub=claims.sub,
             email=claims.email,
             roles=extract_roles(payload),
+            tenant_id=claims.tenant_id,
         )
         current_user_ctx.set(identity)
         return identity
@@ -94,13 +97,18 @@ async def get_current_user(
 
     # Development-only legacy fallback: honour X-User-Roles when Google auth is
     # explicitly disabled. Never active when REQUIRE_GOOGLE_AUTH=true.
+    dev_tenant = (x_tenant_id or "").strip().lower() or "default"
     legacy_roles = _parse_legacy_roles_header(x_user_roles)
     if legacy_roles:
-        identity = UserIdentity(sub="legacy-header-user", roles=legacy_roles)
+        identity = UserIdentity(
+            sub="legacy-header-user",
+            roles=legacy_roles,
+            tenant_id=dev_tenant,
+        )
         current_user_ctx.set(identity)
         return identity
 
-    identity = UserIdentity(sub="anonymous", roles=[])
+    identity = UserIdentity(sub="anonymous", roles=[], tenant_id=dev_tenant)
     current_user_ctx.set(identity)
     return identity
 

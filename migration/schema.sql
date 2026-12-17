@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS documents (
     source_path TEXT,
     file_hash CHAR(64) UNIQUE,
     file_type VARCHAR(16) DEFAULT 'markdown',
+    tenant_id VARCHAR(128) NOT NULL DEFAULT 'default',
     allowed_roles JSONB NOT NULL DEFAULT '[]'::jsonb,
     metadata JSONB DEFAULT '{}'::jsonb,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
@@ -96,6 +97,10 @@ WHERE embedding_model = 'text-embedding-3-small';
 CREATE INDEX IF NOT EXISTS idx_documents_allowed_roles_gin 
 ON documents 
 USING gin (allowed_roles);
+
+-- 5.2a B-Tree Tenant Index: strict multi-tenant partition key
+CREATE INDEX IF NOT EXISTS idx_documents_tenant_id
+ON documents (tenant_id);
 
 -- 5.3 Unique / B-Tree Index on file_hash for cryptographic de-duplication
 CREATE INDEX IF NOT EXISTS idx_documents_file_hash 
@@ -408,6 +413,7 @@ CREATE POLICY rls_documents_select ON documents
     FOR SELECT
     USING (
         allowed_roles ?| string_to_array(NULLIF(current_setting('app.current_user_roles', true), ''), ',')
+        AND tenant_id = COALESCE(NULLIF(current_setting('app.current_tenant_id', true), ''), 'default')
     );
 DROP POLICY IF EXISTS rls_documents_write ON documents;
 DROP POLICY IF EXISTS rls_documents_insert ON documents;
@@ -434,6 +440,7 @@ CREATE POLICY rls_document_chunks_select ON document_chunks
             SELECT 1 FROM documents d
             WHERE d.id = document_chunks.document_id
               AND d.allowed_roles ?| string_to_array(NULLIF(current_setting('app.current_user_roles', true), ''), ',')
+              AND d.tenant_id = COALESCE(NULLIF(current_setting('app.current_tenant_id', true), ''), 'default')
         )
     );
 DROP POLICY IF EXISTS rls_document_chunks_write ON document_chunks;
@@ -549,8 +556,10 @@ CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_created_at ON rag_evaluation_scor
 CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_status ON rag_evaluation_scores (status);
 
 -- ============================================================================
--- 8. Idempotent Backfill & Partial HNSW Index Migration
+-- 8. Idempotent Backfill & Partial HNSW Index Migration (ALTER OBJECT)
 -- ============================================================================
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(128) NOT NULL DEFAULT 'default';
+
 UPDATE document_chunks
 SET embedding_model = 'text-embedding-3-small'
 WHERE embedding_model IS NULL;

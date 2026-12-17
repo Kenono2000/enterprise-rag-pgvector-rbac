@@ -66,15 +66,22 @@ class DatabaseManager:
         roles: List[str],
         local: bool = False,
         read_only: bool = False,
+        tenant_id: str = "default",
     ) -> bool:
         """
         Bind sanitized caller roles into PostgreSQL session/transaction GUC
-        `app.current_user_roles` (and optional `app.rls_mode='read_only'` write lock)
-        for kernel-level Row-Level Security (FORCE RLS).
+        `app.current_user_roles`, `app.current_tenant_id` (multi-tenant isolation),
+        and optional `app.rls_mode='read_only'` write lock for Row-Level Security.
         """
         sanitized = cls.sanitize_roles_for_query(roles)
         roles_csv = ",".join(sanitized)
+        clean_tenant = cls.sanitize_tenant_id(tenant_id) or "default"
         try:
+            await conn.execute(
+                "SELECT set_config('app.current_tenant_id', $1, $2)",
+                clean_tenant,
+                bool(local),
+            )
             await conn.execute(
                 "SELECT set_config('app.current_user_roles', $1, $2)",
                 roles_csv,
@@ -91,9 +98,10 @@ class DatabaseManager:
 
     @classmethod
     async def reset_rls_context(cls, conn: Any) -> bool:
-        """Clear `app.current_user_roles` and `app.rls_mode` before returning a pooled connection."""
+        """Clear `app.current_user_roles`, `app.current_tenant_id`, and `app.rls_mode` before returning a pooled connection."""
         try:
             await conn.execute("SELECT set_config('app.current_user_roles', '', false)")
+            await conn.execute("SELECT set_config('app.current_tenant_id', '', false)")
             await conn.execute("SELECT set_config('app.rls_mode', '', false)")
             return True
         except Exception:
@@ -153,6 +161,23 @@ class DatabaseManager:
             return True
         except Exception:
             return False
+
+    @classmethod
+    def sanitize_tenant_id(cls, tenant_id: Optional[str]) -> str:
+        """
+        Validate and normalize a tenant_id for multi-tenant SQL & RLS filtering.
+        Defaults None to 'default'. Returns '' (fail-closed) for invalid characters.
+        """
+        import re
+
+        if tenant_id is None:
+            return "default"
+        cleaned = str(tenant_id).strip().lower()
+        if not cleaned:
+            return ""
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,127}", cleaned):
+            return ""
+        return cleaned
 
     @classmethod
     def sanitize_roles_for_query(cls, user_roles: List[str]) -> List[str]:
@@ -257,6 +282,7 @@ class DatabaseManager:
         user_roles: List[str],
         limit: int = 10,
         use_halfvec: Optional[bool] = None,
+        tenant_id: str = "default",
     ):
         # Zero-Trust: If caller has no roles, return empty results immediately
         if not user_roles:
@@ -265,6 +291,10 @@ class DatabaseManager:
         # Defense-in-depth: keep only valid, non-empty identifier role strings
         sanitized_roles = cls.sanitize_roles_for_query(user_roles)
         if not sanitized_roles:
+            return []
+
+        clean_tenant = cls.sanitize_tenant_id(tenant_id)
+        if not clean_tenant:
             return []
 
         pool = await cls.get_pool()
@@ -282,6 +312,7 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
+                  AND d.tenant_id = $4
                   AND c.embedding_model = 'text-embedding-3-small'
                 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                 LIMIT $3
@@ -293,12 +324,13 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
+                  AND d.tenant_id = $4
                   AND c.embedding_model = 'text-embedding-3-small'
                 ORDER BY c.embedding <=> $1::vector
                 LIMIT $3
             """
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
+            await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -306,7 +338,7 @@ class DatabaseManager:
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )
-                return await conn.fetch(sql, vector_str, sanitized_roles, limit)
+                return await conn.fetch(sql, vector_str, sanitized_roles, limit, clean_tenant)
             finally:
                 await cls.reset_rls_context(conn)
 
@@ -321,18 +353,23 @@ class DatabaseManager:
         use_halfvec: Optional[bool] = None,
         dense_weight: float = 1.0,
         sparse_weight: float = 1.0,
+        tenant_id: str = "default",
     ) -> List[dict]:
         """
         Execute Hybrid Search combining Dense Vector Search (HNSW 16-bit halfvec cosine similarity)
         and Sparse Full-Text Search (GIN tsvector / ts_rank) with Reciprocal Rank Fusion (RRF).
         Supports adaptive dense_weight and sparse_weight to balance semantic vs keyword retrieval.
-        Enforces Zero-Trust RBAC: documents outside user_roles are filtered at SQL execution time.
+        Enforces Zero-Trust RBAC and multi-tenant isolation at SQL execution time.
         """
         if not user_roles:
             return []
 
         sanitized_roles = cls.sanitize_roles_for_query(user_roles)
         if not sanitized_roles:
+            return []
+
+        clean_tenant = cls.sanitize_tenant_id(tenant_id)
+        if not clean_tenant:
             return []
 
         pool = await cls.get_pool()
@@ -351,6 +388,7 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
+                  AND d.tenant_id = $4
                   AND c.embedding_model = 'text-embedding-3-small'
                 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                 LIMIT $3
@@ -362,6 +400,7 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $3::text[]
+                  AND d.tenant_id = $5
                   AND (c.tsv @@ plainto_tsquery('english', $1) OR c.tsv @@ websearch_to_tsquery('english', $1))
                 ORDER BY text_rank DESC
                 LIMIT $4
@@ -374,6 +413,7 @@ class DatabaseManager:
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
+                      AND d.tenant_id = $9
                       AND c.embedding_model = 'text-embedding-3-small'
                     ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                     LIMIT $4
@@ -386,6 +426,7 @@ class DatabaseManager:
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
+                      AND d.tenant_id = $9
                       AND (c.tsv @@ plainto_tsquery('english', $2) OR c.tsv @@ websearch_to_tsquery('english', $2))
                     ORDER BY text_rank DESC
                     LIMIT $4
@@ -413,6 +454,7 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
+                  AND d.tenant_id = $4
                   AND c.embedding_model = 'text-embedding-3-small'
                 ORDER BY c.embedding <=> $1::vector
                 LIMIT $3
@@ -424,6 +466,7 @@ class DatabaseManager:
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $3::text[]
+                  AND d.tenant_id = $5
                   AND (c.tsv @@ plainto_tsquery('english', $1) OR c.tsv @@ websearch_to_tsquery('english', $1))
                 ORDER BY text_rank DESC
                 LIMIT $4
@@ -436,6 +479,7 @@ class DatabaseManager:
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
+                      AND d.tenant_id = $9
                       AND c.embedding_model = 'text-embedding-3-small'
                     ORDER BY c.embedding <=> $1::vector
                     LIMIT $4
@@ -448,6 +492,7 @@ class DatabaseManager:
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
+                      AND d.tenant_id = $9
                       AND (c.tsv @@ plainto_tsquery('english', $2) OR c.tsv @@ websearch_to_tsquery('english', $2))
                     ORDER BY text_rank DESC
                     LIMIT $4
@@ -472,7 +517,7 @@ class DatabaseManager:
         fetch_limit = limit * 2
         try:
             async with pool.acquire() as conn:
-                await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
+                await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
                 try:
                     await cls.configure_iterative_scan(
                         conn,
@@ -482,7 +527,7 @@ class DatabaseManager:
                     )
                     fused_rows = await conn.fetch(
                         fused_sql, vector_str, query_text, sanitized_roles, fetch_limit,
-                        float(dense_weight), float(sparse_weight), int(rrf_k), limit,
+                        float(dense_weight), float(sparse_weight), int(rrf_k), limit, clean_tenant,
                     )
                 finally:
                     await cls.reset_rls_context(conn)
@@ -506,7 +551,7 @@ class DatabaseManager:
             pass  # Fall back to dual-query Python RRF (e.g. missing tsv column or older Postgres)
 
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles, read_only=True)
+            await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -514,9 +559,9 @@ class DatabaseManager:
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )
-                dense_rows = await conn.fetch(dense_sql, vector_str, sanitized_roles, fetch_limit)
+                dense_rows = await conn.fetch(dense_sql, vector_str, sanitized_roles, fetch_limit, clean_tenant)
                 try:
-                    sparse_rows = await conn.fetch(sparse_sql, query_text, vector_str, sanitized_roles, fetch_limit)
+                    sparse_rows = await conn.fetch(sparse_sql, query_text, vector_str, sanitized_roles, fetch_limit, clean_tenant)
                 except Exception:
                     sparse_rows = []
             finally:
@@ -720,10 +765,11 @@ class DatabaseManager:
         user_roles: Optional[List[str]] = None,
         limit: int = 50,
         offset: int = 0,
+        tenant_id: str = "default",
     ) -> List[dict]:
         """
-        List documents pre-filtered by user_roles using the GIN index on allowed_roles.
-        Fails closed: if user_roles is empty or None, returns [] without querying the DB.
+        List documents pre-filtered by user_roles and tenant_id.
+        Fails closed: if user_roles or tenant_id is empty/invalid, returns [].
         """
         if not user_roles:
             return []
@@ -732,9 +778,13 @@ class DatabaseManager:
         if not clean_roles:
             return []
 
+        clean_tenant = cls.sanitize_tenant_id(tenant_id)
+        if not clean_tenant:
+            return []
+
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, clean_roles, read_only=True)
+            await cls.configure_rls_context(conn, clean_roles, read_only=True, tenant_id=clean_tenant)
             try:
                 query = """
                     SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at,
@@ -742,11 +792,12 @@ class DatabaseManager:
                     FROM documents d
                     LEFT JOIN document_chunks c ON d.id = c.document_id
                     WHERE d.allowed_roles ?| $1::text[]
+                      AND d.tenant_id = $4
                     GROUP BY d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at
                     ORDER BY d.created_at DESC
                     LIMIT $2 OFFSET $3;
                 """
-                rows = await conn.fetch(query, clean_roles, limit, offset)
+                rows = await conn.fetch(query, clean_roles, limit, offset, clean_tenant)
             finally:
                 await cls.reset_rls_context(conn)
             return [

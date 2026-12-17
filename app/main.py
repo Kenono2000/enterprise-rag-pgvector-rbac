@@ -660,9 +660,13 @@ async def query_rag(request: RAGQueryRequest, response: Response):
         adapter = get_vector_search_adapter(backend)
         rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
-        rows = await DatabaseManager.secure_search(query_vector, user.roles)
+        rows = await DatabaseManager.secure_search(
+            query_vector, user.roles, tenant_id=user.tenant_id
+        )
     else:
-        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+        rows = await DatabaseManager.hybrid_search(
+            request.question, query_vector, user.roles, tenant_id=user.tenant_id
+        )
 
     retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_retrieval(
@@ -882,9 +886,13 @@ async def query_rag_stream(request: RAGQueryRequest):
         adapter = get_vector_search_adapter(backend)
         rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
-        rows = await DatabaseManager.secure_search(query_vector, user.roles)
+        rows = await DatabaseManager.secure_search(
+            query_vector, user.roles, tenant_id=user.tenant_id
+        )
     else:
-        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+        rows = await DatabaseManager.hybrid_search(
+            request.question, query_vector, user.roles, tenant_id=user.tenant_id
+        )
 
     retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_retrieval(

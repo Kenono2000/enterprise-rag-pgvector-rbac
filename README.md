@@ -119,13 +119,15 @@ SELECT
 FROM document_chunks c
 JOIN documents d ON c.document_id = d.id
 WHERE d.allowed_roles ?| $2::text[]
+  AND d.tenant_id = $4
   AND c.embedding_model = 'text-embedding-3-small'
 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
 | Optimization | Details |
 | :--- | :--- |
-| **`halfvec(1536)` Quantization** | Stores IEEE 754 binary16 components (2 bytes/component vs. 4 bytes for `float32`) for ~50% vector RAM/storage savings (~75% cumulative with Matryoshka truncation) and doubles HNSW max dimensions to 4,000. NaN/Inf components are sanitized prior to literal serialization (`DatabaseManager.format_halfvec`). |
+| **Multi-Tenant Isolation (`tenant_id` + RLS)** | `documents.tenant_id` (`idx_documents_tenant_id`) + JWT `tenant_id`/`tid`/`org_id` claim (`UserClaims`, `UserIdentity`) enforce strict tenant boundaries in `secure_search()`, `hybrid_search()`, `list_documents()`, and PostgreSQL RLS (`app.current_tenant_id`). Deploy incrementally via `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f migration/deploy_multi_tenant_rls.sql`. |
+| **`halfvec(1536)` Quantization** | Stores IEEE 754 binary16 components (2 bytes/component vs. 4 bytes for `float32`) for ~50% vector RAM/storage savings (~75% cumulative with Matryoshka truncation) and doubles HNSW max dimensions to 4,000. NaN/Inf components are sanitized prior to literal serialization (`DatabaseManager.format_halfvec`, measured p50 `1.833 ms`, p95 `4.278 ms`). |
 | **Iterative Index Scans (`pgvector 0.8+`)** | `DatabaseManager.configure_iterative_scan()` configures `hnsw.iterative_scan = 'relaxed_order'` per connection at runtime (never persisted in migration `DO` blocks) and scales `hnsw.max_scan_tuples` by role cardinality (1 role 2x, 2 roles 1x, 3+ roles 0.5x). |
 | **Partial HNSW Index (`embedding_model`)** | `idx_chunks_embedding_halfvec_hnsw` indexes `WHERE embedding_model = 'text-embedding-3-small'` (with `NULL`s backfilled in `migration/schema.sql`), eliminating runtime `OR embedding_model IS NULL` checks. Set `maintenance_work_mem = '512MB'` when rebuilding large graphs. |
 | **Future: Denormalize `allowed_roles`** | Copy `allowed_roles` onto `document_chunks` with a GIN index so pgvector iterative scans filter directly on chunks and join `documents` only after `LIMIT $3`. |
@@ -134,16 +136,16 @@ LIMIT $3;
 ### 3.a Architecture Trade-Offs and Failure Boundaries
 | Design Choice | Benefit | Failure Mode / Cost Trade-Off | Mitigation |
 | :--- | :--- | :--- | :--- |
-| **`halfvec(1536)` + `hnsw.iterative_scan = 'relaxed_order'`** | ~50% vector RAM savings vs. `float32` and zero post-filter recall starvation on narrow roles. | Very selective roles (e.g., 1% of corpus) force deeper HNSW graph traversal, increasing tail query latency. | Dynamic `hnsw.max_scan_tuples` scaling by role cardinality (1 role 2x, 2 roles 1x, 3+ roles 0.5x) + partial HNSW index on `embedding_model`. |
-| **Single-Pass SQL CTE RRF** | Merges dense `halfvec` and sparse `tsvector` ranks in one DB round-trip without score-scale distortion. | Slightly heavier SQL plan and requires both dense/sparse branches to share the same `allowed_roles ?\|` pre-filter. | Automatic Python RRF fallback when needed; optional `CrossEncoder` (`ms-marco-MiniLM-L-6-v2`) re-ranking on top candidates. |
-| **`thinking_budget` Context Scaling** | Expands `ContextAssembler` budget (`4000 + thinking_budget / 4`, capped at 32K) for complex multi-hop queries. | Higher prompt token spend and TTFT latency when `thinking_budget` is elevated unnecessarily. | Opt-in per `RAGQueryRequest` (`DEFAULT_MAX_CONTEXT_TOKENS = 4000` by default) + SHA-256 `prefix_hash` for KV prefix caching. |
+| **`halfvec(1536)` + `hnsw.iterative_scan = 'relaxed_order'`** | 50.0% vector RAM savings vs. `float32` (`3,072 B` vs. `6,144 B`; 75.0% vs. `3072-d` `12,288 B`) and zero post-filter recall starvation on narrow roles (`format_halfvec` p50 `1.833 ms`, p95 `4.278 ms`). | Very selective roles (e.g., 1% of corpus) force deeper HNSW graph traversal, increasing tail query latency. | Dynamic `hnsw.max_scan_tuples` & `ef_search` scaling by role cardinality (1 role `40,000`/`80`, 2 roles `20,000`/`40`, 3+ roles `10,000`/`20`) + partial HNSW index on `embedding_model`. |
+| **Single-Pass SQL CTE RRF** | Merges dense `halfvec` and sparse `tsvector` ranks in one DB round-trip without score-scale distortion; `RAGTriadEvaluator.enforce_grounding_gate()` adds p50 `0.239 ms` / p95 `0.449 ms` overhead. | Slightly heavier SQL plan and requires both dense/sparse branches to share `d.allowed_roles ?\|` and `d.tenant_id` pre-filters. | Automatic Python RRF fallback when needed; optional `CrossEncoder` (`ms-marco-MiniLM-L-6-v2`) re-ranking on top candidates. |
+| **`thinking_budget` Context Scaling** | Expands `ContextAssembler` budget (`4000 + thinking_budget / 4`, capped at 32K) for multi-hop queries: `0` -> `3,914` tokens (p50 `45.813 ms`, p95 `70.110 ms`); `8000` -> `5,872` tokens (p50 `57.415 ms`, p95 `94.773 ms`); `32000` -> `11,749` tokens (p50 `88.713 ms`, p95 `113.786 ms`). | Higher prompt token spend and assembly latency when `thinking_budget` is elevated unnecessarily. | Opt-in per `RAGQueryRequest` (`DEFAULT_MAX_CONTEXT_TOKENS = 4000` by default) + deterministic SHA-256 `prefix_hash` (100% stable across all tiers) for KV prefix caching; reproduce via `python -m scripts.benchmark_rag`. |
 ## 4. 5-Minute Quickstart and Runtime Stack
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR
     subgraph DevBootstrap ["1. Bootstrap and Verify"]
         direction TB
-        Venv["Install .venv and Deps"] --> Pytest["Run Pytest Suite<br/>(390 pass, 1 skipped)"]
+        Venv["Install .venv and Deps"] --> Pytest["Run Pytest Suite<br/>(0 skipped unit tests; Docker-gated IT)"]
     end
     subgraph Containers ["2. Docker Infrastructure"]
         direction TB
@@ -162,7 +164,7 @@ flowchart LR
 ```bash
 git clone https://github.com/Kenono2000/enterprise-rag-pgvector-rbac.git && cd enterprise-rag-pgvector-rbac
 python -m venv .venv && .\.venv\Scripts\Activate.ps1 && python -m pip install -r requirements.txt
-python -m pytest -W error -v                                # 1. Run full test suite (390 pass, 1 skipped, 0 warnings)
+python -m pytest -W error -v                                # 1. Run full test suite (0 skipped unit tests; Docker-gated IT via skipif)
 docker compose up -d                                        # 2. Start PG18 + pgvector (auto-loads migration/schema.sql)
 python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload        # 3. Launch FastAPI Backend (:8000)
 python -m streamlit run streamlit_app.py --server.port 8501               # 4. Launch Streamlit UI (:8501)

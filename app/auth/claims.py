@@ -37,6 +37,12 @@ class UserClaims(BaseModel):
         default_factory=list,
         description="Application roles extracted from token claims",
     )
+    tenant_id: str = Field(
+        default="default",
+        min_length=1,
+        max_length=128,
+        description="Tenant identifier for multi-tenant isolation",
+    )
     aud: Optional[str] = Field(default=None, description="Audience claim")
     iss: Optional[str] = Field(default=None, description="Issuer claim")
 
@@ -62,13 +68,22 @@ class UserClaims(BaseModel):
             return None
         return v.strip().lower()
 
-    @field_validator("sub", "aud", "iss")
+    @field_validator("sub", "aud", "iss", "tenant_id")
     @classmethod
     def strip_identity_fields(cls, v):
         """Strip whitespace from identity fields."""
         if v is None:
             return None
         return v.strip()
+
+    @field_validator("tenant_id", mode="before")
+    @classmethod
+    def normalize_tenant_id(cls, v):
+        """Normalize tenant_id to lowercase, defaulting empty/None to 'default'."""
+        if v is None:
+            return "default"
+        cleaned = str(v).strip().lower()
+        return cleaned or "default"
 
 
 def claims_from_payload(payload: dict) -> UserClaims:
@@ -87,6 +102,10 @@ def claims_from_payload(payload: dict) -> UserClaims:
         or payload.get("custom:roles")
         or payload.get("custom_roles")
         or [],
+        tenant_id=payload.get("tenant_id")
+        or payload.get("tid")
+        or payload.get("org_id")
+        or "default",
         aud=payload.get("aud"),
         iss=payload.get("iss"),
     )

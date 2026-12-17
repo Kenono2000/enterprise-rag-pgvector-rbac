@@ -200,9 +200,13 @@ async def _retrieve_rows(
         adapter = get_vector_search_adapter(backend)
         rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
-        rows = await DatabaseManager.secure_search(query_vector, user.roles)
+        rows = await DatabaseManager.secure_search(
+            query_vector, user.roles, tenant_id=user.tenant_id
+        )
     else:
-        rows = await DatabaseManager.hybrid_search(request.question, query_vector, user.roles)
+        rows = await DatabaseManager.hybrid_search(
+            request.question, query_vector, user.roles, tenant_id=user.tenant_id
+        )
     return rows, backend
 
 
