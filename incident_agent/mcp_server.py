@@ -120,7 +120,7 @@ async def _guarded_dispatch(tool_name: str, request: _BaseRequest, arguments: Di
         f"incident:{roles[0] if roles else 'anon'}"
     )
     if not allowed_rate:
-        return f"⛔ Rate limit exceeded for incident investigator caller."
+        return "⛔ Rate limit exceeded for incident investigator caller."
 
     est_tokens = TokenCircuitBreaker.estimate_tokens(json.dumps(arguments))
     allowed_tokens, _rem, _tok_err = _token_breaker.check_and_consume(

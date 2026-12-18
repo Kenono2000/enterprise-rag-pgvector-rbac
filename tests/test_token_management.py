@@ -6,12 +6,13 @@ token ledger auditing, and managed limit enforcement with administrative turn-of
 """
 
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app, api_token_breaker
-from app.db.manager import DatabaseManager
 from agent.guardrails import TokenCircuitBreaker
+from app.db.manager import DatabaseManager
+from app.main import app
 
 client = TestClient(app)
 

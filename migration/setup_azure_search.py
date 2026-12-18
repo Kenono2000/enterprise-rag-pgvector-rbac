@@ -7,25 +7,26 @@ HNSW vector configuration, Bing Semantic Re-ranker, and Zero-Trust RBAC role fil
 from __future__ import annotations
 
 import os
-from dotenv import load_dotenv, find_dotenv
+
+from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv(), override=False)
 
 from azure.core.credentials import AzureKeyCredential
 from azure.search.documents.indexes import SearchIndexClient
 from azure.search.documents.indexes.models import (
-    SearchIndex,
-    SimpleField,
+    HnswAlgorithmConfiguration,
     SearchableField,
     SearchField,
     SearchFieldDataType,
-    VectorSearch,
-    HnswAlgorithmConfiguration,
-    VectorSearchProfile,
+    SearchIndex,
     SemanticConfiguration,
-    SemanticPrioritizedFields,
     SemanticField,
+    SemanticPrioritizedFields,
     SemanticSearch,
+    SimpleField,
+    VectorSearch,
+    VectorSearchProfile,
 )
 
 

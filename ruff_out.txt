@@ -1,0 +1,24 @@
+1797	E501	[ ] line-too-long
+1340	S101	[ ] assert
+  49	E402	[ ] module-import-not-at-top-of-file
+  18	E701	[ ] multiple-statements-on-one-line-colon
+   8	W293	[-] blank-line-with-whitespace
+   7	I001	[*] unsorted-imports
+   4	W291	[ ] trailing-whitespace
+   4	B905	[ ] zip-without-explicit-strict
+   3	S104	[ ] hardcoded-bind-all-interfaces
+   3	B904	[ ] raise-without-from-inside-except
+   3	S110	[ ] try-except-pass
+   3	F841	[ ] unused-variable
+   2	B017	[ ] assert-raises-exception-or-base-exception
+   2	S105	[ ] hardcoded-password-string
+   2	F601	[ ] multi-value-repeated-key-literal
+   2	F403	[ ] star-import
+   1	E741	[ ] ambiguous-variable-name
+   1	S106	[ ] hardcoded-password-argument
+   1	S113	[ ] request-without-timeout
+   1	S605	[ ] start-process-with-a-shell
+   1	S607	[ ] start-process-with-partial-path
+   1	F401	[*] unused-import
+Found 3253 errors.
+[*] 9 fixable with `--fix` (20 unsafe fixes available with `--fix --unsafe-fixes`).

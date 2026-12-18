@@ -12,16 +12,18 @@ import json
 import os
 import sys
 from pathlib import Path
-from dotenv import load_dotenv, find_dotenv
+
+from dotenv import find_dotenv, load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 load_dotenv(find_dotenv(), override=False)
 
-from app.db import DatabaseManager
-from app.db.gcp_search import get_gcp_config, get_gcp_access_token
 import httpx
+
+from app.db import DatabaseManager
+from app.db.gcp_search import get_gcp_access_token, get_gcp_config
 
 
 async def migrate_to_gcp(output_jsonl: str = "scripts/gcp_datapoints.jsonl"):

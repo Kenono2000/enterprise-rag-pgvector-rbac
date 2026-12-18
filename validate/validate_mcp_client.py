@@ -1,7 +1,8 @@
 import asyncio
 import io
-import sys
 import os
+import sys
+
 from dotenv import load_dotenv
 from fastmcp import Client
 from fastmcp.client import BearerAuth
@@ -50,7 +51,7 @@ async def main():
             print(f"Available tools: {len(tools)}")
             for tool in tools:
                 print(f"  - {tool.name}")
-            
+
             # Execute the tool call
             result = await client.call_tool(
                 "search_sdlc_context",
@@ -60,7 +61,7 @@ async def main():
                 }
             )
             print(f"Result: {result}")
-            
+
     except Exception as e:
         print(f"Error: {e}")
 

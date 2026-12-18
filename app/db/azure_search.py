@@ -7,8 +7,9 @@ Enforces in-engine filtering via OData collection expressions (allowed_roles/any
 from __future__ import annotations
 
 import os
-from typing import List, Dict, Any, Optional
-from dotenv import load_dotenv, find_dotenv
+from typing import Any, Dict, List
+
+from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv(), override=False)
 

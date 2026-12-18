@@ -42,11 +42,12 @@ if sys.stderr and hasattr(sys.stderr, "reconfigure"):
     except Exception as err:
         logging.getLogger(__name__).debug("stderr reconfigure skipped: %s", err)
 
+import warnings
+
 import numpy as np
 import openai
 import psycopg2
 from dotenv import load_dotenv
-import warnings
 
 with warnings.catch_warnings():
     warnings.filterwarnings(

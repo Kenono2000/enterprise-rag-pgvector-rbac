@@ -14,7 +14,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
-from incident_agent.models import ChangeEvent, Incident, IncidentSeverity, LogEntry, MetricPoint
+from incident_agent.models import (
+    ChangeEvent,
+    Incident,
+    IncidentSeverity,
+    LogEntry,
+    MetricPoint,
+)
 
 UTC = timezone.utc
 

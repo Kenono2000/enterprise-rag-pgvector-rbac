@@ -47,7 +47,12 @@ from app.auth.dependencies import (
     get_current_user,  # noqa: F401
     require_auth,
 )
-from app.db.llm import chat_completion, chat_completion_stream, generate_embedding, get_active_chat_model
+from app.db.llm import (
+    chat_completion,
+    chat_completion_stream,
+    generate_embedding,
+    get_active_chat_model,
+)
 from app.db.manager import DatabaseManager
 from app.observability import tracer
 from app.rag import ContextAssembler, RAGTriadEvaluator

@@ -1,9 +1,6 @@
-import tempfile
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import docx
-import pytest
 from langchain_core.documents import Document
 
 from libs.utilities import (
@@ -81,6 +78,7 @@ def test_get_documents_handles_invalid_file(tmp_path):
 
 def test_compute_file_hash_deterministic(tmp_path):
     import hashlib
+
     from libs.utilities import compute_file_hash
 
     test_file = tmp_path / "test_doc.md"
@@ -176,6 +174,7 @@ def test_quantize_to_halfvec_compaction():
 
 def test_embed_chunks_with_retry():
     import openai
+
     from libs.utilities import embed_chunks_with_retry
 
     mock_model = MagicMock()

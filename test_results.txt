@@ -1,0 +1,858 @@
+........................................................................ [ 18%]
+..................F..................................................... [ 36%]
+........................................................................ [ 54%]
+...................................FFFF................................. [ 72%]
+........................................................................ [ 90%]
+.....................................                                    [100%]
+================================== FAILURES ===================================
+_______________ test_main_query_routes_to_azure_when_configured _______________
+
+self = <aiohttp.connector.TCPConnector object at 0x000002386F597290>
+req = <aiohttp.client_reqrep.ClientRequest object at 0x000002386F596190>
+traces = []
+timeout = ClientTimeout(total=None, connect=None, sock_read=300, sock_connect=300, ceil_threshold=5)
+client_error = <class 'aiohttp.client_exceptions.ClientConnectorError'>
+
+    async def _create_direct_connection(
+        self,
+        req: ClientRequest,
+        traces: list["Trace"],
+        timeout: "ClientTimeout",
+        *,
+        client_error: type[Exception] = ClientConnectorError,
+    ) -> tuple[asyncio.Transport, ResponseHandler]:
+        sslcontext = self._get_ssl_context(req)
+        fingerprint = self._get_fingerprint(req)
+    
+        host = req.url.raw_host
+        assert host is not None
+        # Replace multiple trailing dots with a single one.
+        # A trailing dot is only present for fully-qualified domain names.
+        # See https://github.com/aio-libs/aiohttp/pull/7364.
+        if host.endswith(".."):
+            host = host.rstrip(".") + "."
+        port = req.port
+        assert port is not None
+        try:
+            # Cancelling this lookup should not cancel the underlying lookup
+            #  or else the cancel event will get broadcast to all the waiters
+            #  across all connections.
+>           hosts = await self._resolve_host(host, port, traces=traces)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+.venv\Lib\site-packages\aiohttp\connector.py:1592: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\aiohttp\connector.py:1202: in _resolve_host
+    return await asyncio.shield(resolved_host_task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\aiohttp\connector.py:1233: in _resolve_host_with_throttle
+    addrs = await self._resolver.resolve(host, port, family=self._family)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\aiohttp\resolver.py:47: in resolve
+    infos = await self._loop.getaddrinfo(
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\asyncio\base_events.py:868: in getaddrinfo
+    return await self.run_in_executor(
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\concurrent\futures\thread.py:58: in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+host = 'search-enterprise-rag-kw.search.windows.net', port = 443
+family = <AddressFamily.AF_UNSPEC: 0>, type = <SocketKind.SOCK_STREAM: 1>
+proto = 0, flags = <AddressInfo.AI_ADDRCONFIG: 1024>
+
+    def getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        """Resolve host and port into list of address info entries.
+    
+        Translate the host/port argument into a sequence of 5-tuples that contain
+        all the necessary arguments for creating a socket connected to that service.
+        host is a domain name, a string representation of an IPv4/v6 address or
+        None. port is a string service name such as 'http', a numeric port number or
+        None. By passing None as the value of host and port, you can pass NULL to
+        the underlying C API.
+    
+        The family, type and proto arguments can be optionally specified in order to
+        narrow the list of addresses returned. Passing zero as a value for each of
+        these arguments selects the full range of results.
+        """
+        # We override this function since we want to translate the numeric family
+        # and socket type values to enum constants.
+        addrlist = []
+>       for res in _socket.getaddrinfo(host, port, family, type, proto, flags):
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       socket.gaierror: [Errno 11001] getaddrinfo failed
+
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\socket.py:974: gaierror
+
+The above exception was the direct cause of the following exception:
+
+self = <azure.core.pipeline.transport._aiohttp.AioHttpTransport object at 0x0000023874294990>
+request = <HttpRequest [POST], url: 'https://search-enterprise-rag-kw.search.windows.net/indexes('enterprise-documents-index')/docs/search.post.search?api-version=2026-10-01'>
+stream = False, proxies = None, config = {}
+
+    async def send(
+        self,
+        request: Union[HttpRequest, RestHttpRequest],
+        *,
+        stream: bool = False,
+        proxies: Optional[MutableMapping[str, str]] = None,
+        **config,
+    ) -> Union[AsyncHttpResponse, RestAsyncHttpResponse]:
+        """Send the request using this HTTP sender.
+    
+        Will pre-load the body into memory to be available with a sync method.
+        Pass stream=True to avoid this behavior.
+    
+        :param request: The HttpRequest object
+        :type request: ~azure.core.rest.HttpRequest
+        :return: The AsyncHttpResponse
+        :rtype: ~azure.core.rest.AsyncHttpResponse
+    
+        :keyword bool stream: Defaults to False.
+        :keyword MutableMapping proxies: dict of proxy to used based on protocol. Proxy is a dict (protocol, url)
+        """
+        await self.open()
+        try:
+            auto_decompress = self.session.auto_decompress  # type: ignore
+        except AttributeError:
+            # auto_decompress is introduced in aiohttp 3.7. We need this to handle aiohttp 3.6-.
+            auto_decompress = False
+    
+        proxy = config.pop("proxy", None)
+        if proxies and not proxy:
+            # aiohttp needs a single proxy, so iterating until we found the right protocol
+    
+            # Sort by longest string first, so "http" is not used for "https" ;-)
+            for protocol in sorted(proxies.keys(), reverse=True):
+                if request.url.startswith(protocol):
+                    proxy = proxies[protocol]
+                    break
+    
+        response: Optional[Union[AsyncHttpResponse, RestAsyncHttpResponse]] = None
+        ssl = self._build_ssl_config(
+            cert=config.pop("connection_cert", self.connection_config.cert),
+            verify=config.pop("connection_verify", self.connection_config.verify),
+        )
+        # If ssl=True, we just use default ssl context from aiohttp
+        if ssl is not True:
+            config["ssl"] = ssl
+        # If we know for sure there is not body, disable "auto content type"
+        # Otherwise, aiohttp will send "application/octet-stream" even for empty POST request
+        # and that break services like storage signature
+        if not request.data and not request.files:
+            config["skip_auto_headers"] = ["Content-Type"]
+        try:
+            stream_response = stream
+            timeout = config.pop("connection_timeout", self.connection_config.timeout)
+            read_timeout = config.pop("read_timeout", self.connection_config.read_timeout)
+            socket_timeout = aiohttp.ClientTimeout(sock_connect=timeout, sock_read=read_timeout)
+>           result = await self.session.request(  # type: ignore
+                request.method,
+                request.url,
+                headers=request.headers,
+                data=self._get_request_data(request),
+                timeout=socket_timeout,
+                allow_redirects=False,
+                proxy=proxy,
+                **config,
+            )
+
+.venv\Lib\site-packages\azure\core\pipeline\transport\_aiohttp.py:352: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\aiohttp\client.py:900: in _request
+    resp = await handler(req)
+           ^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\aiohttp\client.py:854: in _connect_and_send_request
+    conn = await self._connector.connect(
+.venv\Lib\site-packages\aiohttp\connector.py:665: in connect
+    proto = await self._create_connection(req, traces, timeout)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\aiohttp\connector.py:1263: in _create_connection
+    _, proto = await self._create_direct_connection(req, traces, timeout)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <aiohttp.connector.TCPConnector object at 0x000002386F597290>
+req = <aiohttp.client_reqrep.ClientRequest object at 0x000002386F596190>
+traces = []
+timeout = ClientTimeout(total=None, connect=None, sock_read=300, sock_connect=300, ceil_threshold=5)
+client_error = <class 'aiohttp.client_exceptions.ClientConnectorError'>
+
+    async def _create_direct_connection(
+        self,
+        req: ClientRequest,
+        traces: list["Trace"],
+        timeout: "ClientTimeout",
+        *,
+        client_error: type[Exception] = ClientConnectorError,
+    ) -> tuple[asyncio.Transport, ResponseHandler]:
+        sslcontext = self._get_ssl_context(req)
+        fingerprint = self._get_fingerprint(req)
+    
+        host = req.url.raw_host
+        assert host is not None
+        # Replace multiple trailing dots with a single one.
+        # A trailing dot is only present for fully-qualified domain names.
+        # See https://github.com/aio-libs/aiohttp/pull/7364.
+        if host.endswith(".."):
+            host = host.rstrip(".") + "."
+        port = req.port
+        assert port is not None
+        try:
+            # Cancelling this lookup should not cancel the underlying lookup
+            #  or else the cancel event will get broadcast to all the waiters
+            #  across all connections.
+            hosts = await self._resolve_host(host, port, traces=traces)
+        except OSError as exc:
+            if exc.errno is None and isinstance(exc, asyncio.TimeoutError):
+                raise
+            # in case of proxy it is not ClientProxyConnectionError
+            # it is problem of resolving proxy ip itself
+>           raise ClientConnectorDNSError(req.connection_key, exc) from exc
+E           aiohttp.client_exceptions.ClientConnectorDNSError: Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+
+.venv\Lib\site-packages\aiohttp\connector.py:1598: ClientConnectorDNSError
+
+The above exception was the direct cause of the following exception:
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002386F2EBCD0>
+
+    def test_main_query_routes_to_azure_when_configured(monkeypatch):
+        """Verify that POST /api/v1/query dispatches to Azure AI Search when RETRIEVAL_BACKEND='azure'."""
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RETRIEVAL_BACKEND", "azure")
+    
+        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+             patch("app.db.azure_search.azure_hybrid_search", new_callable=AsyncMock) as mock_azure_search, \
+             patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+             patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
+             patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+    
+            mock_emb.return_value = [0.1] * 1536
+            mock_azure_search.return_value = [
+                {
+                    "document_id": "azure-doc-1",
+                    "title": "Azure Architecture Reference",
+                    "content": "Azure search hybrid integration.",
+                    "chunk_index": 0,
+                    "allowed_roles": ["engineer"],
+                    "similarity": 0.96,
+                }
+            ]
+            mock_llm.return_value = "Azure hybrid search is functional."
+    
+>           response = client.post(
+                "/api/v1/query",
+                json={"question": "Tell me about Azure search."},
+                headers={"X-User-Roles": '["engineer"]'},
+            )
+
+tests\test_azure_search.py:96: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\httpx2\_client.py:1204: in post
+    return self.request(
+.venv\Lib\site-packages\starlette\testclient.py:518: in request
+    return super().request(
+.venv\Lib\site-packages\httpx2\_client.py:794: in request
+    return self.send(request, auth=auth, follow_redirects=follow_redirects)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\httpx2\_client.py:991: in send
+    raise exc
+.venv\Lib\site-packages\httpx2\_client.py:985: in send
+    response.read()
+.venv\Lib\site-packages\httpx2\_models.py:891: in read
+    self._content = b"".join(self.iter_bytes())
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\httpx2\_models.py:907: in iter_bytes
+    for raw_bytes in self.iter_raw():
+.venv\Lib\site-packages\httpx2\_models.py:962: in iter_raw
+    for raw_stream_bytes in self.stream:
+.venv\Lib\site-packages\httpx2\_client.py:138: in __iter__
+    yield from self._stream
+.venv\Lib\site-packages\starlette\testclient.py:384: in iter_body
+    exit_stack.close()
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\contextlib.py:609: in close
+    self.__exit__(None, None, None)
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\contextlib.py:601: in __exit__
+    raise exc_details[1]
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\contextlib.py:586: in __exit__
+    if cb(*exc_details):
+       ^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\starlette\testclient.py:399: in close_app
+    raise exception
+.venv\Lib\site-packages\anyio\from_thread.py:272: in _call_func
+    retval = await retval_or_awaitable
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\starlette\testclient.py:366: in run_app
+    await self.app(scope, receive, send)
+.venv\Lib\site-packages\fastapi\applications.py:1222: in __call__
+    await super().__call__(scope, receive, send)
+.venv\Lib\site-packages\starlette\applications.py:96: in __call__
+    await self.middleware_stack(scope, receive, send)
+.venv\Lib\site-packages\starlette\middleware\errors.py:186: in __call__
+    raise exc
+.venv\Lib\site-packages\starlette\middleware\errors.py:164: in __call__
+    await self.app(scope, receive, _send)
+.venv\Lib\site-packages\fastapi\telemetry\_asgi.py:164: in __call__
+    await self.app(scope, receive, send)
+.venv\Lib\site-packages\fastapi\_body_limit.py:80: in __call__
+    await self.app(scope, receive, send)
+.venv\Lib\site-packages\starlette\middleware\base.py:203: in __call__
+    response = await self.dispatch_func(request, call_next)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\main.py:501: in trace_http_requests
+    response = await call_next(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\starlette\middleware\base.py:179: in call_next
+    raise app_exc from app_exc.__cause__ or app_exc.__context__
+.venv\Lib\site-packages\starlette\middleware\base.py:149: in coro
+    await self.app(scope, receive_or_disconnect, send_no_error)
+.venv\Lib\site-packages\starlette\middleware\exceptions.py:63: in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+.venv\Lib\site-packages\starlette\_exception_handler.py:53: in wrapped_app
+    raise exc
+.venv\Lib\site-packages\starlette\_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+.venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py:18: in __call__
+    await self.app(scope, receive, send)
+.venv\Lib\site-packages\starlette\routing.py:683: in __call__
+    await self.middleware_stack(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:2965: in app
+    await route.handle(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:1922: in handle
+    await self.original_router.handle(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:3051: in handle
+    await included_router._handle_selected(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:1951: in _handle_selected
+    await original_route.handle(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:1379: in handle
+    await effective_context.app(scope, receive, send)
+.venv\Lib\site-packages\fastapi\routing.py:179: in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+.venv\Lib\site-packages\starlette\_exception_handler.py:53: in wrapped_app
+    raise exc
+.venv\Lib\site-packages\starlette\_exception_handler.py:42: in wrapped_app
+    await app(scope, receive, sender)
+.venv\Lib\site-packages\fastapi\routing.py:165: in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\fastapi\routing.py:769: in app
+    raw_response = await run_endpoint_function(
+.venv\Lib\site-packages\fastapi\routing.py:388: in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\main.py:677: in query_rag
+    rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app\db\adapters.py:61: in search
+    return await azure_hybrid_search(
+app\db\azure_search.py:80: in azure_hybrid_search
+    async for item in results:
+.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py:126: in __anext__
+    return await self.__anext__()
+           ^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py:129: in __anext__
+    self._page = await self._page_iterator.__anext__()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\async_paging.py:94: in __anext__
+    self._response = await self._get_next(self.continuation_token)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py:69: in _get_next_cb
+    response = await self._client._search_post(  # pylint:disable=protected-access
+.venv\Lib\site-packages\azure\core\tracing\decorator_async.py:119: in wrapper_use_tracer
+    return await func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\search\documents\aio\_operations\_operations.py:705: in _search_post
+    pipeline_response: PipelineResponse = await self._client._pipeline.run(  # type: ignore # pylint: disable=protected-access
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:229: in run
+    return await first_node.send(pipeline_request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\policies\_redirect_async.py:76: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\policies\_retry_async.py:204: in send
+    raise err
+.venv\Lib\site-packages\azure\core\pipeline\policies\_retry_async.py:178: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:77: in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\azure\core\pipeline\_base_async.py:111: in send
+    await self._sender.send(request.http_request, **request.context.options),
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <azure.core.pipeline.transport._aiohttp.AioHttpTransport object at 0x0000023874294990>
+request = <HttpRequest [POST], url: 'https://search-enterprise-rag-kw.search.windows.net/indexes('enterprise-documents-index')/docs/search.post.search?api-version=2026-10-01'>
+stream = False, proxies = None, config = {}
+
+    async def send(
+        self,
+        request: Union[HttpRequest, RestHttpRequest],
+        *,
+        stream: bool = False,
+        proxies: Optional[MutableMapping[str, str]] = None,
+        **config,
+    ) -> Union[AsyncHttpResponse, RestAsyncHttpResponse]:
+        """Send the request using this HTTP sender.
+    
+        Will pre-load the body into memory to be available with a sync method.
+        Pass stream=True to avoid this behavior.
+    
+        :param request: The HttpRequest object
+        :type request: ~azure.core.rest.HttpRequest
+        :return: The AsyncHttpResponse
+        :rtype: ~azure.core.rest.AsyncHttpResponse
+    
+        :keyword bool stream: Defaults to False.
+        :keyword MutableMapping proxies: dict of proxy to used based on protocol. Proxy is a dict (protocol, url)
+        """
+        await self.open()
+        try:
+            auto_decompress = self.session.auto_decompress  # type: ignore
+        except AttributeError:
+            # auto_decompress is introduced in aiohttp 3.7. We need this to handle aiohttp 3.6-.
+            auto_decompress = False
+    
+        proxy = config.pop("proxy", None)
+        if proxies and not proxy:
+            # aiohttp needs a single proxy, so iterating until we found the right protocol
+    
+            # Sort by longest string first, so "http" is not used for "https" ;-)
+            for protocol in sorted(proxies.keys(), reverse=True):
+                if request.url.startswith(protocol):
+                    proxy = proxies[protocol]
+                    break
+    
+        response: Optional[Union[AsyncHttpResponse, RestAsyncHttpResponse]] = None
+        ssl = self._build_ssl_config(
+            cert=config.pop("connection_cert", self.connection_config.cert),
+            verify=config.pop("connection_verify", self.connection_config.verify),
+        )
+        # If ssl=True, we just use default ssl context from aiohttp
+        if ssl is not True:
+            config["ssl"] = ssl
+        # If we know for sure there is not body, disable "auto content type"
+        # Otherwise, aiohttp will send "application/octet-stream" even for empty POST request
+        # and that break services like storage signature
+        if not request.data and not request.files:
+            config["skip_auto_headers"] = ["Content-Type"]
+        try:
+            stream_response = stream
+            timeout = config.pop("connection_timeout", self.connection_config.timeout)
+            read_timeout = config.pop("read_timeout", self.connection_config.read_timeout)
+            socket_timeout = aiohttp.ClientTimeout(sock_connect=timeout, sock_read=read_timeout)
+            result = await self.session.request(  # type: ignore
+                request.method,
+                request.url,
+                headers=request.headers,
+                data=self._get_request_data(request),
+                timeout=socket_timeout,
+                allow_redirects=False,
+                proxy=proxy,
+                **config,
+            )
+            if _is_rest(request):
+                from azure.core.rest._aiohttp import RestAioHttpTransportResponse
+    
+                response = RestAioHttpTransportResponse(
+                    request=request,
+                    internal_response=result,
+                    block_size=self.connection_config.data_block_size,
+                    decompress=not auto_decompress,
+                )
+                if not stream_response:
+                    await _handle_no_stream_rest_response(response)
+            else:
+                # Given the associated "if", this else is legacy implementation
+                # but mypy do not know it, so using a cast
+                request = cast(HttpRequest, request)
+                response = AioHttpTransportResponse(
+                    request,
+                    result,
+                    self.connection_config.data_block_size,
+                    decompress=not auto_decompress,
+                )
+                if not stream_response:
+                    await response.load_body()
+        except AttributeError as err:
+            if self.session is None:
+                raise ValueError(
+                    "No session available for request. "
+                    "Please report this issue to https://github.com/Azure/azure-sdk-for-python/issues."
+                ) from err
+            raise
+        except aiohttp.client_exceptions.ClientResponseError as err:
+            raise ServiceResponseError(err, error=err) from err
+        except ConnectionTimeoutError as err:
+            raise ServiceRequestTimeoutError(err, error=err) from err
+        except asyncio.TimeoutError as err:
+            raise ServiceResponseTimeoutError(err, error=err) from err
+        except aiohttp.client_exceptions.ClientError as err:
+>           raise ServiceRequestError(err, error=err) from err
+E           azure.core.exceptions.ServiceRequestError: Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+
+.venv\Lib\site-packages\azure\core\pipeline\transport\_aiohttp.py:399: ServiceRequestError
+------------------------------ Captured log call ------------------------------
+ERROR    enterprise_rag:main.py:524 Unhandled exception on POST /api/v1/query: Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+Traceback (most recent call last):
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 1592, in _create_direct_connection
+    hosts = await self._resolve_host(host, port, traces=traces)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 1202, in _resolve_host
+    return await asyncio.shield(resolved_host_task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 1233, in _resolve_host_with_throttle
+    addrs = await self._resolver.resolve(host, port, family=self._family)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\resolver.py", line 47, in resolve
+    infos = await self._loop.getaddrinfo(
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\asyncio\base_events.py", line 868, in getaddrinfo
+    return await self.run_in_executor(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\concurrent\futures\thread.py", line 58, in run
+    result = self.fn(*self.args, **self.kwargs)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\socket.py", line 974, in getaddrinfo
+    for res in _socket.getaddrinfo(host, port, family, type, proto, flags):
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+socket.gaierror: [Errno 11001] getaddrinfo failed
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\transport\_aiohttp.py", line 352, in send
+    result = await self.session.request(  # type: ignore
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\client.py", line 900, in _request
+    resp = await handler(req)
+           ^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\client.py", line 854, in _connect_and_send_request
+    conn = await self._connector.connect(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 665, in connect
+    proto = await self._create_connection(req, traces, timeout)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 1263, in _create_connection
+    _, proto = await self._create_direct_connection(req, traces, timeout)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\aiohttp\connector.py", line 1598, in _create_direct_connection
+    raise ClientConnectorDNSError(req.connection_key, exc) from exc
+aiohttp.client_exceptions.ClientConnectorDNSError: Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "D:\src\enterprise-rag-pgvector-rbac\app\main.py", line 501, in trace_http_requests
+    response = await call_next(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\middleware\base.py", line 179, in call_next
+    raise app_exc from app_exc.__cause__ or app_exc.__context__
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\middleware\base.py", line 149, in coro
+    await self.app(scope, receive_or_disconnect, send_no_error)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\middleware\exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\middleware\asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\routing.py", line 683, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 2965, in app
+    await route.handle(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 1922, in handle
+    await self.original_router.handle(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 3051, in handle
+    await included_router._handle_selected(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 1951, in _handle_selected
+    await original_route.handle(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 1379, in handle
+    await effective_context.app(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 179, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\_exception_handler.py", line 53, in wrapped_app
+    raise exc
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\starlette\_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 165, in app
+    response = await f(request)
+               ^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 769, in app
+    raw_response = await run_endpoint_function(
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\fastapi\routing.py", line 388, in run_endpoint_function
+    return await dependant.call(**values)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\app\main.py", line 677, in query_rag
+    rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\app\db\adapters.py", line 61, in search
+    return await azure_hybrid_search(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\app\db\azure_search.py", line 80, in azure_hybrid_search
+    async for item in results:
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py", line 126, in __anext__
+    return await self.__anext__()
+           ^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py", line 129, in __anext__
+    self._page = await self._page_iterator.__anext__()
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\async_paging.py", line 94, in __anext__
+    self._response = await self._get_next(self.continuation_token)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\search\documents\aio\_operations\_patch.py", line 69, in _get_next_cb
+    response = await self._client._search_post(  # pylint:disable=protected-access
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\tracing\decorator_async.py", line 119, in wrapper_use_tracer
+    return await func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\search\documents\aio\_operations\_operations.py", line 705, in _search_post
+    pipeline_response: PipelineResponse = await self._client._pipeline.run(  # type: ignore # pylint: disable=protected-access
+                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 229, in run
+    return await first_node.send(pipeline_request)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  [Previous line repeated 2 more times]
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\policies\_redirect_async.py", line 76, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\policies\_retry_async.py", line 204, in send
+    raise err
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\policies\_retry_async.py", line 178, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 77, in send
+    response = await self.next.send(request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  [Previous line repeated 3 more times]
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\_base_async.py", line 111, in send
+    await self._sender.send(request.http_request, **request.context.options),
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\src\enterprise-rag-pgvector-rbac\.venv\Lib\site-packages\azure\core\pipeline\transport\_aiohttp.py", line 399, in send
+    raise ServiceRequestError(err, error=err) from err
+azure.core.exceptions.ServiceRequestError: Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+ERROR    enterprise_rag.observability:observability.py:147 Span error in operation 'HTTP POST /api/v1/query': Cannot connect to host search-enterprise-rag-kw.search.windows.net:443 ssl:default [getaddrinfo failed]
+________________ test_main_query_routes_to_gcp_when_configured ________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002387160BCD0>
+
+    def test_main_query_routes_to_gcp_when_configured(monkeypatch):
+        """Verify that POST /api/v1/query dispatches to GCP when RETRIEVAL_BACKEND='gcp'."""
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RETRIEVAL_BACKEND", "gcp")
+    
+        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+             patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
+             patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+             patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
+             patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+    
+            mock_emb.return_value = [0.1] * 1536
+            mock_gcp_search.return_value = [
+                {
+                    "document_id": "gcp-doc-1",
+                    "title": "Google Cloud Reference",
+                    "content": "Vertex AI Vector Search integration is active.",
+                    "chunk_index": 0,
+                    "allowed_roles": ["engineer"],
+                    "similarity": 0.94,
+                }
+            ]
+            mock_llm.return_value = "Vertex AI integration is active."
+    
+            response = client.post(
+                "/api/v1/query",
+                json={"question": "Tell me about Vertex AI search."},
+                headers={"X-User-Roles": '["engineer"]'},
+            )
+    
+            assert response.status_code == 200
+            data = response.json()
+>           assert data["answer"] == "Vertex AI integration is active."
+E           AssertionError: assert 'No authorize... role claims.' == 'Vertex AI in...on is active.'
+E             
+E             - Vertex AI integration is active.
+E             + No authorized documentation found for your verified role claims.
+
+tests\test_multicloud_search.py:171: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    app.db.gcp_search:gcp_search.py:167 Vertex AI Vector Search error (N/A): No response
+____________ test_main_query_routes_to_databricks_when_configured _____________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000238726C6010>
+
+    def test_main_query_routes_to_databricks_when_configured(monkeypatch):
+        """Verify that POST /api/v1/query dispatches to Databricks when RETRIEVAL_BACKEND='databricks'."""
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
+    
+        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+             patch("app.db.databricks_search.databricks_hybrid_search", new_callable=AsyncMock) as mock_dbx_search, \
+             patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+             patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
+             patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+    
+            mock_emb.return_value = [0.1] * 1536
+            mock_dbx_search.return_value = [
+                {
+                    "document_id": "dbx-doc-1",
+                    "title": "Databricks Reference",
+                    "content": "Mosaic AI Vector Search content.",
+                    "chunk_index": 0,
+                    "allowed_roles": ["engineer"],
+                    "similarity": 0.91,
+                }
+            ]
+            mock_llm.return_value = "Databricks Mosaic AI is active."
+    
+            response = client.post(
+                "/api/v1/query",
+                json={"question": "Tell me about Databricks Mosaic search."},
+                headers={"X-User-Roles": '["engineer"]'},
+            )
+    
+            assert response.status_code == 200
+            data = response.json()
+>           assert data["answer"] == "Databricks Mosaic AI is active."
+E           AssertionError: assert 'No authorize... role claims.' == 'Databricks M...AI is active.'
+E             
+E             - Databricks Mosaic AI is active.
+E             + No authorized documentation found for your verified role claims.
+
+tests\test_multicloud_search.py:209: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    app.db.databricks_search:databricks_search.py:160 Databricks Vector Search invocation failed: [Errno 11001] getaddrinfo failed
+_______________________ test_mcp_gateway_routes_to_gcp ________________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000238734FCA50>
+
+    @pytest.mark.asyncio
+    async def test_mcp_gateway_routes_to_gcp(monkeypatch):
+        """Verify FastMCP search_sdlc_context tool routes to GCP when RETRIEVAL_BACKEND='gcp'."""
+        from app.mcp.gateway import search_sdlc_context
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RETRIEVAL_BACKEND", "gcp")
+    
+        with patch("app.mcp.gateway.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+             patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
+             patch("app.mcp.gateway.chat_completion", new_callable=AsyncMock) as mock_llm:
+    
+            mock_emb.return_value = [0.1] * 1536
+            mock_gcp_search.return_value = [
+                {
+                    "document_id": "gcp-doc-1",
+                    "title": "GCP Standards",
+                    "content": "Google Cloud security standards.",
+                    "chunk_index": 0,
+                    "allowed_roles": ["engineer"],
+                    "similarity": 0.97,
+                }
+            ]
+            mock_llm.return_value = "Follow GCP security standards."
+    
+            result = await search_sdlc_context(
+                question="What are GCP standards?",
+                user_roles=["engineer"],
+            )
+    
+>           assert "Follow GCP security standards." in result
+E           assert 'Follow GCP security standards.' in "No authorized documentation found for the evaluated roles: ['engineer']"
+
+tests\test_multicloud_search.py:248: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    app.db.gcp_search:gcp_search.py:167 Vertex AI Vector Search error (N/A): No response
+____________________ test_mcp_gateway_routes_to_databricks ____________________
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000023870D43990>
+
+    @pytest.mark.asyncio
+    async def test_mcp_gateway_routes_to_databricks(monkeypatch):
+        """Verify FastMCP search_sdlc_context tool routes to Databricks when RETRIEVAL_BACKEND='databricks'."""
+        from app.mcp.gateway import search_sdlc_context
+        monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
+    
+        with patch("app.mcp.gateway.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+             patch("app.db.databricks_search.databricks_hybrid_search", new_callable=AsyncMock) as mock_dbx_search, \
+             patch("app.mcp.gateway.chat_completion", new_callable=AsyncMock) as mock_llm:
+    
+            mock_emb.return_value = [0.1] * 1536
+            mock_dbx_search.return_value = [
+                {
+                    "document_id": "dbx-doc-1",
+                    "title": "Databricks Governance",
+                    "content": "Unity Catalog access control policies.",
+                    "chunk_index": 0,
+                    "allowed_roles": ["engineer"],
+                    "similarity": 0.93,
+                }
+            ]
+            mock_llm.return_value = "Unity catalog policies are enforced."
+    
+            result = await search_sdlc_context(
+                question="What are Databricks policies?",
+                user_roles=["engineer"],
+            )
+    
+>           assert "Unity catalog policies are enforced." in result
+E           assert 'Unity catalog policies are enforced.' in "No authorized documentation found for the evaluated roles: ['engineer']"
+
+tests\test_multicloud_search.py:282: AssertionError
+------------------------------ Captured log call ------------------------------
+ERROR    app.db.databricks_search:databricks_search.py:160 Databricks Vector Search invocation failed: [Errno 11001] getaddrinfo failed
+=========================== short test summary info ===========================
+FAILED tests/test_azure_search.py::test_main_query_routes_to_azure_when_configured
+FAILED tests/test_multicloud_search.py::test_main_query_routes_to_gcp_when_configured
+FAILED tests/test_multicloud_search.py::test_main_query_routes_to_databricks_when_configured
+FAILED tests/test_multicloud_search.py::test_mcp_gateway_routes_to_gcp - asse...
+FAILED tests/test_multicloud_search.py::test_mcp_gateway_routes_to_databricks
+5 failed, 392 passed in 183.22s (0:03:03)

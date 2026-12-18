@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from pydantic import ValidationError
 
+from app.auth.role_mapper import sanitize_roles_for_query
 from app.memory.store import (
     MEMORY_EMBEDDING_DIM,
     MemoryChatRequest,
@@ -33,8 +34,6 @@ from app.memory.store import (
     _mock_embedding,
     _safe_key,
 )
-from app.auth.role_mapper import sanitize_roles_for_query
-
 
 # ---------------------------------------------------------------------------
 # Fixtures: monkeypatch DatabaseManager out of every SharedMemoryStore method.
@@ -313,6 +312,7 @@ def test_module_top_level_exports_exist():
 # ---------------------------------------------------------------------------
 
 import json
+
 import pytest
 from fastapi.testclient import TestClient
 

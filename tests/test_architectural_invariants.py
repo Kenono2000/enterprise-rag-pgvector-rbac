@@ -460,7 +460,12 @@ def test_rag_query_request_accepts_known_schema_only():
         "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
     ) as mock_limit, patch(
         "app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock
-    ):
+    ), patch(
+        "app.db.manager.DatabaseManager.get_pool", new_callable=AsyncMock
+    ) as mock_pool:
+        mock_pool.return_value = MagicMock()
+        mock_pool.return_value.__aenter__ = AsyncMock(return_value=mock_pool.return_value)
+        mock_pool.return_value.__aexit__ = AsyncMock(return_value=None)
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = []
         mock_chat.return_value = "mock answer"

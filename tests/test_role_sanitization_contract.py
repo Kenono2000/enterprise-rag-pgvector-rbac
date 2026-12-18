@@ -15,7 +15,7 @@ any future divergence fails CI immediately.
 """
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -269,11 +269,14 @@ class TestRestLegacyHeaderPathsShareContract:
 
         from app.main import UserIdentity, app, get_current_user
 
+        import os
+        os.environ["DATABASE_URL"] = "postgresql://rag_user:rag_password@localhost:5432/enterprise_rag"
         app.dependency_overrides[get_current_user] = lambda: UserIdentity(
             sub="test-user", roles=["engineer"]
         )
         yield TestClient(app)
         app.dependency_overrides.clear()
+        os.environ.pop("DATABASE_URL", None)
 
     def _post(self, client, path, roles_header):
         import json

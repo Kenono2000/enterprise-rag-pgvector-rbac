@@ -146,6 +146,7 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     if args.command == "checkpoints":
         import asyncio
         import concurrent.futures
+
         from agent.workflow import LangGraphSDLCWorkflow
 
         workflow = LangGraphSDLCWorkflow()

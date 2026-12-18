@@ -37,32 +37,35 @@ import json
 import logging
 import os
 from typing import Optional
-from dotenv import load_dotenv, find_dotenv
+
+from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv(), override=False)
 
+import importlib
+
 import streamlit as st
 
+import app.db.llm as _llm_module
 from app.auth import (
     KNOWN_ROLES,
-    verify_google_token,
     build_authorization_url,
     decode_pkce_state,
     decode_session_cookie,
     encode_session_cookie,
+    ensure_google_application_credentials,
     exchange_code_for_tokens_sync,
     extract_roles,
-    ensure_google_application_credentials,
+    verify_google_token,
 )
-import importlib
-import app.db.llm as _llm_module
+
 importlib.reload(_llm_module)
-from app.db.llm import generate_embedding, chat_completion_stream_sync
-from app.db import DatabaseManager
-from app.memory.store import SharedMemoryStore
-from app.observability import tracer
 import time
 
+from app.db import DatabaseManager
+from app.db.llm import chat_completion_stream_sync, generate_embedding
+from app.memory.store import SharedMemoryStore
+from app.observability import tracer
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -668,7 +671,7 @@ def _render_sign_in_page() -> None:
                     value="dev-engineer@enterprise.internal",
                     help="Simulated email identity for audit trails and RBAC evaluation.",
                 )
-                
+
                 sorted_roles = sorted(list(KNOWN_ROLES))
                 selected_roles = st.multiselect(
                     "🔑 Application Roles",
@@ -1624,6 +1627,7 @@ def _render_rag_interface() -> None:
                 chat_duration_ms = round((time.perf_counter() - t_start_chat) * 1000, 2)
                 try:
                     import hashlib
+
                     from app.rag.evaluator import RAGTriadEvaluator
 
                     _eval_answer, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(

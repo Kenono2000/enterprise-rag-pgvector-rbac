@@ -7,29 +7,30 @@ webhook parsing, and LangGraph workflow.
 """
 
 import subprocess
+
 import pytest
 from pydantic import BaseModel
 
 from agent import (
-    PolicyEngine,
-    parse_github_webhook,
-    verify_github_signature,
-    LangGraphSDLCWorkflow,
-    PatchProposal,
     ApprovalCard,
-    TestTriagerSubagent,
-    CrossModelJudgeSubagent,
     CrewAgentSpec,
     CrewTaskOutput,
-    SDLCCrewOrchestrator,
-    HermesSkillArtifact,
-    HermesTrajectoryRecord,
-    HermesSkillSynthesizer,
+    CrossModelJudgeSubagent,
     GroundingGuardrail,
+    HermesSkillArtifact,
+    HermesSkillSynthesizer,
+    HermesTrajectoryRecord,
+    LangGraphSDLCWorkflow,
+    PatchProposal,
+    PolicyEngine,
+    SDLCCrewOrchestrator,
+    TestTriagerSubagent,
     compact_agent_context,
+    parse_github_webhook,
+    verify_github_signature,
 )
-from app.mcp.gateway import MCPSearchRequest, MCPPatchRequest
 from app.main import RAGQueryRequest
+from app.mcp.gateway import MCPPatchRequest, MCPSearchRequest
 
 
 def git(root, *args):
@@ -162,7 +163,8 @@ def test_webhook_parsing():
 def test_webhook_signature():
     webhook_key = "test-" + "secret"
     body = b'{"hello": "world"}'
-    import hmac, hashlib
+    import hashlib
+    import hmac
     digest = hmac.new(webhook_key.encode(), body, hashlib.sha256).hexdigest()
     valid_sig = f"sha256={digest}"
 
@@ -578,8 +580,10 @@ def test_autonomy_maturity_evaluator(tmp_path):
 async def test_autonomous_github_webhook():
     """Verify GitHub webhook triggers autonomous SDLC agent without HITL approval."""
     import asyncio
-    from fastapi.testclient import TestClient
     from unittest.mock import AsyncMock, patch
+
+    from fastapi.testclient import TestClient
+
     from app.main import app
 
     client = TestClient(app)
@@ -708,6 +712,7 @@ def test_apply_patches_search_replace_and_missing_block(tmp_path):
 async def test_payload_patch_agent_fences_issues_and_hermes_blocks_poisoned_skills(tmp_path):
     """Verify ASI01 issue fencing in PayloadPatchAgent and ASI06 poisoned skill filtering in Hermes."""
     from unittest.mock import AsyncMock, patch
+
     from agent.workflow import HermesSkillSynthesizer, PayloadPatchAgent
 
     skills_dir = tmp_path / ".agent" / "skills"

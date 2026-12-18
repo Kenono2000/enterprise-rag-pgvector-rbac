@@ -3,7 +3,8 @@ app/auth package
 Consolidates JWKS token verification, PKCE helpers, and role mapping.
 """
 
-from app.auth.jwks import verify_google_token, verify_jwt_token, get_allowed_issuers
+from app.auth.claims import UserClaims, claims_from_payload
+from app.auth.jwks import get_allowed_issuers, verify_google_token, verify_jwt_token
 from app.auth.pkce import (
     build_authorization_url,
     decode_pkce_state,
@@ -16,11 +17,10 @@ from app.auth.pkce import (
     generate_code_verifier,
     generate_pkce_pair,
 )
-from app.auth.claims import UserClaims, claims_from_payload
 from app.auth.role_mapper import (
     KNOWN_ROLES,
-    extract_roles,
     ensure_google_application_credentials,
+    extract_roles,
     sanitize_roles_for_query,
 )
 

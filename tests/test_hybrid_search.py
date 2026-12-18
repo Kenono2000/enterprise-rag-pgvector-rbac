@@ -5,12 +5,13 @@ Unit and integration tests for Hybrid Search (Dense Vector + Sparse Full-Text RR
 cross-encoder candidate re-ranking, and GroundingGuardrail anti-hallucination checks.
 """
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+from agent.guardrails import GroundingGuardrail
 from app.db.manager import DatabaseManager
 from libs.utilities import rerank_candidates
-from agent.guardrails import GroundingGuardrail
 
 
 @pytest.mark.asyncio

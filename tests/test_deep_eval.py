@@ -1,5 +1,5 @@
-import pytest
 from app.rag.evaluator import RAGTriadEvaluator
+
 
 def test_rag_triad_faithfulness_and_relevance():
     """Verify that RAG Triad evaluation enforces >= 0.85 faithfulness and quality thresholds with grounded citations."""
@@ -16,13 +16,13 @@ def test_rag_triad_faithfulness_and_relevance():
     ]
     # Grounded answer with explicit citation [Doc: Security Architecture, Chunk 0]
     answer = "All database access requires zero-trust RBAC role evaluation and JWT validation [Doc: Security Architecture, Chunk 0]."
-    
+
     score = RAGTriadEvaluator.evaluate_triad(
         question=question,
         answer=answer,
         context_chunks=context
     )
-    
+
     assert score.faithfulness >= 0.85, f"Faithfulness {score.faithfulness} below 0.85"
     assert score.answer_relevance >= 0.80, f"Answer relevance {score.answer_relevance} below 0.80"
     assert score.status == "PASS", f"Evaluation status was {score.status}"
@@ -76,7 +76,7 @@ def test_rag_triad_graceful_unknown_admission_is_faithful():
 def test_rag_triad_context_relevance_benchmark():
     """Verify quantitative context relevance scoring against noisy vs clean chunks."""
     question = "How does pgvector HNSW halfvec compaction work?"
-    
+
     clean_chunks = [
         {
             "chunk_index": 0,

@@ -6,13 +6,13 @@ ObservabilityTracer metrics, and LLM response streaming generators.
 """
 
 from unittest.mock import AsyncMock, patch
-import pytest
+
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.config import Settings
-from app.observability import ObservabilityTracer
 from app.db.llm import chat_completion_stream_sync
+from app.main import app
+from app.observability import ObservabilityTracer
 
 client = TestClient(app)
 

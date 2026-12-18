@@ -1,8 +1,9 @@
-import hmac
 import hashlib
+import hmac
 import json
-import requests
 import os
+
+import requests
 
 # Configuration
 URL = "http://localhost:8000/webhooks/github"

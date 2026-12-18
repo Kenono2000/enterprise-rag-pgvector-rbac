@@ -13,21 +13,32 @@ Endpoints:
 
 from __future__ import annotations
 
-import os
-import json
-import time
-import hashlib
 import asyncio
+import hashlib
+import json
 import logging
+import os
 import re
-from pathlib import Path
-from typing import List, Optional, Any
+import time
 from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
+from agent.guardrails import PolicyEngine, TokenCircuitBreaker
+from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.dependencies import (
     UserIdentity,  # noqa: F401
     bearer_scheme,  # noqa: F401
@@ -36,16 +47,20 @@ from app.auth.dependencies import (
     require_auth,
     require_roles,  # noqa: F401
 )
-from app.db import DatabaseManager, generate_embedding, get_active_chat_model, chat_completion, chat_completion_stream, get_vector_search_adapter
-from app.services.governance_guard import evaluate_rag_response, provenance_headers
-from app.rag import ContextAssembler, RAGTriadEvaluator
-from app.rag.runtime import api_rate_limiter, api_token_breaker
-from agent.guardrails import PolicyEngine
-from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.role_mapper import sanitize_roles_for_query
+from app.db import (
+    DatabaseManager,
+    chat_completion,
+    chat_completion_stream,
+    generate_embedding,
+    get_active_chat_model,
+    get_vector_search_adapter,
+)
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
-from agent.guardrails import TokenCircuitBreaker
+from app.rag import ContextAssembler, RAGTriadEvaluator
+from app.rag.runtime import api_rate_limiter, api_token_breaker
+from app.services.governance_guard import evaluate_rag_response, provenance_headers
 
 
 def get_db() -> DatabaseManager:
@@ -452,6 +467,7 @@ async def trace_http_requests(request: Request, call_next):
     start_time = time.perf_counter()
     if request.url.path.startswith("/mcp"):
         from fastapi.responses import JSONResponse
+
         from app.mcp.gateway import validate_mcp_origin, validate_mcp_session_request
 
         origin_ok, origin_err = validate_mcp_origin(
@@ -1125,6 +1141,7 @@ async def ingest_document(doc: DocumentIngestRequest):
         )
 
     from langchain_core.documents import Document as LCDocument
+
     from libs.utilities import split_chunks
 
     raw_docs = [LCDocument(page_content=scan_res.sanitized_content, metadata={"document_id": doc.document_id, "title": doc.title})]

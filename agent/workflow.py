@@ -11,30 +11,30 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+import logging
 import os
 import re
 import secrets
 import shlex
+import subprocess
 import sys
 import time
-import json
-import logging
-import subprocess
 from pathlib import Path
-from urllib import request
 from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
+from urllib import request
 
-from pydantic import BaseModel, ConfigDict, Field
-from langgraph.graph import StateGraph, END
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
-from langgraph.types import interrupt, Command
+from langgraph.graph import END, StateGraph
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.db import chat_completion
-from app.observability import tracer
 from agent.guardrails import PolicyEngine, TokenCircuitBreaker
 from agent.parser import SDLCEvent, parse_github_webhook
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+from app.db import chat_completion
+from app.observability import tracer
 
 logger = logging.getLogger("agent.workflow")
 

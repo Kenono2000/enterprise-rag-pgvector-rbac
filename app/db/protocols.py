@@ -9,7 +9,7 @@ contracts across all multi-cloud adapters.
 """
 from __future__ import annotations
 
-from typing import Protocol, List, Dict, Any, Optional, runtime_checkable
+from typing import Any, Dict, List, Protocol, runtime_checkable
 
 
 @runtime_checkable

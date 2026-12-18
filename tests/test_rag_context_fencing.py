@@ -25,6 +25,7 @@ def test_context_assembler_fences_rag_chunks_as_untrusted_data():
 
 def test_store_fact_blocks_memory_injection():
     import asyncio
+
     from app.memory.store import SharedMemoryStore
 
     result = asyncio.run(
@@ -94,6 +95,7 @@ def test_ast_policy_gate_blocks_getattr_importlib_and_insecure_tls():
 def test_shared_memory_append_message_fences_prompt_injection():
     import asyncio
     from unittest.mock import AsyncMock, MagicMock, patch
+
     from app.memory.store import SharedMemoryStore
 
     mock_conn = MagicMock()

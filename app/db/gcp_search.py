@@ -9,13 +9,14 @@ Enforces in-engine pre-filtering via Vertex AI Vector Search Restricts
 """
 from __future__ import annotations
 
-import os
 import json
 import logging
-from typing import List, Dict, Any, Optional
+import os
 from pathlib import Path
-from dotenv import load_dotenv, find_dotenv
+from typing import Any, Dict, List, Optional
+
 import httpx
+from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv(), override=False)
 
@@ -51,8 +52,8 @@ def get_gcp_config() -> Dict[str, str]:
 def get_gcp_access_token() -> Optional[str]:
     """Obtain a Google OAuth2 access token from service account credentials in .env or google-auth default."""
     try:
-        from google.oauth2 import service_account
         from google.auth.transport.requests import Request
+        from google.oauth2 import service_account
 
         client_email = os.getenv("CLIENT_EMAIL")
         private_key = os.getenv("PRIVATE_KEY")
@@ -128,7 +129,7 @@ class GCPVectorSearchClient:
             or "1876216656.us-central1-226714713434.vdb.vertexai.goog"
         )
         primary_domain = custom_domain
-        
+
         urls = [
             f"https://{primary_domain}/v1/projects/{project_num}/locations/{self.region}/indexEndpoints/{self.index_endpoint_id}:findNeighbors",
             f"https://1876216656.us-central1-226714713434.vdb.vertexai.goog/v1/projects/{project_num}/locations/{self.region}/indexEndpoints/{self.index_endpoint_id}:findNeighbors",
@@ -175,7 +176,7 @@ class GCPVectorSearchClient:
                     distance = neighbor.get("distance", 0.0)
                     # Convert distance to similarity score
                     similarity = 1.0 - float(distance) if distance <= 1.0 else 1.0 / (1.0 + float(distance))
-                    
+
                     # Extract attributes stored in crowdingTag or numeric/string restricts
                     metadata = dp.get("metadata", {})
                     neighbors.append({

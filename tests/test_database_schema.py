@@ -6,9 +6,10 @@ HNSW and GIN indexing configurations, cascading deletions, transactional outbox
 (`FOR UPDATE SKIP LOCKED`), and backward-compatible views.
 """
 
-from pathlib import Path
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 
 from app.db.manager import DatabaseManager

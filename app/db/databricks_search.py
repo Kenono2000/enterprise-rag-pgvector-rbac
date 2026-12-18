@@ -9,12 +9,13 @@ and Unity Catalog row-level constraints.
 """
 from __future__ import annotations
 
-import os
 import json
 import logging
-from typing import List, Dict, Any, Optional
-from dotenv import load_dotenv, find_dotenv
+import os
+from typing import Any, Dict, List, Optional
+
 import httpx
+from dotenv import find_dotenv, load_dotenv
 
 load_dotenv(find_dotenv(), override=False)
 

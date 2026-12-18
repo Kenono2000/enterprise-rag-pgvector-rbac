@@ -7,12 +7,13 @@ search integration, Zero-Trust RBAC filter construction, and dynamic multi-cloud
 from __future__ import annotations
 
 import json
-from unittest.mock import patch, AsyncMock
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db.gcp_search import gcp_hybrid_search
 from app.db.databricks_search import databricks_hybrid_search
+from app.db.gcp_search import gcp_hybrid_search
 from app.main import app
 
 client = TestClient(app)

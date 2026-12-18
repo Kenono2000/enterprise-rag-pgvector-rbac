@@ -22,7 +22,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent.guardrails import GroundingGuardrail
 
-
 # ---------------------------------------------------------------------------
 # Stopwords and Tokenization Helpers (Deterministic, Zero External Dependency)
 # ---------------------------------------------------------------------------
@@ -44,7 +43,7 @@ COMMON_STOPWORDS: Set[str] = {
     "we", "we'd", "we'll", "we're", "we've", "were", "weren't", "what", "what's", "when",
     "when's", "where", "where's", "which", "while", "who", "who's", "whom", "why", "why's",
     "with", "won't", "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've",
-    "your", "yours", "yourself", "yourselves", "tell", "please", "give", "show", "what",
+    "your", "yours", "yourself", "yourselves", "tell", "please", "give", "show",
 }
 
 TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9_\-\.]{2,}")

@@ -19,10 +19,6 @@ corpus is deterministic, and no network or LLM calls are made.
 
 from __future__ import annotations
 
-import asyncio
-import sqlite3
-from datetime import datetime, timezone
-
 import pytest
 
 from incident_agent import (
@@ -32,10 +28,10 @@ from incident_agent import (
     IncidentOrchestrator,
     IncidentSeverity,
     IncidentToolRegistry,
+    InvestigationGuardrails,
     ReasonActLoop,
     RunBudgets,
     Scratchpad,
-    InvestigationGuardrails,
     ToolResult,
     build_replay_suite,
     compact_output,
@@ -44,12 +40,12 @@ from incident_agent import (
     handle_alert_webhook,
     verify_webhook_signature,
 )
-from incident_agent.data import BASE_TIME, INCIDENTS, get_incident
+from incident_agent.data import BASE_TIME, get_incident
 from incident_agent.eval import ReplayEvaluator
 from incident_agent.guardrails import READ_ONLY_TOOLS, RemediationRequest
 from incident_agent.loop import CONFIDENT_EVIDENCE_THRESHOLD, MAX_STEPS
-from incident_agent.tools import TOOL_SPECS, tool_get_incident, tool_list_changes
 from incident_agent.memory import estimate_tokens
+from incident_agent.tools import TOOL_SPECS, tool_get_incident, tool_list_changes
 
 
 def _base_incident() -> Incident:
@@ -486,8 +482,8 @@ async def test_investigator_fixed_pipeline_mode_when_not_misjudged(tmp_path):
 
 
 def test_webhook_signature_verification():
-    import hmac
     import hashlib
+    import hmac
 
     secret = "webhook-secret"
     body = b'{"incident_id": "INC-1001"}'

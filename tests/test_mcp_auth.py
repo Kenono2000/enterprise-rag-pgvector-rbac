@@ -462,6 +462,8 @@ class TestMcpSecurityGuardrails2026:
         self, mock_emb, mock_search, mock_llm, monkeypatch
     ):
         monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+        monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
+        monkeypatch.setenv("DATABASE_URL", "postgresql://rag_user:rag_password@localhost:5432/enterprise_rag")
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = [
             {

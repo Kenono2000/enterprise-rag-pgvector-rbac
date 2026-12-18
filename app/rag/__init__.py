@@ -3,8 +3,8 @@ app/rag package
 Consolidates Context Engineering primitives for Zero-Trust RAG retrieval.
 """
 
-from app.rag.context import ContextAssemblyResult, ContextAssembler, assemble_context
-from app.rag.evaluator import RAGTriadScore, RAGTriadEvaluator
+from app.rag.context import ContextAssembler, ContextAssemblyResult, assemble_context
+from app.rag.evaluator import RAGTriadEvaluator, RAGTriadScore
 
 __all__ = [
     "ContextAssemblyResult",

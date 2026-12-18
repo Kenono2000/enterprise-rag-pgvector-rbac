@@ -5,12 +5,13 @@ Automated tests for FastAPI endpoints in app/main.py, including strict
 extra='forbid' validation, sliding-window rate limiting, and token circuit breakers.
 """
 
-from unittest.mock import patch, AsyncMock
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
 from app.db.manager import DatabaseManager
-from app.main import app, api_rate_limiter, api_token_breaker
+from app.main import api_rate_limiter, api_token_breaker, app
 
 client = TestClient(app)
 
@@ -76,6 +77,7 @@ def test_query_with_legacy_header_when_require_google_false(monkeypatch):
     from app.main import UserIdentity, app, get_current_user
 
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     monkeypatch.setitem(
         app.dependency_overrides,
         get_current_user,
@@ -147,6 +149,7 @@ def test_query_with_verified_google_token(monkeypatch):
 def test_query_with_thinking_budget_zero(monkeypatch):
     """thinking_budget=0 uses default context budget (fast mode)."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
@@ -176,6 +179,7 @@ def test_query_with_thinking_budget_zero(monkeypatch):
 def test_query_with_thinking_budget_high(monkeypatch):
     """thinking_budget > 0 scales context token budget for deeper reasoning."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
@@ -229,6 +233,7 @@ def test_query_redacts_secrets_and_records_triad_and_audit(monkeypatch):
     from app.observability import tracer
 
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     aws_dummy = "AKIA" + "1234567890ABCDEF"
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \

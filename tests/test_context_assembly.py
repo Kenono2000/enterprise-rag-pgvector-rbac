@@ -8,7 +8,7 @@ token-bounded context compaction.
 
 import pytest
 
-from app.rag.context import ContextAssemblyResult, ContextAssembler, assemble_context
+from app.rag.context import ContextAssembler, ContextAssemblyResult, assemble_context
 
 
 def _chunk(title: str, content: str, chunk_index: int = 0, similarity: float = 0.9) -> dict:

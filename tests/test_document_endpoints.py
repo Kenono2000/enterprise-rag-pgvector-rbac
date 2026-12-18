@@ -9,13 +9,14 @@ Unit and integration tests for new enterprise features:
 5. FastMCP `list_documents` tool with role-based access control.
 """
 
-from unittest.mock import AsyncMock, patch
 import json
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.db.manager import DatabaseManager
+from app.main import app
 from app.mcp.gateway import list_documents as mcp_list_documents
 
 client = TestClient(app)

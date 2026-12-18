@@ -65,9 +65,11 @@ def test_markdown_exfiltration_neutralization_and_system_boundary():
 @pytest.mark.asyncio
 async def test_api_rag_router_redacts_secrets_and_exfil_links(monkeypatch):
     from fastapi import FastAPI
+
     from app.api.rag import router as rag_router
 
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     test_app = FastAPI()
     test_app.include_router(rag_router)
     client = TestClient(test_app)

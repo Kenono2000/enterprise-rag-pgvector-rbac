@@ -5,12 +5,13 @@ Security and RBAC verification test suite.
 Validates SQL injection resilience, parameterization, and zero-trust role filtering.
 """
 
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 
-from app.main import app
 from app.db.manager import DatabaseManager
+from app.main import app
 
 client = TestClient(app)
 
@@ -54,7 +55,7 @@ async def test_database_manager_parameterized_query_execution():
         {"document_id": "doc1", "title": "Eng Doc", "content": "hello", "similarity": 0.9}
     ]
     mock_pool = MagicMock()
-    
+
     class MockAcquireContext:
         async def __aenter__(self):
             return mock_conn
@@ -71,7 +72,7 @@ async def test_database_manager_parameterized_query_execution():
         )
         assert len(results) == 1
         assert mock_conn.fetch.called
-        
+
         args = mock_conn.fetch.call_args[0]
         sql_query = args[0]
         # Verify parameterized placeholders

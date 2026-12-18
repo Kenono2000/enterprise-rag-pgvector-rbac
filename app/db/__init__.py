@@ -3,19 +3,28 @@ app/db package
 Consolidates DatabaseManager, connection pooling, and LLM services.
 """
 
-from app.db.manager import DatabaseManager, get_db_url
-from app.db.llm import get_active_chat_model, generate_embedding, chat_completion, chat_completion_stream, chat_completion_stream_sync
-from app.db.azure_search import azure_hybrid_search, get_search_client
-from app.db.gcp_search import gcp_hybrid_search, get_gcp_vector_client
-from app.db.databricks_search import databricks_hybrid_search, get_databricks_vector_client
-from app.db.protocols import VectorSearchProvider
 from app.db.adapters import (
-    PgvectorSearchAdapter,
     AzureSearchAdapter,
-    GCPSearchAdapter,
     DatabricksSearchAdapter,
+    GCPSearchAdapter,
+    PgvectorSearchAdapter,
     get_vector_search_adapter,
 )
+from app.db.azure_search import azure_hybrid_search, get_search_client
+from app.db.databricks_search import (
+    databricks_hybrid_search,
+    get_databricks_vector_client,
+)
+from app.db.gcp_search import gcp_hybrid_search, get_gcp_vector_client
+from app.db.llm import (
+    chat_completion,
+    chat_completion_stream,
+    chat_completion_stream_sync,
+    generate_embedding,
+    get_active_chat_model,
+)
+from app.db.manager import DatabaseManager, get_db_url
+from app.db.protocols import VectorSearchProvider
 
 __all__ = [
     "DatabaseManager",

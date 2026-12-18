@@ -7,6 +7,7 @@ GIN full-text search, and in-database RBAC filtering.
 """
 
 from pathlib import Path
+
 import pytest
 
 # Check Docker and testcontainers availability

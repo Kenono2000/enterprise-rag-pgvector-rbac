@@ -9,12 +9,11 @@ Integrates with OpenTelemetry when configured, with structured metrics fallback.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
-import logging
-from typing import Any, Dict, List, Optional
 from contextlib import contextmanager
-
+from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("enterprise_rag.observability")
 
@@ -78,7 +77,7 @@ class ObservabilityTracer:
         self.service_name = service_name
         self._metrics: List[Dict[str, Any]] = []
         self._otel_tracer = None
-        
+
         # Check if Azure Application Insights or OpenTelemetry is configured
         import os
         appinsights_connection = os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")
@@ -95,10 +94,12 @@ class ObservabilityTracer:
         if not self._otel_tracer and os.getenv("OTEL_ENABLED", "false").lower() == "true":
             try:
                 from opentelemetry import trace
+                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import (
+                    OTLPSpanExporter,
+                )
+                from opentelemetry.sdk.resources import Resource
                 from opentelemetry.sdk.trace import TracerProvider
                 from opentelemetry.sdk.trace.export import BatchSpanProcessor
-                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
-                from opentelemetry.sdk.resources import Resource
 
                 resource = Resource.create({"service.name": self.service_name})
                 provider = TracerProvider(resource=resource)

@@ -22,8 +22,8 @@ from typing import Any, Dict, Optional
 
 from incident_agent.guardrails import (
     InvestigationGuardrails,
-    RemediationRequest,
     RemediationDecision,
+    RemediationRequest,
     fence_tool_output,
 )
 from incident_agent.loop import ReasonActLoop, fixed_triage_pipeline

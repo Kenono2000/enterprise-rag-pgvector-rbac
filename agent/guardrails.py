@@ -14,7 +14,18 @@ import json
 import logging
 import os
 import re
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Type
+from typing import (
+    Any,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Type,
+)
 from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict
@@ -991,8 +1002,8 @@ class GroundingGuardrail:
 
     @classmethod
     def build_system_prompt(cls, audience_type: Optional[str] = None) -> str:
-        from pathlib import Path
         import json
+        from pathlib import Path
 
         prompts_path = Path(__file__).with_name("prompts.json")
         prompts = json.loads(prompts_path.read_text(encoding="utf-8"))

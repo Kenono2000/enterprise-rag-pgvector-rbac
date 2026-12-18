@@ -13,9 +13,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import secrets
-import time
-from typing import Any, Dict
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -33,7 +30,6 @@ from app.auth.pkce import (
 
 # ── Role mapper ───────────────────────────────────────────────────────────────
 from app.auth.role_mapper import KNOWN_ROLES, extract_roles
-
 
 # ===========================================================================
 # PKCE
@@ -221,6 +217,7 @@ class TestExtractRoles:
 class TestJwksTokenValidation:
     def test_unauthorized_issuer_rejected(self, monkeypatch):
         import jwt as pyjwt
+
         from app.auth.jwks import verify_jwt_token
 
         monkeypatch.setenv("GOOGLE_CLIENT_ID", "test-client-id")
@@ -313,7 +310,8 @@ class TestDynamicGoogleCredentials:
         assert creds["project_id"] == "json-project"
 
     def test_ensure_google_application_credentials_synthesizes_file(self, monkeypatch):
-        import sys, os
+        import os
+        import sys
         payload = {
             "type": "service_account",
             "project_id": "temp-file-project",

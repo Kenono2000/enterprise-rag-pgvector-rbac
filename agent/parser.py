@@ -6,9 +6,10 @@ GitHub webhook payload parsing and HMAC-SHA256 signature verification.
 
 from __future__ import annotations
 
-import hmac
 import hashlib
+import hmac
 from typing import Optional
+
 from pydantic import BaseModel
 
 

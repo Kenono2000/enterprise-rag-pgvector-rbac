@@ -17,11 +17,13 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from dotenv import load_dotenv, find_dotenv
+from dotenv import find_dotenv, load_dotenv
+
 load_dotenv(find_dotenv(), override=False)
 
 import httpx
-from app.db.gcp_search import get_gcp_config, get_gcp_access_token, gcp_hybrid_search
+
+from app.db.gcp_search import gcp_hybrid_search, get_gcp_access_token, get_gcp_config
 from app.db.llm import generate_embedding
 
 
@@ -58,7 +60,7 @@ async def check_index_metadata():
             if resp.status_code == 200:
                 data = resp.json()
                 stats = data.get("indexStats", {})
-                print(f"\n[OK] Vertex AI Index Details:")
+                print("\n[OK] Vertex AI Index Details:")
                 print(f"  - Display Name:    {data.get('displayName')}")
                 print(f"  - Update Method:   {data.get('indexUpdateMethod')}")
                 print(f"  - Vectors Count:   {stats.get('vectorsCount', 'N/A')}")

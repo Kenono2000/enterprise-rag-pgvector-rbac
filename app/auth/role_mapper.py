@@ -28,7 +28,8 @@ import tempfile
 from typing import Any, Dict, List, Optional
 
 import firebase_admin
-from firebase_admin import auth as fb_auth, credentials
+from firebase_admin import auth as fb_auth
+from firebase_admin import credentials
 
 logger = logging.getLogger(__name__)
 
@@ -331,7 +332,7 @@ def extract_roles(token_payload: Dict[str, Any]) -> List[str]:
     """
     # 1 — Extract and validate roles from verified JWT claims (app_roles, roles, groups)
     claim_candidates: List[Any] = []
-    
+
     # Standard OIDC / OAuth2 & Firebase claim locations
     if "app_roles" in token_payload:
         claim_candidates.append(token_payload["app_roles"])

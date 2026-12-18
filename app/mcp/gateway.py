@@ -15,21 +15,23 @@ from urllib.parse import urlparse
 # when this file is run as a standalone script (e.g., by fastmcp inspect).
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from dotenv import load_dotenv, find_dotenv
+from dotenv import find_dotenv, load_dotenv
+
 load_dotenv(find_dotenv(), override=False)
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
 from fastmcp import FastMCP
-from app.db.manager import DatabaseManager
-from app.db.llm import generate_embedding, chat_completion
-from app.db.adapters import get_vector_search_adapter
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from agent.guardrails import PolicyEngine, SlidingWindowRateLimiter, TokenCircuitBreaker
+from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.jwks import verify_google_token
 from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
+from app.db.adapters import get_vector_search_adapter
+from app.db.llm import chat_completion, generate_embedding
+from app.db.manager import DatabaseManager
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 from app.rag import ContextAssembler
-from agent.guardrails import PolicyEngine, SlidingWindowRateLimiter, TokenCircuitBreaker
-from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
 logger = logging.getLogger(__name__)
 
@@ -1203,7 +1205,7 @@ async def run_sdlc_crew(
     Assemble and kick off the CrewAI SDLC multi-agent crew (`Architect -> Auditor -> Triager`)
     with automatic Hermes skill recall over FastMCP.
     """
-    from agent.workflow import SDLCCrewOrchestrator, HermesSkillSynthesizer
+    from agent.workflow import HermesSkillSynthesizer, SDLCCrewOrchestrator
 
     t_start = time.perf_counter()
     validated = MCPSDLCCrewRequest(
@@ -2180,7 +2182,12 @@ async def incident_investigate(
     """Run the guarded Incident Investigator Agent on a structured production alert."""
     from datetime import datetime
 
-    from incident_agent import Incident, IncidentInvestigator, IncidentSeverity, RunBudgets
+    from incident_agent import (
+        Incident,
+        IncidentInvestigator,
+        IncidentSeverity,
+        RunBudgets,
+    )
 
     t_start = time.perf_counter()
     roles = mcp_roles_ctx.get()

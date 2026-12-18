@@ -118,7 +118,7 @@ def assign_roles_on_create(event: Any, context: Any = None) -> None:
     # Import firebase_admin here so the module can be imported without it
     # (useful when unit-testing _resolve_roles in isolation)
     import firebase_admin
-    from firebase_admin import auth, credentials
+    from firebase_admin import auth
 
     if not firebase_admin._apps:
         firebase_admin.initialize_app()  # uses GOOGLE_APPLICATION_CREDENTIALS / ADC
