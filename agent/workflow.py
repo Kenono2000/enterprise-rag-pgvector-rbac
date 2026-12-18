@@ -1373,7 +1373,7 @@ class LangGraphSDLCWorkflow:
         return workflow.compile(checkpointer=self.checkpointer)
 
     async def initialize(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("1. initialize", "Parsing event, checking policy, creating branch")
+        _log_sdlc_step("1. initialize", "Parsing event, checking policy, resolving active branch")
         event = parse_github_webhook(state["payload"])
         # LangGraph Input Guardrail (ASI01): strip invisible chars, detect prompt injection, and fence untrusted issue bodies
         clean_title = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -1391,22 +1391,10 @@ class LangGraphSDLCWorkflow:
                 clean_desc, source=f"github_issue_{event.issue_id}"
             )
         event = event.model_copy(update={"title": clean_title, "description": clean_desc})
-        branch = self._branch_name(event)
+        branch = self._active_branch()
         logger.info("Initializing SDLC workflow: issue=%s branch=%s", event.issue_id, branch)
 
         with tracer.trace_span("sdlc.initialize", {"issue_id": event.issue_id, "branch": branch}):
-            try:
-                local = self._git("branch", "--list", branch)
-                if local:
-                    self._git("checkout", branch)
-                else:
-                    self._git("checkout", "-b", branch)
-            except Exception:
-                try:
-                    self._git("checkout", branch)
-                except Exception as exc:
-                    logger.debug("Git checkout skipped: %s", exc)
-
             recalled = self.hermes.recall_relevant_skills(
                 self.root, f"{event.title} {event.description}"
             )
@@ -1926,6 +1914,16 @@ class LangGraphSDLCWorkflow:
     # -----------------------------------------------------------------------
     # Git & Sandbox Helpers
     # -----------------------------------------------------------------------
+
+    def _active_branch(self) -> str:
+        """Return the currently checked-out git branch (defaults to 'main')."""
+        try:
+            current = self._git("rev-parse", "--abbrev-ref", "HEAD")
+            if current and current != "HEAD":
+                return current
+        except Exception as exc:
+            logger.debug("Active branch lookup skipped: %s", exc)
+        return "main"
 
     def _branch_name(self, event: SDLCEvent) -> str:
         slug = re.sub(r"[^a-z0-9]+", "-", event.title.lower()).strip("-")[:40]
