@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import os
-from openai import AsyncAzureOpenAI, AsyncOpenAI, OpenAI, AzureOpenAI
-from dotenv import load_dotenv, find_dotenv
+
+from dotenv import find_dotenv, load_dotenv
+from openai import AsyncAzureOpenAI, AsyncOpenAI, AzureOpenAI, OpenAI
 
 load_dotenv(find_dotenv(), override=False)
 
@@ -13,6 +14,23 @@ azure_openai_api_key = os.getenv("AZURE_OPENAI_API_KEY")
 azure_openai_api_version = os.getenv("AZURE_OPENAI_API_VERSION", "2024-06-01")
 
 _openai_clients: dict[asyncio.AbstractEventLoop, AsyncOpenAI | AsyncAzureOpenAI] = {}
+GEMINI_OPENAI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+
+
+def _is_gemini_model(model: str | None) -> bool:
+    """Return True if the requested model identifier targets Google Gemini."""
+    normalized = (model or "").strip().lower()
+    return normalized.startswith("gemini") or normalized.startswith("models/gemini")
+
+
+def _is_openai_model(model: str | None) -> bool:
+    """Return True if the requested model identifier targets an OpenAI chat model."""
+    normalized = (model or "").strip().lower()
+    return normalized.startswith(("gpt-", "o1", "o3", "o4", "chatgpt-"))
+
+
+def _get_gemini_api_key() -> str:
+    return os.getenv("GEMINI_API_KEY") or os.getenv("GCP_API_KEY") or ""
 
 
 def is_azure_backend() -> bool:
@@ -138,14 +156,73 @@ def _supports_sampling_params(model: str) -> bool:
     return "claude" not in (model or "").lower()
 
 
+def _get_chat_client_and_model(
+    model: str = "gpt-4o-mini",
+) -> tuple[AsyncOpenAI | AsyncAzureOpenAI | None, str]:
+    """Resolve the async client and target model, routing Gemini/OpenAI models."""
+    if _is_gemini_model(model):
+        gemini_key = _get_gemini_api_key()
+        if gemini_key:
+            client = AsyncOpenAI(base_url=GEMINI_OPENAI_BASE_URL, api_key=gemini_key)
+            return client, model
+        if openai_api_key:
+            raise ValueError(
+                f"GEMINI_API_KEY or GCP_API_KEY is required for '{model}'."
+            )
+        return None, model
+
+    if _is_openai_model(model) and is_gcp_backend() and openai_api_key:
+        return AsyncOpenAI(api_key=openai_api_key), model
+
+    return get_openai_client(), _get_chat_model_or_deployment(model)
+
+
+def _get_sync_chat_client_and_model(
+    model: str = "gpt-4o-mini",
+) -> tuple[OpenAI | AzureOpenAI | None, str]:
+    """Resolve the sync client and target model name for streaming responses."""
+    if _is_gemini_model(model):
+        gemini_key = _get_gemini_api_key()
+        if gemini_key:
+            client = OpenAI(base_url=GEMINI_OPENAI_BASE_URL, api_key=gemini_key)
+            return client, model
+        if openai_api_key:
+            raise ValueError(
+                f"GEMINI_API_KEY or GCP_API_KEY is required for '{model}'."
+            )
+        return None, model
+
+    if _is_openai_model(model) and is_gcp_backend() and openai_api_key:
+        return OpenAI(api_key=openai_api_key), model
+
+    if is_azure_backend():
+        sync_client: OpenAI | AzureOpenAI = AzureOpenAI(
+            azure_endpoint=azure_openai_endpoint,
+            api_key=azure_openai_api_key,
+            api_version=azure_openai_api_version,
+        )
+        return sync_client, _get_chat_model_or_deployment(model)
+
+    if is_gcp_backend():
+        sync_gcp = OpenAI(
+            base_url=GEMINI_OPENAI_BASE_URL,
+            api_key=_get_gemini_api_key(),
+        )
+        return sync_gcp, _get_chat_model_or_deployment(model)
+
+    if openai_api_key:
+        return OpenAI(api_key=openai_api_key), model
+
+    return None, model
+
+
 async def chat_completion_with_usage(
     prompt: str,
     model: str = "gpt-4o-mini",
     temperature: float = 0.0,
 ) -> tuple[str, dict]:
     """Execute a chat completion and return ``(text, usage_metadata)``."""
-    target_model = _get_chat_model_or_deployment(model)
-    client = get_openai_client()
+    client, target_model = _get_chat_client_and_model(model)
     if client:
         kwargs: dict = {
             "model": target_model,
@@ -178,9 +255,8 @@ async def chat_completion(prompt: str, model: str = "gpt-4o-mini", temperature: 
 
 async def chat_completion_stream(prompt: str, model: str = "gpt-4o-mini", temperature: float = 0.0):
     """Async generator yielding LLM response tokens in real-time."""
-    client = get_openai_client()
+    client, target_model = _get_chat_client_and_model(model)
     if client:
-        target_model = _get_chat_model_or_deployment(model)
         kwargs: dict = {
             "model": target_model,
             "messages": [{"role": "user", "content": prompt}],
@@ -204,35 +280,14 @@ async def chat_completion_stream(prompt: str, model: str = "gpt-4o-mini", temper
 
 def chat_completion_stream_sync(prompt: str, model: str = "gpt-4o-mini", temperature: float = 0.0):
     """Synchronous generator yielding LLM response tokens (compatible with st.write_stream)."""
-    if is_azure_backend():
-        sync_client = AzureOpenAI(
-            azure_endpoint=azure_openai_endpoint,
-            api_key=azure_openai_api_key,
-            api_version=azure_openai_api_version,
-        )
-        target_model = _get_chat_model_or_deployment(model)
+    sync_client, target_model = _get_sync_chat_client_and_model(model)
+    if sync_client:
         kwargs: dict = {
             "model": target_model,
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
         }
         if _supports_sampling_params(target_model):
-            kwargs["temperature"] = temperature
-        stream = sync_client.chat.completions.create(**kwargs)
-        for chunk in stream:
-            if not chunk.choices:
-                continue
-            content = chunk.choices[0].delta.content or ""
-            if content:
-                yield content
-    elif openai_api_key:
-        sync_client = OpenAI(api_key=openai_api_key)
-        kwargs: dict = {
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": True,
-        }
-        if _supports_sampling_params(model):
             kwargs["temperature"] = temperature
         stream = sync_client.chat.completions.create(**kwargs)
         for chunk in stream:
