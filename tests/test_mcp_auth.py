@@ -7,23 +7,24 @@ token circuit breakers in the FastMCP gateway (app/mcp/gateway.py).
 """
 
 from unittest.mock import patch
+
 import pytest
 from pydantic import ValidationError
 
 from app.mcp.gateway import (
+    MCPHermesSkillRequest,
+    MCPPatchRequest,
+    MCPSDLCCrewRequest,
+    MCPSearchRequest,
     _resolve_tool_roles,
     check_tool_permission,
     get_gateway_metadata,
-    search_sdlc_context,
-    propose_patch,
-    run_sdlc_crew,
-    recall_hermes_skills,
-    MCPSearchRequest,
-    MCPPatchRequest,
-    MCPSDLCCrewRequest,
-    MCPHermesSkillRequest,
     mcp_rate_limiter,
     mcp_token_breaker,
+    propose_patch,
+    recall_hermes_skills,
+    run_sdlc_crew,
+    search_sdlc_context,
 )
 
 
@@ -265,7 +266,7 @@ async def test_mcp_observability_tracking(monkeypatch):
 
     # Blocked call
     await search_sdlc_context(question="What are the encryption standards?")
-    
+
     summary = tracer.get_metrics_summary()
     assert summary["mcp_tool_executions"] >= 1
 
@@ -405,7 +406,10 @@ class TestFastMcpHttpMount:
 
 class TestMcpSecurityGuardrails2026:
     def test_manifest_hash_pinning_detects_rug_pull_and_poisoning(self):
-        from app.mcp.gateway import compute_tool_manifest, verify_tool_manifest_integrity
+        from app.mcp.gateway import (
+            compute_tool_manifest,
+            verify_tool_manifest_integrity,
+        )
 
         manifest, baseline_sha = compute_tool_manifest()
         assert len(manifest) == 15

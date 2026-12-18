@@ -7,6 +7,7 @@ token-bounded context compaction.
 """
 
 import pytest
+from pydantic import ValidationError
 
 from app.rag.context import ContextAssembler, ContextAssemblyResult, assemble_context
 
@@ -121,7 +122,7 @@ def test_reorder_chunks_extremities_places_top_chunks_at_edges():
 
 def test_context_assembly_result_rejects_extra_fields():
     """ContextAssemblyResult must enforce strict extra='forbid' schema discipline."""
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         ContextAssemblyResult(
             context_chunks=[],
             context_text="",

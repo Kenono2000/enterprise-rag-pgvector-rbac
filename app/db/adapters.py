@@ -9,9 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from app.db.azure_search import azure_hybrid_search
-from app.db.databricks_search import databricks_hybrid_search
-from app.db.gcp_search import gcp_hybrid_search
+from app.db import azure_search, databricks_search, gcp_search
 from app.db.manager import DatabaseManager
 from app.db.protocols import VectorSearchProvider
 
@@ -58,7 +56,7 @@ class AzureSearchAdapter:
         limit: int = 3,
         **kwargs: Any,
     ) -> List[Dict[str, Any]]:
-        return await azure_hybrid_search(
+        return await azure_search.azure_hybrid_search(
             query_text=query_text,
             query_vector=query_vector,
             user_roles=user_roles,
@@ -77,7 +75,7 @@ class GCPSearchAdapter:
         limit: int = 3,
         **kwargs: Any,
     ) -> List[Dict[str, Any]]:
-        return await gcp_hybrid_search(
+        return await gcp_search.gcp_hybrid_search(
             query_text=query_text,
             query_vector=query_vector,
             user_roles=user_roles,
@@ -96,7 +94,7 @@ class DatabricksSearchAdapter:
         limit: int = 3,
         **kwargs: Any,
     ) -> List[Dict[str, Any]]:
-        return await databricks_hybrid_search(
+        return await databricks_search.databricks_hybrid_search(
             query_text=query_text,
             query_vector=query_vector,
             user_roles=user_roles,

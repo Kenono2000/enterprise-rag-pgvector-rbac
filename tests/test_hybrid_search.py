@@ -239,7 +239,7 @@ async def test_hybrid_search_single_pass_sql_rrf():
 @pytest.mark.asyncio
 async def test_hybrid_search_prefiltering_prevents_recall_starvation():
     """Verify that in-database RBAC pre-filtering prevents recall starvation.
-    
+
     Criterion 5 from AWS Technical Guide (2026):
     In-database pre-filtering narrows candidates by tenant/allowed_roles before or during
     vector similarity calculation, ensuring exactly `limit` authorized rows are returned,

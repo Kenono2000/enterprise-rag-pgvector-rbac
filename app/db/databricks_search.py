@@ -101,7 +101,7 @@ class DatabricksVectorSearchClient:
             results: List[Dict[str, Any]] = []
             for row in data_rows:
                 # Map row by column name
-                row_dict = dict(zip(schema_cols, row)) if schema_cols else {}
+                row_dict = dict(zip(schema_cols, row, strict=False)) if schema_cols else {}
                 score = row[-1] if len(row) > len(schema_cols) else 1.0
                 results.append({
                     "row": row_dict,

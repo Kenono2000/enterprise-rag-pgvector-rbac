@@ -43,7 +43,7 @@ async def azure_hybrid_search(
     """
     Executes Hybrid Search (Dense Vector + Keyword Search) with Bing Semantic Re-ranker
     in Azure AI Search, enforcing strict Zero-Trust RBAC filtering.
-    
+
     If user_roles is empty, immediately returns empty results without querying.
     """
     if not user_roles:

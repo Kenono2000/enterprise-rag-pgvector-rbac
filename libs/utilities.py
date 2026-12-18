@@ -205,8 +205,8 @@ def get_documents(file_paths: list[str]) -> list[Document]:
                     try:
                         loader = PyMuPDFLoader(file_path)
                         documents.extend(loader.load())
-                    except Exception:
-                        raise pdf_err
+                    except Exception as fallback_err:
+                        raise pdf_err from fallback_err
             elif suffix in {".md", ".markdown", ".txt"}:
                 try:
                     loader = TextLoader(file_path, encoding="utf-8")
@@ -498,7 +498,7 @@ def rerank_candidates(
             model = CrossEncoder(cross_encoder_model)
             pairs = [[query, c.get("content", "")] for c in candidates]
             scores = model.predict(pairs)
-            for c, score in zip(candidates, scores):
+            for c, score in zip(candidates, scores, strict=False):
                 c["rerank_score"] = float(score)
             return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[
                 :top_k

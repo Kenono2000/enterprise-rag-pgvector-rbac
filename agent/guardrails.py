@@ -731,12 +731,12 @@ class PolicyEngine:
     ) -> Dict[str, Any]:
         """
         Evaluate task against the 2026 Low-Precision vs. High-Precision Task Framework.
-        
+
         Low-Precision Tasks:
           - Content drafting, chunking, documentation, data compilation, research.
           - 90% accuracy is acceptable, high frequency, background processes.
           - Fully autonomous execution.
-          
+
         High-Precision Tasks:
           - Database schema (schema.sql), RBAC permissions, auth, secrets, payment/financial logic.
           - Near-100% accuracy required, high-stakes decisions.

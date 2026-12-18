@@ -265,11 +265,11 @@ class TestCloudAdaptersShareCanonicalContract:
 class TestRestLegacyHeaderPathsShareContract:
     @pytest.fixture()
     def client(self):
+        import os
+
         from fastapi.testclient import TestClient
 
         from app.main import UserIdentity, app, get_current_user
-
-        import os
         os.environ["DATABASE_URL"] = "postgresql://rag_user:rag_password@localhost:5432/enterprise_rag"
         app.dependency_overrides[get_current_user] = lambda: UserIdentity(
             sub="test-user", roles=["engineer"]

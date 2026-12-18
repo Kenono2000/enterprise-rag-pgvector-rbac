@@ -20,6 +20,7 @@ corpus is deterministic, and no network or LLM calls are made.
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
 from incident_agent import (
     Incident,
@@ -545,7 +546,7 @@ def test_investigator_remediation_is_approval_gated(tmp_path):
 
 def test_incident_models_reject_extra_fields():
     # Strict Pydantic v2: extra='forbid' across all incident models.
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         Incident(
             incident_id="INC-1", service="svc", title="t",
             severity=IncidentSeverity.P1,

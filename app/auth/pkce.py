@@ -25,12 +25,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import urllib.parse
 from typing import Dict, Optional, Tuple
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Google OAuth 2.0 endpoints
@@ -315,8 +318,8 @@ def _get_client_secret() -> Optional[str]:
         try:
             import streamlit as st
             secret = st.secrets.get("GOOGLE_CLIENT_SECRET")
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Streamlit secrets lookup skipped: %s", exc)
     return secret
 
 

@@ -258,7 +258,7 @@ async def test_filtered_similarity_benchmark_simulation():
     similarities = []
     for _ in range(1000):
         # Cosine similarity simulation: dot product of normalized vectors
-        sim = sum(q * t for q, t in zip(query, target_vec))
+        sim = sum(q * t for q, t in zip(query, target_vec, strict=False))
         similarities.append(sim)
     elapsed = time.perf_counter() - start_time
 

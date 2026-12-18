@@ -201,7 +201,7 @@ async def gcp_hybrid_search(
     """
     Executes Zero-Trust Vector Search in Google Cloud Vertex AI Vector Search
     or BigQuery Vector Search with RBAC restricts pre-filtering.
-    
+
     Zero-Trust Invariant: If user_roles is empty or invalid, terminates immediately
     returning [] without contacting the remote service.
     """
@@ -213,7 +213,7 @@ async def gcp_hybrid_search(
     if not sanitized_roles:
         return []
 
-    config = get_gcp_config()
+    get_gcp_config()
     client = get_gcp_vector_client()
 
     # Build Vertex AI Restricts namespace clause:

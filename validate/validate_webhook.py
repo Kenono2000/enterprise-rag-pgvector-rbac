@@ -24,7 +24,6 @@ payload = {
         "state": "open",
         "title": "Create a hello world script 1",
         "body": "Add a new file named hello_world.py that prints 'Hello from Autonomous Agent 1'.",
-        "number": 1,
         "milestone": None,
         "labels": [
             {
@@ -56,7 +55,6 @@ payload = {
             "rocket": 0
         },
         "pull_request": None,
-        "closed_at": None,
         "pull_request_commits_url": "https://api.github.com/repos/Kenono2000/enterprise-rag-pgvector-rbac/issues/1/commits{/sha}",
         "pull_request_review_comments_url": "https://api.github.com/repos/Kenono2000/enterprise-rag-pgvector-rbac/issues/1/pull_request_review_comments",
         "pull_request_reviews_url": "https://api.github.com/repos/Kenono2000/enterprise-rag-pgvector-rbac/issues/1/pull_request_reviews",
@@ -157,7 +155,7 @@ if SECRET:
 if __name__ == "__main__":
     # Send Request
     print(f"Sending request to {URL}...")
-    response = requests.post(URL, data=body, headers=headers)
+    response = requests.post(URL, data=body, headers=headers, timeout=30)
 
     print(f"Status Code: {response.status_code}")
     print("Response Body:")

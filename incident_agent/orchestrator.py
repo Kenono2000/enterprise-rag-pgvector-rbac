@@ -22,7 +22,6 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
 
-from incident_agent.memory import Scratchpad
 from incident_agent.models import Incident, RootCauseCandidate
 from incident_agent.tools import IncidentToolRegistry, ToolResult
 
@@ -131,8 +130,7 @@ class IncidentOrchestrator:
     async def _run_analyst(
         self, analyst_name: str, incident: Incident
     ) -> AnalystFinding:
-        brief = BRIEFS[analyst_name]
-        scratch = Scratchpad(max_notes=6)
+        BRIEFS[analyst_name]
         tool_calls = 0
 
         try:
@@ -151,7 +149,7 @@ class IncidentOrchestrator:
                         tool_calls=tool_calls,
                     )
                 first_ts = logs[0].get("ts", "unknown")
-                evidence = [f"{l.get('level')}: {l.get('message')}" for l in logs[:3]]
+                evidence = [f"{entry.get('level')}: {entry.get('message')}" for entry in logs[:3]]
                 return AnalystFinding(
                     analyst=analyst_name, ok=True,
                     summary=(

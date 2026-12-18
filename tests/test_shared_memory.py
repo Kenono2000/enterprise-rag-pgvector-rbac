@@ -18,12 +18,15 @@ Covered:
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.auth.role_mapper import sanitize_roles_for_query
+from app.main import app
 from app.memory.store import (
     MEMORY_EMBEDDING_DIM,
     MemoryChatRequest,
@@ -310,13 +313,6 @@ def test_module_top_level_exports_exist():
 # ---------------------------------------------------------------------------
 # End-to-end integration tests: write via REST endpoint and verify rows are present
 # ---------------------------------------------------------------------------
-
-import json
-
-import pytest
-from fastapi.testclient import TestClient
-
-from app.main import app
 
 
 @pytest.mark.asyncio

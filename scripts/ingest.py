@@ -96,9 +96,9 @@ def check_document_exists(
     """
     query_filename = """
         SELECT 1 FROM documents
-        WHERE document_id = %s 
+        WHERE document_id = %s
            OR document_id LIKE %s ESCAPE '\\'
-           OR document_id = %s 
+           OR document_id = %s
            OR document_id LIKE %s ESCAPE '\\'
         LIMIT 1
     """
@@ -229,7 +229,7 @@ def ingest_data(
                 # Group chunks by parent source file
                 doc_groups: dict[str, list[tuple[int, str, list[float], Document]]] = {}
                 for i, (text, emb, chunk) in enumerate(
-                    zip(chunk_texts, embeddings, chunks)
+                    zip(chunk_texts, embeddings, chunks, strict=False)
                 ):
                     src = str(chunk.metadata.get("source", f"document_{i + 1}"))
                     doc_groups.setdefault(src, []).append((i, text, emb, chunk))
@@ -255,7 +255,7 @@ def ingest_data(
                         """
                         INSERT INTO documents (document_id, title, source_path, file_hash, file_type, allowed_roles, updated_at)
                         VALUES (%s, %s, %s, %s, %s, %s::jsonb, CURRENT_TIMESTAMP)
-                        ON CONFLICT (document_id) DO UPDATE 
+                        ON CONFLICT (document_id) DO UPDATE
                         SET title = EXCLUDED.title,
                             source_path = EXCLUDED.source_path,
                             file_hash = EXCLUDED.file_hash,
@@ -295,7 +295,7 @@ def ingest_data(
                         """
                         INSERT INTO document_chunks (document_id, chunk_id, chunk_index, content, token_count, embedding, embedding_model)
                         VALUES %s
-                        ON CONFLICT (chunk_id) DO UPDATE 
+                        ON CONFLICT (chunk_id) DO UPDATE
                         SET content = EXCLUDED.content,
                             token_count = EXCLUDED.token_count,
                             embedding = EXCLUDED.embedding,

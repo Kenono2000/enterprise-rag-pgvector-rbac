@@ -1672,7 +1672,7 @@ async def _run_workflow_autonomous(
     workflow: Any,
 ) -> dict:
     """Run the SDLC workflow without human-in-the-loop approval.
-    
+
     This function ensures the workflow never pauses for HITL approval,
     aligning with the 'never ask user for approval' policy.
     The workflow will:
@@ -1690,7 +1690,7 @@ async def github_webhook(
     x_hub_signature_256: str = Header(None, alias="X-Hub-Signature-256"),
 ):
     """Trigger autonomous SDLC agent on GitHub issue creation.
-    
+
     With 'never ask user for approval' policy:
     - Workflow will NOT pause for HITL approval
     - Test timeouts are classified as "timeout" failure category

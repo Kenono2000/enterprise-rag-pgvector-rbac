@@ -86,16 +86,16 @@ def _get_google_credentials_dict() -> Optional[Dict[str, Any]]:
                 if "type" not in creds:
                     creds["type"] = "service_account"
                 return creds
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Streamlit secrets lookup skipped: %s", exc)
 
     # 2. Check JSON string in environment variable
     raw_env_json = os.getenv("GOOGLE_CREDENTIALS_JSON")
     if raw_env_json:
         try:
             return json.loads(raw_env_json)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("GOOGLE_CREDENTIALS_JSON parse failed: %s", exc)
 
     # 3. Check individual fields present in environment (e.g. from .env file)
     has_project_id = os.getenv("project_id") or os.getenv("PROJECT_ID")

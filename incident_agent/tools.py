@@ -48,10 +48,10 @@ def tool_get_incident(incident_id: str) -> Dict[str, Any]:
         raise ValueError("incident_id is required; pass a non-empty string such as 'INC-1001'.")
     try:
         rec = data.get_incident(str(incident_id).strip())
-    except KeyError:
+    except KeyError as exc:
         raise ValueError(
             f"Unknown incident_id '{incident_id}'. List known ids with incident.list_ids()."
-        )
+        ) from exc
     inc: Incident = rec["incident"]
     return {
         "incident_id": inc.incident_id,
@@ -143,10 +143,10 @@ def tool_recall_similar_incidents(incident_id: str, top_k: int = 3) -> Dict[str,
     from incident_agent.memory import IncidentMemory
     try:
         rec = data.get_incident(str(incident_id).strip())
-    except KeyError:
+    except KeyError as exc:
         raise ValueError(
             f"Unknown incident_id '{incident_id}'. List known ids with incident.list_ids()."
-        )
+        ) from exc
     memory = IncidentMemory()
     hits = memory.retrieve_similar(rec["incident"].service, rec["incident"].title, top_k=int(top_k))
     return {"incident_id": rec["incident"].incident_id, "similar": hits}

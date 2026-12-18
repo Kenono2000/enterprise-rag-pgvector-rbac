@@ -235,31 +235,49 @@ class AutonomyMaturityEvaluator:
             "security_governance": 0,
         }
 
-        if signals.get("linter_configured"): pillar_scores["style_and_validation"] += 4
-        if signals.get("type_checker_active"): pillar_scores["style_and_validation"] += 4
-        if signals.get("formatter_standardized"): pillar_scores["style_and_validation"] += 4
+        if signals.get("linter_configured"):
+            pillar_scores["style_and_validation"] += 4
+        if signals.get("type_checker_active"):
+            pillar_scores["style_and_validation"] += 4
+        if signals.get("formatter_standardized"):
+            pillar_scores["style_and_validation"] += 4
 
-        if signals.get("documented_build"): pillar_scores["build_system"] += 6
-        if signals.get("pinned_dependencies"): pillar_scores["build_system"] += 6
+        if signals.get("documented_build"):
+            pillar_scores["build_system"] += 6
+        if signals.get("pinned_dependencies"):
+            pillar_scores["build_system"] += 6
 
-        if signals.get("unit_tests_exist"): pillar_scores["testing"] += 7
-        if signals.get("core_coverage"): pillar_scores["testing"] += 7
+        if signals.get("unit_tests_exist"):
+            pillar_scores["testing"] += 7
+        if signals.get("core_coverage"):
+            pillar_scores["testing"] += 7
 
-        if signals.get("agents_md_present"): pillar_scores["documentation"] += 6
-        if signals.get("readme_present"): pillar_scores["documentation"] += 6
+        if signals.get("agents_md_present"):
+            pillar_scores["documentation"] += 6
+        if signals.get("readme_present"):
+            pillar_scores["documentation"] += 6
 
-        if signals.get("devcontainer_present"): pillar_scores["dev_environment"] += 6
-        if signals.get("sandbox_isolation"): pillar_scores["dev_environment"] += 6
+        if signals.get("devcontainer_present"):
+            pillar_scores["dev_environment"] += 6
+        if signals.get("sandbox_isolation"):
+            pillar_scores["dev_environment"] += 6
 
-        if signals.get("modular_code"): pillar_scores["code_quality"] += 12
+        if signals.get("modular_code"):
+            pillar_scores["code_quality"] += 12
 
-        if signals.get("structured_logging"): pillar_scores["observability"] += 6
-        if signals.get("distributed_tracing"): pillar_scores["observability"] += 8
+        if signals.get("structured_logging"):
+            pillar_scores["observability"] += 6
+        if signals.get("distributed_tracing"):
+            pillar_scores["observability"] += 8
 
-        if signals.get("secret_scanning"): pillar_scores["security_governance"] += 6
-        if signals.get("stride_threat_modeling"): pillar_scores["security_governance"] += 6
-        if signals.get("guardrails_enforced"): pillar_scores["security_governance"] += 6
-        if signals.get("low_security_exposure"): pillar_scores["security_governance"] += 6
+        if signals.get("secret_scanning"):
+            pillar_scores["security_governance"] += 6
+        if signals.get("stride_threat_modeling"):
+            pillar_scores["security_governance"] += 6
+        if signals.get("guardrails_enforced"):
+            pillar_scores["security_governance"] += 6
+        if signals.get("low_security_exposure"):
+            pillar_scores["security_governance"] += 6
 
         score = sum(pillar_scores.values())
 
