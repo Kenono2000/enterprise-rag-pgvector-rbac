@@ -985,20 +985,15 @@ class PolicyEngine:
         )
 
 
-class GroundingGuardrail:
+from quality_gate.rag_guardrails import GroundingGuardrail as _BaseGroundingGuardrail
+
+
+class GroundingGuardrail(_BaseGroundingGuardrail):
     """
-    Validates LLM-generated responses against strict grounding guardrails:
-    - Explicit source citation format: [Doc: <Title>, Chunk <Index>]
-    - Mandatory admission of unknown information when context is absent
-    - Deterministic prefix-cached prompt assembly for KV cache reuse
+    Validates LLM-generated responses against strict grounding guardrails.
+    Inherits citation validation and prefix-cached prompt assembly from
+    `quality_gate.rag_guardrails.GroundingGuardrail` and adds `prompts.json` lookup.
     """
-    CITATION_PATTERN = re.compile(r"\[Doc:\s*([^,\]]+),\s*Chunk\s*(\d+)\]")
-    UNKNOWN_ADMISSION_PHRASES = [
-        "i do not have sufficient information in the authorized documents",
-        "no authorized documentation found",
-        "not mentioned in the provided context",
-        "insufficient information",
-    ]
 
     @classmethod
     def build_system_prompt(cls, audience_type: Optional[str] = None) -> str:
@@ -1022,42 +1017,10 @@ class GroundingGuardrail:
         user_question: str,
         audience_type: Optional[str] = None,
     ) -> dict:
-        """
-        Assemble a deterministic prefix-first prompt structure (`[STATIC SYSTEM + RBAC CONTEXT]` -> `[DYNAMIC TURN]`)
-        with a SHA-256 `prefix_hash` so OpenAI/Gemini KV prefix caches hit across multi-turn queries.
-        """
+        """Assemble a deterministic prefix-first prompt using `prompts.json`."""
         system_prefix = cls.build_system_prompt(audience_type=audience_type)
-        static_prefix = f"{system_prefix}\n\nAUTHORIZED CONTEXT:\n{context_chunks_text}"
-        prefix_hash = hashlib.sha256(static_prefix.encode("utf-8")).hexdigest()[:16]
-        full_prompt = f"{static_prefix}\n\nUSER QUESTION: {user_question}\nANSWER:"
-        return {
-            "prompt": full_prompt,
-            "prefix_hash": prefix_hash,
-            "static_prefix_tokens": TokenCircuitBreaker.estimate_tokens(static_prefix),
-        }
-
-    @classmethod
-    def validate_response(cls, answer: str, context_chunks: List[dict]) -> dict:
-        """
-        Validate whether the response satisfies anti-hallucination and grounding rules.
-        """
-        lower = answer.lower()
-        admitted_unknown = any(phrase in lower for phrase in cls.UNKNOWN_ADMISSION_PHRASES)
-        citations = cls.CITATION_PATTERN.findall(answer)
-        violations = []
-
-        if not admitted_unknown and not citations:
-            violations.append("Response lacks mandatory source citations [Doc: <Title>, Chunk <Index>] and did not admit unknown information.")
-
-        available_titles = {c.get("title", "").strip().lower() for c in context_chunks if c.get("title")}
-        if available_titles:
-            for doc_title, _chunk_idx in citations:
-                if doc_title.strip().lower() not in available_titles:
-                    violations.append(f"Cited document '{doc_title}' was not found in authorized context chunks.")
-
-        return {
-            "grounded": len(violations) == 0,
-            "admitted_unknown": admitted_unknown,
-            "citations_found": citations,
-            "violations": violations,
-        }
+        return cls.assemble_prefix_cached_prompt(
+            context_chunks_text=context_chunks_text,
+            user_question=user_question,
+            system_prefix=system_prefix,
+        )

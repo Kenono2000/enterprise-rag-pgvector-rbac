@@ -8,7 +8,7 @@ Production-grade, asynchronous RAG and multi-agent platform reference implementa
 | `app/services/governance_guard.py` | Adds `evaluate_rag_response()`, `redact_pii()`, `sanitize_untrusted_chunk()`, `verify_groundedness()`, `provenance_headers()`, and domain compliance disclaimers. |
 | `tests/test_governance_guard.py` | Unit tests covering groundedness, PII redaction, prompt-injection quarantine, content moderation, and AI provenance headers. |
 | **Dynamic Context & Domain Control** | `app/services/governance_guard.py::evaluate_rag_response()` applies output moderation, PII redaction, and optional `GOVERNANCE_DOMAIN` (`healthcare`, `legal`, `financial`) disclaimers in REST (`app/main.py`, `app/api/rag.py`) and Streamlit (`streamlit_app.py`); `provenance_headers()` emits `X-AI-Generated` / `X-AI-Model` response headers. The Streamlit UI also delegates to [`quality-gate`](../quality-gate/README.md#6-ai-agent-guardrail-design-and-governance)'s `GovernancePipeline` when installed. |
-| **Cross-Repo `quality-gate` Wiring** | Delegates pre-commit/CI scanning, runtime `GovernancePipeline` presets, and AMM scoring to [`quality-gate`](../quality-gate/README.md) (see **7.i**). |
+| **Cross-Repo `quality-gate` Wiring** | Delegates pre-commit/CI scanning, runtime `GovernancePipeline` presets, `GroundingGuardrail`, `RAGTriadEvaluator`, `reorder_chunks_extremities()`, `AgentLoopGuard`, `truncate_tool_output()`, `UserClaims`, `sanitize_roles_for_query()`, and AMM scoring to [`quality-gate`](../quality-gate/README.md) (see **7.i**). |
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 20}}}%%
 flowchart LR

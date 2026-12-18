@@ -21,6 +21,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate.guardrails import AgentLoopGuard
 
 from incident_agent import data
 from incident_agent.memory import (
@@ -172,6 +173,7 @@ class ReasonActLoop:
         scratchpad = Scratchpad()
         trace: List[ToolCallRecord] = []
         tool_call_counts: Dict[str, int] = {}
+        loop_guard = AgentLoopGuard(max_steps=self.max_steps, max_tool_repeats=MAX_TOOL_REPEATS)
         tokens_used = 0
         candidates: List[RootCauseCandidate] = []
         notes: List[str] = []
@@ -200,8 +202,9 @@ class ReasonActLoop:
             result: ToolResult = await self.registry.dispatch(tool_name, arguments)
             tool_call_counts[tool_name] = tool_call_counts.get(tool_name, 0) + 1
 
-            # Control: repeated-call detection.
-            repeated = tool_call_counts[tool_name] > MAX_TOOL_REPEATS
+            # Control: step-cap & repeated-call detection via quality-gate.
+            guard_res = loop_guard.record_step(tool_name)
+            repeated = not guard_res.passed
             if repeated:
                 notes.append(
                     f"Step {step}: tool '{tool_name}' called "

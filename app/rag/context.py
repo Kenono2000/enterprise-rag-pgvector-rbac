@@ -21,6 +21,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate.rag_guardrails import reorder_chunks_extremities
 
 from agent.guardrails import GroundingGuardrail, TokenCircuitBreaker
 
@@ -90,21 +91,8 @@ class ContextAssembler:
 
     @classmethod
     def reorder_chunks_extremities(cls, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        Reorder ranked chunks to place highest-similarity evidence at the extremities
-        (beginning and end) of the prompt to mitigate attention decay ('lost in the middle').
-        Pattern: [rank_1, rank_3, rank_5, ..., rank_4, rank_2]
-        """
-        if len(chunks) <= 2:
-            return list(chunks)
-        front: List[Dict[str, Any]] = []
-        back: List[Dict[str, Any]] = []
-        for idx, chunk in enumerate(chunks):
-            if idx % 2 == 0:
-                front.append(chunk)
-            else:
-                back.insert(0, chunk)
-        return front + back
+        """Delegate to `quality_gate.rag_guardrails.reorder_chunks_extremities`."""
+        return reorder_chunks_extremities(chunks)
 
     @classmethod
     def assemble_context_text(

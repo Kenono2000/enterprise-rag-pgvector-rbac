@@ -19,18 +19,10 @@ import time
 from typing import Any, Callable, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate.guardrails import truncate_tool_output as _truncate
 
 from incident_agent import data
 from incident_agent.models import ChangeEvent, Incident, LogEntry, MetricPoint
-
-MAX_OUTPUT_CHARS = 1200  # compact-output contract
-TRUNCATION_MARKER = "...[truncated]"
-
-
-def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
-    if len(text) <= limit:
-        return text
-    return text[: limit - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
 
 
 def _dumps(obj: Any) -> str:
