@@ -115,6 +115,11 @@ async def test_agbom_and_gateway_metadata_compliance():
     assert "EU-2026/2274" in agbom["standards"]
     assert "ISO/IEC-42001" in agbom["standards"]
     assert "ISO/IEC-27090:2026" in agbom["standards"]
+    milestones = agbom["eu_ai_act_milestones"]
+    assert milestones["art_5_prohibitions_effective"] == "2026-12-02"
+    assert milestones["art_50_2_legacy_marking_transition_end"] == "2026-12-02"
+    assert milestones["annex_iii_high_risk_deadline"] == "2027-12-02"
+    assert milestones["annex_i_embedded_high_risk_deadline"] == "2028-08-02"
 
     resource_fn = _unwrap_mcp_tool(get_agbom_resource)
     resource_payload = json.loads(resource_fn())
@@ -483,3 +488,16 @@ def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chai
     assert PolicyEngine.filter_tools_for_phase(all_tools, phase="ingest", read_only_tools=ro_tools) == ro_tools
     assert PolicyEngine.filter_tools_for_phase(all_tools, tainted=True, read_only_tools=ro_tools) == ro_tools
     assert PolicyEngine.filter_tools_for_phase(all_tools, phase="execute", read_only_tools=ro_tools) == all_tools
+
+
+def test_auth_decorator_fail_closed_and_langgraph_sdk_audit(monkeypatch):
+    """CVE-2026-104873: verify auth endpoints fail closed and uv.lock pins langgraph-sdk."""
+    from pathlib import Path
+
+    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
+    client = TestClient(app)
+    resp = client.get("/api/v1/documents")
+    assert resp.status_code == 401
+
+    lock_text = (Path(__file__).resolve().parents[1] / "uv.lock").read_text(encoding="utf-8")
+    assert 'name = "langgraph-sdk"' in lock_text
