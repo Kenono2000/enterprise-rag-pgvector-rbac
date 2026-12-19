@@ -82,7 +82,7 @@ logger = logging.getLogger("enterprise_rag")
 _SCAN_SKIP_DIRS = {
     ".venv", "__pycache__", ".git", ".dsh-project-memory", "node_modules",
     ".agent", ".agents", "build", "dist", ".mypy_cache", ".pytest_cache",
-    ".ruff_cache",
+    ".pytest_tmp", ".ruff_cache",
 }
 
 _SCAN_SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx"}
@@ -121,16 +121,15 @@ _SCAN_ERROR_PATTERNS = [
 
 
 def _collect_scan_files(root: Path) -> List[Path]:
-    """Recursively collect source files, skipping non-source directories."""
+    """Recursively collect source files, pruning non-source directories in-place."""
     files: List[Path] = []
-    for path in root.rglob("*"):
-        if not path.is_file():
-            continue
-        if any(part in _SCAN_SKIP_DIRS for part in path.parts):
-            continue
-        if path.suffix.lower() not in _SCAN_SOURCE_EXTENSIONS:
-            continue
-        files.append(path)
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SCAN_SKIP_DIRS)
+        base = Path(dirpath)
+        for name in filenames:
+            path = base / name
+            if path.suffix.lower() in _SCAN_SOURCE_EXTENSIONS:
+                files.append(path)
     return sorted(files)
 
 

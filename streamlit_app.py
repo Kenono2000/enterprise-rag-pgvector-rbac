@@ -36,6 +36,8 @@ import asyncio
 import json
 import logging
 import os
+import threading
+import time as _time
 from typing import Optional
 
 from dotenv import find_dotenv, load_dotenv
@@ -97,9 +99,6 @@ SESSION_COOKIE_NAME = "enterprise_rag_session"
 #
 # Each entry is cleaned up immediately after a successful or failed exchange.
 # ---------------------------------------------------------------------------
-import threading
-import time as _time
-
 _pkce_store_lock = threading.Lock()
 # {state_token: {"verifier": str, "created_at": float}}
 _pkce_store: dict[str, dict] = {}

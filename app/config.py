@@ -83,7 +83,10 @@ class Settings(BaseSettings):
         default="development",
         description="Environment name: development, staging, or production",
     )
-    HOST: str = Field(default="0.0.0.0", description="FastAPI host binding")
+    HOST: str = Field(
+        default="0.0.0.0",  # noqa: S104 - required for container/Render binding
+        description="FastAPI host binding",
+    )
     PORT: int = Field(default=8000, description="FastAPI port binding")
     OTEL_ENABLED: bool = Field(
         default=False,

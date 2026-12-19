@@ -486,7 +486,7 @@ def test_webhook_signature_verification():
     import hashlib
     import hmac
 
-    secret = "webhook-secret"
+    secret = "webhook-secret"  # noqa: S105 - test fixture secret
     body = b'{"incident_id": "INC-1001"}'
     digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
     assert verify_webhook_signature(body, f"sha256={digest}", secret) is True
@@ -497,7 +497,7 @@ def test_webhook_signature_verification():
 
 def test_webhook_handler_rejects_bad_signature():
     result = handle_alert_webhook(
-        body=b"{}", signature="sha256=bad", secret="s",
+        body=b"{}", signature="sha256=bad", secret="s",  # noqa: S106 - test fixture secret
         payload={},
     )
     assert result["status"] == "rejected"
