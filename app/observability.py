@@ -225,7 +225,7 @@ class ObservabilityTracer:
         answer: str,
         roles: List[str],
         duration_ms: float,
-        model: str = "gpt-4o-mini",
+        model: str = "gpt-5-mini",
     ) -> None:
         """Capture user question and AI response in Jaeger spans, tags, and events."""
         data = {

@@ -159,7 +159,7 @@ ON sdlc_workflow_checkpoints (thread_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS token_consumption_ledger (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     caller_id VARCHAR(128) NOT NULL,
-    model VARCHAR(100) NOT NULL DEFAULT 'gpt-4o',
+    model VARCHAR(100) NOT NULL DEFAULT 'gpt-5-mini',
     prompt_tokens INT NOT NULL DEFAULT 0,
     completion_tokens INT NOT NULL DEFAULT 0,
     total_tokens INT NOT NULL,

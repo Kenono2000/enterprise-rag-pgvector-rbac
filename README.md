@@ -382,7 +382,7 @@ flowchart LR
 | Backend (`RETRIEVAL_BACKEND`) | Vector & Hybrid Engine | In-Database RBAC Pre-Filter | LLM & Observability |
 | :--- | :--- | :--- | :--- |
 | **`pgvector`** (Local/Default) | PG18 `halfvec(1536)` HNSW + `tsvector` RRF | `WHERE allowed_roles ?\| $2::text[]` (`jsonb_ops` GIN) | OpenAI / Gemini + OTLP OTel / App Insights |
-| **`azure`** (Microsoft Azure) | Azure AI Search + Semantic Ranker | OData `allowed_roles/any(r: ...)` | Azure OpenAI `gpt-4o` + App Insights |
+| **`azure`** (Microsoft Azure) | Azure AI Search + Semantic Ranker | OData `allowed_roles/any(r: ...)` | Azure OpenAI `gpt-5-mini` + App Insights |
 | **`gcp`** (Google Cloud) | Vertex AI ScaNN + Ranking API | ScaNN `restricts` (`allowList`) | Gemini Pro + Cloud Trace |
 | **`databricks`** (Databricks) | Mosaic AI Vector Search (Delta Sync) | Unity Catalog `filters_json` (`OR`) | Llama 3.1 70B + MLflow Tables |
 

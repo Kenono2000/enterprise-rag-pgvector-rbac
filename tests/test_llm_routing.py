@@ -36,9 +36,9 @@ def test_openai_model_routes_to_openai_even_on_gcp_backend(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-gemini-key")
     monkeypatch.setattr(llm, "openai_api_key", "test-openai-key")
 
-    client, target_model = llm._get_chat_client_and_model("gpt-4o-mini")
+    client, target_model = llm._get_chat_client_and_model("gpt-5-mini")
     assert client is not None
-    assert target_model == "gpt-4o-mini"
+    assert target_model == "gpt-5-mini"
     assert "generativelanguage.googleapis.com" not in str(client.base_url)
 
 

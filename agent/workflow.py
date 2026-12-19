@@ -534,7 +534,7 @@ class PayloadPatchAgent:
             f"Issue Title:\n{fenced_title}\n"
             f"Issue Description:\n{fenced_body}\n"
         )
-        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-4o")
+        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-5-mini")
         response = (await chat_completion(prompt, model=coding_model)).strip()
         if response.startswith("```json"):
             response = response[7:]
@@ -574,7 +574,7 @@ class PayloadPatchAgent:
             f"Verification failed for issue '{issue.get('title', '')}'.\n"
             f"Failure Trace:\n{test_output[-2500:]}\n"
         )
-        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-4o")
+        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-5-mini")
         response = (await chat_completion(prompt, model=coding_model)).strip()
         if response.startswith("```json"):
             response = response[7:]

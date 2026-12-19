@@ -5,7 +5,7 @@ Offline A/B comparison harness for evaluating candidate LLM chat models on
 identical RBAC-filtered context chunks using RAGTriadEvaluator, latency, and token usage.
 
 Usage:
-    python -m scripts.compare_models --model-a gpt-4o-mini --model-b gemini-3.8-flash
+    python -m scripts.compare_models --model-a gpt-5-mini --model-b gemini-3.8-flash
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ def format_markdown_report(summary_a: Dict[str, Any], summary_b: Dict[str, Any])
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Compare two LLM models on RAG Triad metrics.")
-    parser.add_argument("--model-a", default="gpt-4o-mini", help="Baseline model name")
+    parser.add_argument("--model-a", default="gpt-5-mini", help="Baseline model name")
     parser.add_argument("--model-b", default="gemini-3.8-flash", help="Candidate model name")
     parser.add_argument("--cases-json", default="", help="Optional path to JSON list of eval cases")
     parser.add_argument("--output-json", default="", help="Optional path to write detailed JSON report")

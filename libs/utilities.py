@@ -521,7 +521,7 @@ def rerank_candidates(
 
 
 def get_llm(
-    api_key: str, model: str = "gpt-4o-mini", temperature: float = 0.0
+    api_key: str, model: str = "gpt-5-mini", temperature: float = 0.0
 ) -> ChatOpenAI:
     return ChatOpenAI(model=model, temperature=temperature, openai_api_key=api_key)
 

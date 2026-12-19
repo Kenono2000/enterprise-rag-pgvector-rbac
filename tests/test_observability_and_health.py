@@ -76,7 +76,7 @@ def test_observability_tracer_records_metrics_and_spans():
         )
 
     tracer.record_generation(
-        model="gpt-4o-mini",
+        model="gpt-5-mini",
         prompt_tokens=150,
         completion_tokens=45,
         duration_ms=250.0,
@@ -91,8 +91,8 @@ def test_observability_tracer_records_metrics_and_spans():
 
 
 def test_chat_completion_stream_sync_generator():
-    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream."""
-    tokens = list(chat_completion_stream_sync("What are the quarterly figures?"))
+    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream using the live model API."""
+    tokens = list(chat_completion_stream_sync("What are the quarterly figures?", model="gpt-5.4"))
     assert len(tokens) > 0
     full_text = "".join(tokens)
     assert len(full_text.strip()) > 0
@@ -125,7 +125,7 @@ def test_record_chat_interaction():
         answer="The architecture consists of PostgreSQL pgvector and FastAPI.",
         roles=["engineer"],
         duration_ms=45.2,
-        model="gpt-4o-mini",
+        model="gpt-5-mini",
     )
     summary = tracer.get_metrics_summary()
     assert summary["chat_interactions"] >= 1
