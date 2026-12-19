@@ -392,7 +392,26 @@ flowchart LR
 | :--- | :--- |
 | **Unified Protocol & Factory (`app/db/protocols.py`, `app/db/adapters.py`)** | All four adapters satisfy the runtime-checked `VectorSearchProvider` protocol, resolve through `get_vector_search_adapter()`, delegate role validation to `sanitize_roles_for_query()`, and short-circuit empty role lists to `[]` without network/DB calls. |
 | **SRE Incident Runbook** | Switch `RETRIEVAL_BACKEND` in `.env` (`pgvector \| azure \| gcp \| databricks`) for zero-downtime failover; restart the auth worker on JWKS key rotation to flush `JWKSClient`; verify `idx_documents_allowed_roles_gin` uses `jsonb_ops` (`Bitmap Index Scan` in `EXPLAIN`) if filtered query latency spikes. |
-
+### 8.b Kubernetes Deployment Scaffold
+| File | Purpose |
+| :--- | :--- |
+| `.dockerignore` | Excludes `.venv`, `.git`, `.env*`, caches, `tests`, `k8s`, and `*.md` from Docker build context so images stay minimal and secret-free. |
+| `k8s/namespace.yaml` | Defines the `enterprise-rag` namespace. |
+| `k8s/configmap.yaml` | Non-sensitive runtime env vars (`REQUIRE_GOOGLE_AUTH=true`, `RETRIEVAL_BACKEND=pgvector`, `MCP_HOST=0.0.0.0`, `MCP_TRANSPORT=streamable-http`, `DB_POOL_*`, `OTEL_*`, rate limits). |
+| `k8s/secret.yaml.example` | Template for `enterprise-rag-secrets` (`DATABASE_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GEMINI_API_KEY`, `GITHUB_WEBHOOK_SECRET`). Copy to `k8s/secret.yaml` (git-ignored) or manage via External Secrets / SealedSecrets. |
+| `k8s/deployment.yaml` | Combined FastAPI + mounted FastMCP 4 (`/mcp`) `Deployment` running as non-root UID `10001` (`appuser`), with `startupProbe`/`livenessProbe` on `/healthz`, `readinessProbe` on `/readyz`, resource limits, and dropped Linux capabilities. |
+| `k8s/service.yaml` | `ClusterIP` service exposing port `8000` inside the cluster. |
+| `k8s/ingress.yaml` | TLS nginx `Ingress` routing `/` (`/api/v1/*` and `/mcp`) with `proxy-buffering: "off"` and extended read/send timeouts for Streamable HTTP / SSE responses. |
+| `k8s/kustomization.yaml` | Kustomize bundle applying namespace, ConfigMap, Deployment, Service, and Ingress (`kubectl apply -k k8s/`). Excludes `secret.yaml.example` so real secrets are applied separately. |
+```powershell
+# 1. Build and push image matching cluster architecture
+docker build --platform linux/amd64 -t ghcr.io/REPLACE_ORG/enterprise-rag-pgvector-rbac:latest .
+docker push ghcr.io/REPLACE_ORG/enterprise-rag-pgvector-rbac:latest
+# 2. Create secret (after replacing placeholders) and deploy
+Copy-Item k8s/secret.yaml.example k8s/secret.yaml
+kubectl apply -f k8s/namespace.yaml -f k8s/secret.yaml
+kubectl apply -k k8s/
+```
 ## 9. Incident Investigator Agent
 | Aspect | Details |
 | :--- | :--- |

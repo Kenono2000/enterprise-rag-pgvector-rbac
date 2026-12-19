@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: enterprise-rag-config
+  namespace: enterprise-rag
+data:
+  ENVIRONMENT: "production"
+  RETRIEVAL_BACKEND: "pgvector"
+  REQUIRE_GOOGLE_AUTH: "true"
+  HOST: "0.0.0.0"
+  PORT: "8000"
+  MCP_HOST: "0.0.0.0"
+  MCP_PORT: "8000"
+  MCP_TRANSPORT: "streamable-http"
+  MCP_RATE_LIMIT_MAX_REQUESTS: "60"
+  MCP_RATE_LIMIT_WINDOW_SECONDS: "60"
+  MCP_MAX_TOKENS_PER_REQUEST: "8000"
+  MCP_MAX_TOKENS_PER_ISSUE: "50000"
+  DB_POOL_MIN_SIZE: "5"
+  DB_POOL_MAX_SIZE: "20"
+  DB_POOL_COMMAND_TIMEOUT: "60"
+  OTEL_ENABLED: "true"
+  OTEL_SERVICE_NAME: "enterprise-rag-pgvector-rbac"
+  GOOGLE_REDIRECT_URI: "https://rag.example.com/"

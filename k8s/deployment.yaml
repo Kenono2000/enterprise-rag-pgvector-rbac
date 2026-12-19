@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: enterprise-rag-api
+  namespace: enterprise-rag
+  labels:
+    app: enterprise-rag-api
+    app.kubernetes.io/name: enterprise-rag-api
+    app.kubernetes.io/component: api-and-mcp
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: enterprise-rag-api
+  template:
+    metadata:
+      labels:
+        app: enterprise-rag-api
+        app.kubernetes.io/name: enterprise-rag-api
+        app.kubernetes.io/component: api-and-mcp
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: api
+          # Replace with your registry image and immutable tag/digest
+          image: ghcr.io/REPLACE_ORG/enterprise-rag-pgvector-rbac:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: enterprise-rag-config
+            - secretRef:
+                name: enterprise-rag-secrets
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            failureThreshold: 12
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3

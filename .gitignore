@@ -28,6 +28,7 @@ $RECYCLE.BIN/
 *.key
 *.pem
 secrets/
+k8s/secret.yaml
 credentials*.json
 service_account.json
 firebase-service-account*.json
