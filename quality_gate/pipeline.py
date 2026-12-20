@@ -8,14 +8,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import shutil
-import subprocess
-import sys
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from os import cpu_count as os_cpu_count
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -138,20 +133,30 @@ class QualityProofAttestation:
 SECRET_PATTERNS: List[tuple[str, re.Pattern[str], str]] = [
     ("SEC-001", re.compile(r"AKIA[0-9A-Z]{16}"), "Potential AWS Access Key ID detected."),
     ("SEC-002", re.compile(r"gh[pousr]_[A-Za-z0-9_]{36,}"), "Potential GitHub token detected."),
-    ("SEC-003", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "Private key material detected."),
+    (
+        "SEC-003",
+        re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+        "Private key material detected.",
+    ),
     (
         "SEC-004",
-        re.compile(r"(?i)(?:aws_secret_access_key|aws_secret)\s*[=:]\s*['\"]?[A-Za-z0-9/+=]{40}['\"]?"),
+        re.compile(
+            r"(?i)(?:aws_secret_access_key|aws_secret)\s*[=:]\s*['\"]?[A-Za-z0-9/+=]{40}['\"]?"
+        ),
         "Potential AWS Secret Access Key detected.",
     ),
     (
         "SEC-005",
-        re.compile(r"(?i)(?:api_key|api_secret|secret_key|access_token|auth_token)\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,128}['\"]"),
+        re.compile(
+            r"(?i)(?:api_key|api_secret|secret_key|access_token|auth_token)\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,128}['\"]"
+        ),
         "Potential hardcoded API key or auth token detected.",
     ),
     (
         "SEC-006",
-        re.compile(r"(?i)(?:postgres|postgresql|mysql|mongodb|redis)://[a-zA-Z0-9_]+:[^@\s]+@[a-zA-Z0-9_.-]+"),
+        re.compile(
+            r"(?i)(?:postgres|postgresql|mysql|mongodb|redis)://[a-zA-Z0-9_]+:[^@\s]+@[a-zA-Z0-9_.-]+"
+        ),
         "Database connection string with embedded credentials detected.",
     ),
 ]
@@ -179,7 +184,22 @@ def detect_language(path: str) -> str:
 def _is_large_or_vendored(path: str, content: str) -> bool:
     if len(content.encode("utf-8", errors="replace")) > 512 * 1024:
         return True
-    SKIP_SECRET_EXT = {".min.js", ".min.css", ".lock", ".map", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".eot"}
+    SKIP_SECRET_EXT = {
+        ".min.js",
+        ".min.css",
+        ".lock",
+        ".map",
+        ".svg",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".ico",
+        ".woff",
+        ".woff2",
+        ".ttf",
+        ".eot",
+    }
     return any(path.endswith(ext) for ext in SKIP_SECRET_EXT)
 
 
@@ -199,7 +219,9 @@ def _check_universal(
         return any(start <= line_no <= end for start, end in hunks)
 
     conflict_match = CONFLICT_RE.search(content)
-    if conflict_match and (not hunks or line_in_hunks(content[: conflict_match.start()].count("\n") + 1)):
+    if conflict_match and (
+        not hunks or line_in_hunks(content[: conflict_match.start()].count("\n") + 1)
+    ):
         line = content[: conflict_match.start()].count("\n") + 1
         finding = Finding(
             rule_id="GIT-001",
@@ -225,7 +247,10 @@ def _check_universal(
         line = lines[line_no - 1]
         has_allow = bool(ALLOW_INLINE_RE.search(line))
         if strict_allow and has_allow:
-            msg = "Inline suppression directive ('quality-gate:allow' / 'gitleaks:allow') is disallowed under --strict-allow."
+            msg = (
+                "Inline suppression directive ('quality-gate:allow' / 'gitleaks:allow') is "
+                "disallowed under --strict-allow."
+            )
             findings.append(
                 Finding(
                     rule_id="SUPPRESS-001",
@@ -243,7 +268,9 @@ def _check_universal(
             if has_allow and not strict_allow:
                 suppressions += 1
                 break
-            finding = Finding(rule_id=rule_id, severity=Severity.BLOCKING, path=path, message=msg, line=line_no)
+            finding = Finding(
+                rule_id=rule_id, severity=Severity.BLOCKING, path=path, message=msg, line=line_no
+            )
             findings.append(finding)
             break
     return findings, suppressions
@@ -297,7 +324,10 @@ def _check_js_ts(path: str, content: str) -> List[Finding]:
             )
             findings.append(finding)
         if _JS_STARTSWITH_PATH_RE.search(line):
-            msg = "Avoid unseparated path.startsWith() prefix checks; enforce path.sep boundary (CVE-2026-150238)."
+            msg = (
+                "Avoid unseparated path.startsWith() prefix checks; enforce path.sep "
+                "boundary (CVE-2026-150238)."
+            )
             finding = Finding(
                 rule_id="JS-002",
                 severity=Severity.BLOCKING,
@@ -331,7 +361,9 @@ def _evaluate_single_file(
     if scope_finding:
         per_findings.append(scope_finding)
 
-    uni_findings, uni_suppressions = _check_universal(path, content, hunks, strict_allow=strict_allow)
+    uni_findings, uni_suppressions = _check_universal(
+        path, content, hunks, strict_allow=strict_allow
+    )
     per_findings.extend(uni_findings)
     suppressions += uni_suppressions
 
@@ -344,14 +376,30 @@ def _evaluate_single_file(
         if norm_name.endswith(".sql"):
             for err in validate_sql_security(content, path):
                 per_findings.append(
-                    Finding(rule_id="SQL-SEC-001", severity=Severity.BLOCKING, path=path, message=err)
+                    Finding(
+                        rule_id="SQL-SEC-001", severity=Severity.BLOCKING, path=path, message=err
+                    )
                 )
-        elif norm_name in {"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}:
+        elif norm_name in {
+            "compose.yaml",
+            "compose.yml",
+            "docker-compose.yml",
+            "docker-compose.yaml",
+        }:
             for err in validate_compose_security(content, path):
                 per_findings.append(
-                    Finding(rule_id="COMPOSE-SEC-001", severity=Severity.BLOCKING, path=path, message=err)
+                    Finding(
+                        rule_id="COMPOSE-SEC-001",
+                        severity=Severity.BLOCKING,
+                        path=path,
+                        message=err,
+                    )
                 )
-        elif norm_name == "uv.lock" or norm_name == "pyproject.toml" or (norm_name.startswith("requirements") and norm_name.endswith(".txt")):
+        elif (
+            norm_name == "uv.lock"
+            or norm_name == "pyproject.toml"
+            or (norm_name.startswith("requirements") and norm_name.endswith(".txt"))
+        ):
             dep_res = DependencySupplyChainScanner.scan_manifest(
                 content,
                 path,
@@ -360,7 +408,9 @@ def _evaluate_single_file(
             )
             for err in dep_res.violations:
                 per_findings.append(
-                    Finding(rule_id="DEP-SEC-001", severity=Severity.BLOCKING, path=path, message=err)
+                    Finding(
+                        rule_id="DEP-SEC-001", severity=Severity.BLOCKING, path=path, message=err
+                    )
                 )
 
     return per_findings, suppressions, lang, is_hunked
@@ -376,7 +426,11 @@ class ScopeGuard:
         if not self.allowed_prefixes:
             return None
         norm = path.replace("\\", "/")
-        if any(norm == prefix or norm.startswith(f"{prefix}/") for prefix in self.allowed_prefixes if prefix):
+        if any(
+            norm == prefix or norm.startswith(f"{prefix}/")
+            for prefix in self.allowed_prefixes
+            if prefix
+        ):
             return None
         return Finding(
             rule_id="SCOPE-001",

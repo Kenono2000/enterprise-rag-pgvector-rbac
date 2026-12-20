@@ -16,7 +16,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-_TRACEPARENT_RE = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$", re.IGNORECASE)
+_TRACEPARENT_RE = re.compile(
+    r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$", re.IGNORECASE
+)
 
 
 def extract_otel_context(traceparent: Optional[str] = None) -> Tuple[str, str]:
@@ -83,9 +85,7 @@ class AuditEvent:
 class AuditLogger:
     """Thread-safe structured audit logger with optional JSONL persistence."""
 
-    def __init__(
-        self, log_path: Optional[Path] = None, max_memory_events: int = 1000
-    ) -> None:
+    def __init__(self, log_path: Optional[Path] = None, max_memory_events: int = 1000) -> None:
         self.log_path = Path(log_path) if log_path is not None else None
         self.max_memory_events = max_memory_events
         self._events: List[AuditEvent] = []
@@ -101,8 +101,12 @@ class AuditLogger:
         self._seen_policy_hashes: set[str] = set()
         if self.log_path is not None and self.log_path.exists():
             if not self.verify_file(self.log_path):
-                raise ValueError(f"Audit log '{self.log_path}' failed hash-chain verification on startup.")
-            lines = [ln for ln in self.log_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+                raise ValueError(
+                    f"Audit log '{self.log_path}' failed hash-chain verification on startup."
+                )
+            lines = [
+                ln for ln in self.log_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+            ]
             if lines:
                 for raw in lines:
                     row = json.loads(raw)
@@ -262,7 +266,10 @@ class AuditLogger:
             return list(self._events)
 
     def verify_chain(self) -> bool:
-        """Verify the cryptographic hash chain of in-memory events against GENESIS or eviction anchor."""
+        (
+            """Verify the cryptographic hash chain of in-memory events against GENESIS or """
+            """eviction anchor."""
+        )
         with self._lock:
             if not self._events:
                 return True
@@ -327,7 +334,9 @@ class AuditLogger:
             if lock is not None:
                 lock.release()
 
-    _ALLOWED_OVERRIDE_DECISIONS = frozenset({"approved", "denied", "modified", "overridden", "rejected"})
+    _ALLOWED_OVERRIDE_DECISIONS = frozenset(
+        {"approved", "denied", "modified", "overridden", "rejected"}
+    )
 
     def record_human_override(
         self,
@@ -347,7 +356,10 @@ class AuditLogger:
         norm_decision = (human_decision or "").strip().lower()
         if norm_decision not in self._ALLOWED_OVERRIDE_DECISIONS:
             raise ValueError(
-                f"Invalid human_decision '{human_decision}'; expected one of {sorted(self._ALLOWED_OVERRIDE_DECISIONS)}."
+                (
+                    f"Invalid human_decision '{human_decision}'; expected one of "
+                    f"{sorted(self._ALLOWED_OVERRIDE_DECISIONS)}."
+                )
             )
         return self.record(
             event_type="human_override",
@@ -465,7 +477,9 @@ class AuditLogger:
         with self._lock:
             return {"total_events": self._total_events, "human_overrides": self._total_overrides}
 
-    def approval_fatigue_metrics(self, *, min_approvals: int = 10, min_override_rate: float = 0.05) -> Dict[str, Any]:
+    def approval_fatigue_metrics(
+        self, *, min_approvals: int = 10, min_override_rate: float = 0.05
+    ) -> Dict[str, Any]:
         """Detect potential HITL rubber-stamping / approval fatigue across HITL decisions."""
         with self._lock:
             approvals = self._total_hitl_approvals
@@ -481,7 +495,10 @@ class AuditLogger:
             }
 
     def export_compliance_evidence(self) -> Dict[str, Any]:
-        """Export tamper-evident decision & policy provenance summary (EN 18286 / ISO 42001 / NIST SP 2400)."""
+        (
+            """Export tamper-evident decision & policy provenance summary (EN 18286 / ISO """
+            """42001 / NIST SP 2400)."""
+        )
         with self._lock:
             chain_valid = self.verify_chain() and self.verify_file()
             return {
@@ -493,5 +510,11 @@ class AuditLogger:
                 "model_fallbacks": self._total_fallbacks,
                 "silent_fallbacks": self._total_silent_fallbacks,
                 "policy_hashes": sorted(self._seen_policy_hashes),
-                "standards": ["NIST-SI-RMF-2.0", "NIST-SP-2400-101.ipd", "EN-18286:2026", "ISO/IEC-42001", "EU-CRA-2026"],
+                "standards": [
+                    "NIST-SI-RMF-2.0",
+                    "NIST-SP-2400-101.ipd",
+                    "EN-18286:2026",
+                    "ISO/IEC-42001",
+                    "EU-CRA-2026",
+                ],
             }

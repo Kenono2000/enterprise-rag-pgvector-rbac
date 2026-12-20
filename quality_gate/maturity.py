@@ -106,7 +106,9 @@ class AutonomyMaturityEvaluator:
 
         # Pillar 3: Testing
         signals["unit_tests_exist"] = (root / "tests").is_dir()
-        signals["core_coverage"] = (root / "tests").is_dir() and any((root / "tests").glob("test_*.py"))
+        signals["core_coverage"] = (root / "tests").is_dir() and any(
+            (root / "tests").glob("test_*.py")
+        )
 
         # Pillar 4: Documentation & Instructions
         signals["agents_md_present"] = (root / "AGENTS.md").exists()
@@ -115,14 +117,14 @@ class AutonomyMaturityEvaluator:
         # Pillar 5: Dev Environment & Remote Execution
         devcontainer = root / ".devcontainer"
         dockerfile_text = cls._read_text(root / "Dockerfile")
-        non_root_user = bool(
-            re.search(r"(?im)^\s*USER\s+(?!root\b)\S+", dockerfile_text)
-        )
+        non_root_user = bool(re.search(r"(?im)^\s*USER\s+(?!root\b)\S+", dockerfile_text))
         signals["devcontainer_present"] = devcontainer.is_dir()
         signals["sandbox_isolation"] = devcontainer.is_dir() or non_root_user
 
         # Pillar 6: Code Quality
-        signals["modular_code"] = (root / "agent").is_dir() or (root / "quality_gate").is_dir() or (root / "app").is_dir()
+        signals["modular_code"] = (
+            (root / "agent").is_dir() or (root / "quality_gate").is_dir() or (root / "app").is_dir()
+        )
 
         # Pillar 7: Debugging & Observability
         observability_paths = (
@@ -131,18 +133,20 @@ class AutonomyMaturityEvaluator:
             root / "agent" / "audit.py",
         )
         observability_text = "\n".join(cls._read_text(path) for path in observability_paths).lower()
-        signals["structured_logging"] = bool(observability_text.strip()) or "structlog" in dependency_text
+        signals["structured_logging"] = (
+            bool(observability_text.strip()) or "structlog" in dependency_text
+        )
         signals["distributed_tracing"] = (
-            any(token in observability_text for token in ("traceparent", "trace_id", "opentelemetry"))
+            any(
+                token in observability_text
+                for token in ("traceparent", "trace_id", "opentelemetry")
+            )
             or "opentelemetry" in dependency_text
         )
 
         # Pillar 8: Security & Governance
         signals["secret_scanning"] = (
-            any(
-                (root / name).exists()
-                for name in (".gitleaks.toml", ".secrets.baseline")
-            )
+            any((root / name).exists() for name in (".gitleaks.toml", ".secrets.baseline"))
             or any(
                 tool in precommit_text
                 for tool in ("gitleaks", "detect-secrets", "trufflehog", "quality-gate")
@@ -157,10 +161,11 @@ class AutonomyMaturityEvaluator:
         threat_text = " ".join(cls._read_text(path) for path in threat_candidates)
         threat_text = f"{threat_text} {cls._read_text(root / 'SECURITY.md')}".lower()
         signals["stride_threat_modeling"] = (
-            any(path.exists() for path in threat_candidates)
-            or "stride" in threat_text
+            any(path.exists() for path in threat_candidates) or "stride" in threat_text
         )
-        signals["guardrails_enforced"] = (root / "agent" / "guardrails.py").exists() or (root / "quality_gate" / "guardrails.py").exists()
+        signals["guardrails_enforced"] = (root / "agent" / "guardrails.py").exists() or (
+            root / "quality_gate" / "guardrails.py"
+        ).exists()
         signals["low_security_exposure"] = (
             (root / "SECURITY.md").exists()
             or (root / ".github" / "dependabot.yml").exists()
@@ -246,9 +251,19 @@ class AutonomyMaturityEvaluator:
 
         recommendations: List[str] = []
         if score < 60:
-            recommendations.append("Incorporate inter-task parallelization and sub-minute feedback to advance to Level 4.")
+            recommendations.append(
+                (
+                    "Incorporate inter-task parallelization and sub-minute feedback to "
+                    "advance to Level 4."
+                )
+            )
         if score < 100:
-            recommendations.append("Extend multi-day goal-oriented agents and automatic DAG subtask decomposition for Level 5 frontier.")
+            recommendations.append(
+                (
+                    "Extend multi-day goal-oriented agents and automatic DAG subtask "
+                    "decomposition for Level 5 frontier."
+                )
+            )
 
         return FactoryReadinessReport(
             maturity_level=level,

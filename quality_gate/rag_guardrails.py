@@ -15,23 +15,185 @@ from pydantic import BaseModel, ConfigDict, Field
 from quality_gate.guardrails import TokenCircuitBreaker
 
 COMMON_STOPWORDS: Set[str] = {
-    "a", "about", "above", "after", "again", "against", "all", "am", "an", "and", "any", "are",
-    "aren't", "as", "at", "be", "because", "been", "before", "being", "below", "between", "both",
-    "but", "by", "can", "can't", "cannot", "could", "couldn't", "did", "didn't", "do", "does",
-    "doesn't", "doing", "don't", "down", "during", "each", "few", "for", "from", "further", "had",
-    "hadn't", "has", "hasn't", "have", "haven't", "having", "he", "he'd", "he'll", "he's", "her",
-    "here", "here's", "hers", "herself", "him", "himself", "his", "how", "how's", "i", "i'd",
-    "i'll", "i'm", "i've", "if", "in", "into", "is", "isn't", "it", "it's", "its", "itself",
-    "let's", "me", "more", "most", "mustn't", "my", "myself", "no", "nor", "not", "of", "off",
-    "on", "once", "only", "or", "other", "ought", "our", "ours", "ourselves", "out", "over",
-    "own", "same", "shan't", "she", "she'd", "she'll", "she's", "should", "shouldn't", "so",
-    "some", "such", "than", "that", "that's", "the", "their", "theirs", "them", "themselves",
-    "then", "there", "there's", "these", "they", "they'd", "they'll", "they're", "they've",
-    "this", "those", "through", "to", "too", "under", "until", "up", "very", "was", "wasn't",
-    "we", "we'd", "we'll", "we're", "we've", "were", "weren't", "what", "what's", "when",
-    "when's", "where", "where's", "which", "while", "who", "who's", "whom", "why", "why's",
-    "with", "won't", "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've",
-    "your", "yours", "yourself", "yourselves", "tell", "please", "give", "show",
+    "a",
+    "about",
+    "above",
+    "after",
+    "again",
+    "against",
+    "all",
+    "am",
+    "an",
+    "and",
+    "any",
+    "are",
+    "aren't",
+    "as",
+    "at",
+    "be",
+    "because",
+    "been",
+    "before",
+    "being",
+    "below",
+    "between",
+    "both",
+    "but",
+    "by",
+    "can",
+    "can't",
+    "cannot",
+    "could",
+    "couldn't",
+    "did",
+    "didn't",
+    "do",
+    "does",
+    "doesn't",
+    "doing",
+    "don't",
+    "down",
+    "during",
+    "each",
+    "few",
+    "for",
+    "from",
+    "further",
+    "had",
+    "hadn't",
+    "has",
+    "hasn't",
+    "have",
+    "haven't",
+    "having",
+    "he",
+    "he'd",
+    "he'll",
+    "he's",
+    "her",
+    "here",
+    "here's",
+    "hers",
+    "herself",
+    "him",
+    "himself",
+    "his",
+    "how",
+    "how's",
+    "i",
+    "i'd",
+    "i'll",
+    "i'm",
+    "i've",
+    "if",
+    "in",
+    "into",
+    "is",
+    "isn't",
+    "it",
+    "it's",
+    "its",
+    "itself",
+    "let's",
+    "me",
+    "more",
+    "most",
+    "mustn't",
+    "my",
+    "myself",
+    "no",
+    "nor",
+    "not",
+    "of",
+    "off",
+    "on",
+    "once",
+    "only",
+    "or",
+    "other",
+    "ought",
+    "our",
+    "ours",
+    "ourselves",
+    "out",
+    "over",
+    "own",
+    "same",
+    "shan't",
+    "she",
+    "she'd",
+    "she'll",
+    "she's",
+    "should",
+    "shouldn't",
+    "so",
+    "some",
+    "such",
+    "than",
+    "that",
+    "that's",
+    "the",
+    "their",
+    "theirs",
+    "them",
+    "themselves",
+    "then",
+    "there",
+    "there's",
+    "these",
+    "they",
+    "they'd",
+    "they'll",
+    "they're",
+    "they've",
+    "this",
+    "those",
+    "through",
+    "to",
+    "too",
+    "under",
+    "until",
+    "up",
+    "very",
+    "was",
+    "wasn't",
+    "we",
+    "we'd",
+    "we'll",
+    "we're",
+    "we've",
+    "were",
+    "weren't",
+    "what",
+    "what's",
+    "when",
+    "when's",
+    "where",
+    "where's",
+    "which",
+    "while",
+    "who",
+    "who's",
+    "whom",
+    "why",
+    "why's",
+    "with",
+    "won't",
+    "would",
+    "wouldn't",
+    "you",
+    "you'd",
+    "you'll",
+    "you're",
+    "you've",
+    "your",
+    "yours",
+    "yourself",
+    "yourselves",
+    "tell",
+    "please",
+    "give",
+    "show",
 }
 
 TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9_\-\.]{2,}")
@@ -101,7 +263,8 @@ class GroundingGuardrail:
         system_prefix: Optional[str] = None,
     ) -> dict:
         """
-        Assemble a deterministic prefix-first prompt (`[STATIC SYSTEM + CONTEXT]` -> `[DYNAMIC TURN]`)
+        Assemble a deterministic prefix-first prompt
+        (`[STATIC SYSTEM + CONTEXT]` -> `[DYNAMIC TURN]`)
         with a SHA-256 `prefix_hash` for KV prefix-cache reuse.
         """
         prefix = (system_prefix or cls.DEFAULT_SYSTEM_PROMPT).strip()
@@ -128,7 +291,9 @@ class GroundingGuardrail:
                 "and did not admit unknown information."
             )
 
-        available_titles = {c.get("title", "").strip().lower() for c in context_chunks if c.get("title")}
+        available_titles = {
+            c.get("title", "").strip().lower() for c in context_chunks if c.get("title")
+        }
         if available_titles:
             for doc_title, _chunk_idx in citations:
                 if doc_title.strip().lower() not in available_titles:
@@ -153,7 +318,10 @@ class RAGTriadScore(BaseModel):
         ...,
         ge=0.0,
         le=1.0,
-        description="Signal-to-noise ratio: fraction of query intent supported by retrieved chunks.",
+        description=(
+            "Signal-to-noise ratio: fraction of query intent supported by "
+            "retrieved chunks."
+        ),
     )
     faithfulness: float = Field(
         ...,
@@ -236,7 +404,10 @@ class RAGTriadEvaluator:
         if score < cls.WARNING_THRESHOLD:
             missing = sorted(q_term_set - matched_terms)
             diagnostics.append(
-                f"Low Context Relevance ({score:.2f}): Query concepts missing from retrieved chunks: {missing[:5]}"
+                (
+                    f"Low Context Relevance ({score:.2f}): Query concepts missing from "
+                    f"retrieved chunks: {missing[:5]}"
+                )
             )
         elif score < cls.PASS_THRESHOLD:
             diagnostics.append(f"Moderate Context Relevance ({score:.2f}): Partial query coverage.")
@@ -256,15 +427,24 @@ class RAGTriadEvaluator:
             return 0.0, ["Empty answer generated."]
 
         lower_ans = clean_answer.lower()
-        is_refusal = any(phrase in lower_ans for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES)
+        is_refusal = any(
+            phrase in lower_ans for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES
+        )
 
         if not context_chunks:
             if is_refusal:
-                return 1.0, ["Faithful graceful refusal: model correctly declined to answer ungrounded prompt."]
+                return 1.0, [
+                    (
+                        "Faithful graceful refusal: model correctly declined to answer "
+                        "ungrounded prompt."
+                    )
+                ]
             return 0.0, ["Hallucination risk: model answered without authorized context chunks."]
 
         if is_refusal:
-            return 1.0, ["Model recognized authorized context does not contain sufficient information."]
+            return 1.0, [
+                "Model recognized authorized context does not contain sufficient information."
+            ]
 
         citations = GroundingGuardrail.CITATION_PATTERN.findall(clean_answer)
         valid_pairs = {
@@ -282,7 +462,9 @@ class RAGTriadEvaluator:
 
         if not citations:
             citation_factor = 0.30
-            diagnostics.append("Missing explicit citations in format [Doc: <Title>, Chunk <Index>].")
+            diagnostics.append(
+                "Missing explicit citations in format [Doc: <Title>, Chunk <Index>]."
+            )
         else:
             valid_citations = [
                 (title, idx)
@@ -291,7 +473,12 @@ class RAGTriadEvaluator:
             ]
             citation_factor = (len(valid_citations) / len(citations)) if citations else 0.0
             if len(valid_citations) < len(citations):
-                diagnostics.append("Hallucinated citation (title, chunk_index) pairs detected not present in retrieved context.")
+                diagnostics.append(
+                    (
+                        "Hallucinated citation (title, chunk_index) pairs detected not "
+                        "present in retrieved context."
+                    )
+                )
 
         sentences = extract_sentences(clean_answer)
         if not sentences:
@@ -315,7 +502,9 @@ class RAGTriadEvaluator:
         score = round(min(1.0, max(0.0, raw_score)), 3)
 
         if score < cls.WARNING_THRESHOLD:
-            diagnostics.append(f"High Hallucination Risk ({score:.2f}): Answer contains ungrounded claims.")
+            diagnostics.append(
+                f"High Hallucination Risk ({score:.2f}): Answer contains ungrounded claims."
+            )
         elif score < cls.PASS_THRESHOLD:
             diagnostics.append(f"Moderate Faithfulness ({score:.2f}): Partial context grounding.")
 
@@ -335,7 +524,9 @@ class RAGTriadEvaluator:
             return 0.0, ["Empty answer generated."]
 
         lower_ans = clean_ans.lower()
-        is_refusal = any(phrase in lower_ans for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES)
+        is_refusal = any(
+            phrase in lower_ans for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES
+        )
 
         if is_refusal and (not context_chunks or len(context_chunks) == 0):
             return 1.0, []
@@ -357,7 +548,9 @@ class RAGTriadEvaluator:
         score = round(min(1.0, max(0.0, raw_score)), 3)
 
         if score < cls.WARNING_THRESHOLD:
-            diagnostics.append(f"Low Answer Relevance ({score:.2f}): Answer drifts off-topic from question.")
+            diagnostics.append(
+                f"Low Answer Relevance ({score:.2f}): Answer drifts off-topic from question."
+            )
         elif score < cls.PASS_THRESHOLD:
             diagnostics.append(f"Moderate Answer Relevance ({score:.2f}).")
 
@@ -421,16 +614,26 @@ class RAGTriadEvaluator:
         )
         low_confidence_retrieval = False
         if sim_floor > 0.0 and context_chunks:
-            sims = [float(c["similarity"]) for c in context_chunks if c and c.get("similarity") is not None]
+            sims = [
+                float(c["similarity"])
+                for c in context_chunks
+                if c and c.get("similarity") is not None
+            ]
             if not sims:
                 low_confidence_retrieval = True
                 triad.diagnostics.append(
-                    f"Application-layer confidence gate: chunks missing similarity scores (floor {sim_floor:.3f}, fail-closed)."
+                    (
+                        f"Application-layer confidence gate: chunks missing similarity "
+                        f"scores (floor {sim_floor:.3f}, fail-closed)."
+                    )
                 )
             elif max(sims) < sim_floor:
                 low_confidence_retrieval = True
                 triad.diagnostics.append(
-                    f"Application-layer confidence gate: max chunk similarity {max(sims):.3f} < floor {sim_floor:.3f}."
+                    (
+                        f"Application-layer confidence gate: max chunk similarity "
+                        f"{max(sims):.3f} < floor {sim_floor:.3f}."
+                    )
                 )
 
         if strict_mode and (triad.status == "FAIL" or low_confidence_retrieval):

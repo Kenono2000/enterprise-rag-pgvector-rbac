@@ -32,7 +32,10 @@ class AccessDecision:
 
 @dataclass(frozen=True)
 class AgentIdentity:
-    """Verifiable persistent non-human agent identity with declared authority bounds (IEEE-USA / NIST AASI)."""
+    (
+        """Verifiable persistent non-human agent identity with declared authority bounds """
+        """(IEEE-USA / NIST AASI)."""
+    )
 
     agent_id: str
     version: str
@@ -105,12 +108,8 @@ class RolePolicy:
         """Evaluate whether `user_roles` satisfies `required_roles`."""
         granted = self.sanitize_roles(user_roles)
         norm_tier = (impact_tier or "low").strip().lower() or "low"
-        escalated_approval = bool(
-            require_approval or tainted or norm_tier in ("high", "critical")
-        )
-        required = tuple(
-            r.strip().lower() for r in required_roles if r and r.strip()
-        )
+        escalated_approval = bool(require_approval or tainted or norm_tier in ("high", "critical"))
+        required = tuple(r.strip().lower() for r in required_roles if r and r.strip())
 
         if not required:
             if self.deny_by_default and not granted:
@@ -122,9 +121,7 @@ class RolePolicy:
                     impact_tier=norm_tier,
                     tainted=tainted,
                 )
-            args_digest = (
-                self.hash_args(args_payload) if args_payload is not None else ""
-            )
+            args_digest = self.hash_args(args_payload) if args_payload is not None else ""
             if escalated_approval:
                 return AccessDecision(
                     allowed=False,
@@ -156,9 +153,7 @@ class RolePolicy:
             allowed = any(r in granted_set for r in required)
 
         if allowed:
-            args_digest = (
-                self.hash_args(args_payload) if args_payload is not None else ""
-            )
+            args_digest = self.hash_args(args_payload) if args_payload is not None else ""
             if escalated_approval:
                 return AccessDecision(
                     allowed=False,
@@ -204,7 +199,10 @@ class RolePolicy:
         signing_key: Optional[str] = None,
         consumed_nonces: Optional[set[str]] = None,
     ) -> tuple[bool, str]:
-        """Verify argument-bound HITL approval with fail-closed TTL, HMAC, principal, and nonce replay checks."""
+        (
+            """Verify argument-bound HITL approval with fail-closed TTL, HMAC, principal, """
+            """and nonce replay checks."""
+        )
         if token is None:
             return False, "Missing HITL approval token."
         if not expected_args_sha256 or not token.args_sha256:
@@ -237,7 +235,10 @@ class RolePolicy:
         if principal.lower() in unique_approvers:
             return False, "Self-approval is not permitted: principal_id cannot be an approver."
         if len(unique_approvers) < max(1, required_approvers):
-            return False, f"Insufficient approvers ({len(unique_approvers)} < {max(1, required_approvers)})."
+            return (
+                False,
+                f"Insufficient approvers ({len(unique_approvers)} < {max(1, required_approvers)}).",
+            )
         if consumed_nonces is not None:
             if not token.nonce or not token.nonce.strip():
                 return False, "Missing single-use nonce on HITL approval token."
@@ -259,8 +260,16 @@ class RolePolicy:
         allow_unrestricted_tools: bool = False,
     ) -> tuple[bool, str]:
         """Enforce persistent agent identity, version/owner lineage, and authority bounds."""
-        if identity is None or not identity.agent_id.strip() or not identity.owner.strip() or not identity.version.strip():
-            return False, "Missing verifiable persistent AgentIdentity (agent_id, version, owner required)."
+        if (
+            identity is None
+            or not identity.agent_id.strip()
+            or not identity.owner.strip()
+            or not identity.version.strip()
+        ):
+            return (
+                False,
+                "Missing verifiable persistent AgentIdentity (agent_id, version, owner required).",
+            )
         if not identity.allowed_tools:
             if not allow_unrestricted_tools:
                 return False, f"Agent '{identity.agent_id}' has empty allowed_tools (fail-closed)."

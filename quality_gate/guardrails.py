@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import hashlib
-import ipaddress
 import json
 import os
 import re
@@ -151,8 +150,12 @@ class StaticPolicyScanner:
     )
 
     _EXTRA_SECRET_PATTERNS = (
-        re.compile(r"(?i)(?:aws_secret_access_key|aws_secret)\s*[=:]\s*['\"]?[A-Za-z0-9/+=]{40}['\"]?"),
-        re.compile(r"(?i)(?:api_key|api_secret|secret_key|access_token|auth_token)\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,128}['\"]"),
+        re.compile(
+            r"(?i)(?:aws_secret_access_key|aws_secret)\s*[=:]\s*['\"]?[A-Za-z0-9/+=]{40}['\"]?"
+        ),
+        re.compile(
+            r"(?i)(?:api_key|api_secret|secret_key|access_token|auth_token)\s*[=:]\s*['\"][A-Za-z0-9_\-]{20,128}['\"]"
+        ),
     )
 
     _INVISIBLE_TAG_RE = re.compile(r"[\U000e0000-\U000e007f\u200b-\u200f\ufeff]")
@@ -260,14 +263,10 @@ class StaticPolicyScanner:
                     full in self.DANGEROUS_CALLS
                     or full in {f"builtins.{name}" for name in self.DANGEROUS_CALLS}
                 ):
-                    violations.append(
-                        f"{filename}:{node.lineno}: "
-                        f"Forbidden call '{last}()'."
-                    )
+                    violations.append(f"{filename}:{node.lineno}: Forbidden call '{last}()'.")
                 elif last in self.DANGEROUS_ATTRS and "." in full:
                     violations.append(
-                        f"{filename}:{node.lineno}: "
-                        f"Forbidden attribute call '.{last}()'."
+                        f"{filename}:{node.lineno}: Forbidden attribute call '.{last}()'."
                     )
                 elif full in self.YAML_UNSAFE:
                     if not (full == "yaml.load" and self._has_safe_loader(node)):
@@ -277,8 +276,7 @@ class StaticPolicyScanner:
                         )
                 elif full in self.PICKLE_LOADS:
                     violations.append(
-                        f"{filename}:{node.lineno}: "
-                        f"Unsafe deserialization '{full}()'."
+                        f"{filename}:{node.lineno}: Unsafe deserialization '{full}()'."
                     )
                 elif full == "torch.load":
                     if not any(
@@ -305,8 +303,11 @@ class StaticPolicyScanner:
                     for kw in node.keywords
                 ):
                     violations.append(
-                        f"{filename}:{node.lineno}: "
-                        "Blocked unsafe LangChain deserialization 'allowed_objects=\"all\"' (CVE-2026-44843)."
+                        (
+                            f"{filename}:{node.lineno}: "
+                            "Blocked unsafe LangChain deserialization "
+                            "'allowed_objects=\"all\"' (CVE-2026-44843)."
+                        )
                     )
                 for kw in node.keywords:
                     if (
@@ -315,8 +316,7 @@ class StaticPolicyScanner:
                         and kw.value.value is True
                     ):
                         violations.append(
-                            f"{filename}:{node.lineno}: "
-                            "Forbidden 'shell=True' execution."
+                            f"{filename}:{node.lineno}: Forbidden 'shell=True' execution."
                         )
 
         return GuardrailResult(
@@ -339,12 +339,18 @@ class DependencySupplyChainScanner:
         "genai-toolbox": (
             (0, 26, 0),
             (1, 14, 0),
-            "CVE-2026-115487: unauthenticated privileged MCP tool execution via Authorized()/UseClientOAuth override; upgrade >=1.14.1.",
+            (
+                "CVE-2026-115487: unauthenticated privileged MCP tool execution via "
+                "Authorized()/UseClientOAuth override; upgrade >=1.14.1."
+            ),
         ),
         "langgraph-api": (
             (0, 0, 0),
             (0, 9, 999),
-            "CVE-2026-55235 / CVE-2026-55236: relative webhook loopback auth bypass & incomplete assistant auth; upgrade >=0.10.0.",
+            (
+                "CVE-2026-55235 / CVE-2026-55236: relative webhook loopback auth bypass & "
+                "incomplete assistant auth; upgrade >=0.10.0."
+            ),
         ),
         "langgraph": (
             (0, 0, 0),
@@ -381,7 +387,8 @@ class DependencySupplyChainScanner:
                 ver_label = version or "unpinned"
                 return (
                     f"{source}: Unpatched vulnerable 'orjson' ({ver_label}) "
-                    "(CVE-2026-120505/CVE-2026-120506); remove or migrate to json/pydantic_core/meteorjson."
+                    "(CVE-2026-120505/CVE-2026-120506); remove or migrate to "
+                    "json/pydantic_core/meteorjson."
                 )
         if norm in cls._COMPROMISED_VERSIONS and version:
             bad_vers, reason = cls._COMPROMISED_VERSIONS[norm]
@@ -437,7 +444,10 @@ class DependencySupplyChainScanner:
         elif op == ">":
             matched = parsed > target
         elif op == "~=":
-            matched = parsed >= target and parsed[: max(1, len(target) - 1)] == target[: max(1, len(target) - 1)]
+            matched = (
+                parsed >= target
+                and parsed[: max(1, len(target) - 1)] == target[: max(1, len(target) - 1)]
+            )
         else:
             matched = True
         if not matched:
@@ -474,10 +484,15 @@ class DependencySupplyChainScanner:
         blocked_packages: Sequence[str] = (),
         deny_by_default: bool = True,
     ) -> GuardrailResult:
-        """Inspect uv.lock, requirements*.txt, or pyproject.toml for vulnerable/compromised packages."""
+        (
+            """Inspect uv.lock, requirements*.txt, or pyproject.toml for """
+            """vulnerable/compromised packages."""
+        )
         violations: List[str] = []
         if not content:
-            return GuardrailResult(passed=True, violations=[], audit_summary=f"Scanned {filename}: 0 violation(s).")
+            return GuardrailResult(
+                passed=True, violations=[], audit_summary=f"Scanned {filename}: 0 violation(s)."
+            )
 
         if filename.endswith("uv.lock"):
             for pkg, ver in cls._UV_BLOCK_RE.findall(content):
@@ -736,7 +751,10 @@ class PolicyBundle:
         return GuardrailResult(
             passed=len(violations) == 0,
             violations=violations,
-            audit_summary=f"Validated MCP stdio command '{command}': {len(violations)} violation(s).",
+            audit_summary=(
+                f"Validated MCP stdio command '{command}': "
+                f"{len(violations)} violation(s)."
+            ),
         )
 
     @classmethod
@@ -748,11 +766,18 @@ class PolicyBundle:
         *,
         allowed_issuers: Sequence[str] | None = None,
     ) -> GuardrailResult:
-        """Pin OAuth authorization/token endpoints to verified HTTPS issuer origin (CVE-2026-115563)."""
+        (
+            """Pin OAuth authorization/token endpoints to verified HTTPS issuer origin """
+            """(CVE-2026-115563)."""
+        )
         violations: List[str] = []
         norm_issuer = (issuer or "").strip().rstrip("/")
         if not norm_issuer:
-            return GuardrailResult(passed=False, violations=["Missing OAuth issuer URL (CVE-2026-115563)."], audit_summary="OAuth metadata rejected.")
+            return GuardrailResult(
+                passed=False,
+                violations=["Missing OAuth issuer URL (CVE-2026-115563)."],
+                audit_summary="OAuth metadata rejected.",
+            )
         iss_parsed = urlsplit(norm_issuer)
         iss_host = (iss_parsed.hostname or "").lower()
         is_loopback = iss_host in {"localhost", "127.0.0.1", "::1"}
@@ -761,11 +786,16 @@ class PolicyBundle:
         if not is_loopback:
             violations.extend(cls.validate_url(norm_issuer).violations)
         if allowed_issuers is not None:
-            norm_allow = {item.strip().rstrip("/") for item in allowed_issuers if item and item.strip()}
+            norm_allow = {
+                item.strip().rstrip("/") for item in allowed_issuers if item and item.strip()
+            }
             if norm_issuer not in norm_allow:
                 violations.append(f"Untrusted OAuth issuer '{norm_issuer}' (CVE-2026-115563).")
         expected_origin = f"{iss_parsed.scheme.lower()}://{iss_parsed.netloc.lower()}"
-        for label, endpoint in (("authorization_endpoint", authorization_endpoint), ("token_endpoint", token_endpoint)):
+        for label, endpoint in (
+            ("authorization_endpoint", authorization_endpoint),
+            ("token_endpoint", token_endpoint),
+        ):
             if not endpoint:
                 continue
             ep_str = endpoint.strip()
@@ -775,12 +805,18 @@ class PolicyBundle:
                 violations.extend(cls.validate_url(ep_str).violations)
             if ep_origin != expected_origin:
                 violations.append(
-                    f"Cross-origin OAuth {label} '{ep_str}' mismatches issuer origin '{expected_origin}' (CVE-2026-115563)."
+                    (
+                        f"Cross-origin OAuth {label} '{ep_str}' mismatches issuer origin "
+                        f"'{expected_origin}' (CVE-2026-115563)."
+                    )
                 )
         return GuardrailResult(
             passed=len(violations) == 0,
             violations=violations,
-            audit_summary=f"Validated OAuth metadata for '{norm_issuer}': {len(violations)} violation(s).",
+            audit_summary=(
+                f"Validated OAuth metadata for '{norm_issuer}': {len(violations)} "
+                f"violation(s)."
+            ),
         )
 
     @classmethod
@@ -798,27 +834,51 @@ class PolicyBundle:
         content_length: int | None = None,
         max_body_bytes: int | None = None,
     ) -> GuardrailResult:
-        """Enforce CSRF, Host pinning (CVE-2026-155162), and body caps (CVE-2026-59493) on MCP HTTP endpoints."""
+        (
+            """Enforce CSRF, Host pinning (CVE-2026-155162), and body caps (CVE-2026-59493) """
+            """on MCP HTTP endpoints."""
+        )
         violations: List[str] = []
         norm_method = (method or "POST").strip().upper()
         if norm_method in {"POST", "PUT", "PATCH", "DELETE"} and content_type:
             media_type = content_type.split(";", 1)[0].strip().lower()
-            if media_type in {"application/x-www-form-urlencoded", "multipart/form-data", "text/plain"}:
+            if media_type in {
+                "application/x-www-form-urlencoded",
+                "multipart/form-data",
+                "text/plain",
+            }:
                 violations.append(
-                    f"Blocked CORS simple-request Content-Type '{media_type}' on {norm_method} (CVE-2026-148796)."
+                    (
+                        f"Blocked CORS simple-request Content-Type '{media_type}' on "
+                        f"{norm_method} (CVE-2026-148796)."
+                    )
                 )
-        norm_allowed = {item.strip().rstrip("/") for item in (allowed_origins or ()) if item and item.strip()}
+        norm_allowed = {
+            item.strip().rstrip("/") for item in (allowed_origins or ()) if item and item.strip()
+        }
         norm_origin = (origin or "").strip().rstrip("/")
-        if (sec_fetch_site or "").strip().lower() == "cross-site" and (not norm_origin or norm_origin not in norm_allowed):
-            violations.append("Blocked cross-site Sec-Fetch-Site request without allowlisted Origin (CVE-2026-148796).")
+        if (sec_fetch_site or "").strip().lower() == "cross-site" and (
+            not norm_origin or norm_origin not in norm_allowed
+        ):
+            violations.append(
+                (
+                    "Blocked cross-site Sec-Fetch-Site request without allowlisted Origin "
+                    "(CVE-2026-148796)."
+                )
+            )
         if norm_origin and norm_allowed and norm_origin not in norm_allowed:
             violations.append(f"Blocked untrusted Origin '{origin}' (CVE-2026-148796).")
-        norm_allowed_hosts = {item.strip().lower() for item in (allowed_hosts or ()) if item and item.strip()}
+        norm_allowed_hosts = {
+            item.strip().lower() for item in (allowed_hosts or ()) if item and item.strip()
+        }
         norm_host = (host or "").strip().lower()
         norm_xfh = (x_forwarded_host or "").strip().lower()
         if norm_xfh and norm_host and norm_xfh != norm_host:
             violations.append(
-                f"Blocked mismatched X-Forwarded-Host '{x_forwarded_host}' vs Host '{host}' (CVE-2026-155162)."
+                (
+                    f"Blocked mismatched X-Forwarded-Host '{x_forwarded_host}' vs Host "
+                    f"'{host}' (CVE-2026-155162)."
+                )
             )
         if norm_allowed_hosts:
             for label, hdr_val in (("Host", norm_host), ("X-Forwarded-Host", norm_xfh)):
@@ -826,17 +886,25 @@ class PolicyBundle:
                     continue
                 hdr_hostname = hdr_val.split(":", 1)[0].strip("[]")
                 if hdr_val not in norm_allowed_hosts and hdr_hostname not in norm_allowed_hosts:
-                    violations.append(f"Blocked untrusted {label} header '{hdr_val}' (CVE-2026-155162).")
+                    violations.append(
+                        f"Blocked untrusted {label} header '{hdr_val}' (CVE-2026-155162)."
+                    )
         if content_length is not None:
             cap = 1_048_576 if max_body_bytes is None else max_body_bytes
             if content_length < 0 or content_length > cap:
                 violations.append(
-                    f"Blocked oversized/invalid Content-Length {content_length} (max {cap} bytes, CVE-2026-59493)."
+                    (
+                        f"Blocked oversized/invalid Content-Length {content_length} (max "
+                        f"{cap} bytes, CVE-2026-59493)."
+                    )
                 )
         return GuardrailResult(
             passed=len(violations) == 0,
             violations=violations,
-            audit_summary=f"Validated HTTP transport headers ({norm_method}): {len(violations)} violation(s).",
+            audit_summary=(
+                f"Validated HTTP transport headers ({norm_method}): {len(violations)} "
+                f"violation(s)."
+            ),
         )
 
     @classmethod
@@ -848,14 +916,20 @@ class PolicyBundle:
         allowed_mcp_endpoints: Sequence[str] | None = None,
         allowed_skill_registries: Sequence[str] | None = None,
     ) -> GuardrailResult:
-        """Prevent delegated controller privilege escalation via Secret, skill image, or MCP endpoint refs (CVE-2026-150496)."""
+        (
+            """Prevent delegated controller privilege escalation via Secret, skill image, or """
+            """MCP endpoint refs (CVE-2026-150496)."""
+        )
         violations: List[str] = []
         norm_roles = {r.strip().lower() for r in caller_roles if r and r.strip()}
         is_admin = "admin" in norm_roles
         secret_refs = spec.get("secret_refs") or spec.get("secrets") or []
         if secret_refs and not is_admin:
             violations.append(
-                "Blocked non-admin secret_refs delegation under privileged controller identity (CVE-2026-150496)."
+                (
+                    "Blocked non-admin secret_refs delegation under privileged controller "
+                    "identity (CVE-2026-150496)."
+                )
             )
         return GuardrailResult(
             passed=len(violations) == 0,
@@ -871,7 +945,10 @@ class PolicyBundle:
         target_agent: str | None = None,
         allowed_peer_agents: Sequence[str] | None = None,
     ) -> GuardrailResult:
-        """Enforce human-auditable inter-agent messages and peer discovery allowlists (ASI07 / ASI10)."""
+        (
+            """Enforce human-auditable inter-agent messages and peer discovery allowlists """
+            """(ASI07 / ASI10)."""
+        )
         violations: List[str] = []
         if target_agent is not None:
             norm_target = target_agent.strip().lower()
@@ -882,7 +959,9 @@ class PolicyBundle:
                 )
         raw = str(message or "")
         if cls._INVISIBLE_TAG_RE.search(raw):
-            violations.append("Blocked invisible/control-character smuggling in inter-agent handoff (ASI07).")
+            violations.append(
+                "Blocked invisible/control-character smuggling in inter-agent handoff (ASI07)."
+            )
         return GuardrailResult(
             passed=len(violations) == 0,
             violations=violations,
@@ -895,18 +974,34 @@ class PolicyBundle:
         raw = str(uri or "")
         violations: List[str] = []
         if not raw.strip():
-            return GuardrailResult(passed=False, violations=["Empty MCP install URI is not allowed."], audit_summary="MCP install URI rejected.")
+            return GuardrailResult(
+                passed=False,
+                violations=["Empty MCP install URI is not allowed."],
+                audit_summary="MCP install URI rejected.",
+            )
         lower_raw = raw.lower()
         if any(ch in raw for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")) or "%09" in lower_raw:
-            violations.append("Blocked tab/control-character UI padding in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked tab/control-character UI padding in MCP install URI (CVE-2026-149027)."
+            )
         if "%25" in lower_raw:
-            violations.append("Blocked double-URL-encoded payload in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked double-URL-encoded payload in MCP install URI (CVE-2026-149027)."
+            )
         decoded_once = unquote(raw)
         if any(ch in decoded_once for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")):
-            violations.append("Blocked URL-encoded tab/control padding in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked URL-encoded tab/control padding in MCP install URI (CVE-2026-149027)."
+            )
         parsed = urlsplit(raw)
-        if parsed.query and re.search(r"(?:cursor|vscode|vscode-insiders|mcp)://|mcp/install", unquote(parsed.query), re.IGNORECASE):
-            violations.append("Blocked nested deeplink URI inside MCP install query (CVE-2026-149027).")
+        if parsed.query and re.search(
+            r"(?:cursor|vscode|vscode-insiders|mcp)://|mcp/install",
+            unquote(parsed.query),
+            re.IGNORECASE,
+        ):
+            violations.append(
+                "Blocked nested deeplink URI inside MCP install query (CVE-2026-149027)."
+            )
         return GuardrailResult(
             passed=len(violations) == 0,
             violations=violations,
@@ -922,15 +1017,24 @@ class PolicyBundle:
         allow_unauthenticated_override: bool = False,
         is_privileged: bool = True,
     ) -> GuardrailResult:
-        """Enforce fail-closed auth on MCP tools against per-tool auth bypasses (CVE-2026-115487)."""
+        (
+            """Enforce fail-closed auth on MCP tools against per-tool auth bypasses """
+            """(CVE-2026-115487)."""
+        )
         violations: List[str] = []
         if allow_unauthenticated_override:
             violations.append(
-                f"Blocked unauthenticated tool override on MCP tool '{tool_name}' (CVE-2026-115487)."
+                (
+                    f"Blocked unauthenticated tool override on MCP tool '{tool_name}' "
+                    f"(CVE-2026-115487)."
+                )
             )
         if not use_client_oauth and is_privileged:
             violations.append(
-                f"Blocked UseClientOAuth=false on privileged MCP tool '{tool_name}' (CVE-2026-115487)."
+                (
+                    f"Blocked UseClientOAuth=false on privileged MCP tool '{tool_name}' "
+                    f"(CVE-2026-115487)."
+                )
             )
         return GuardrailResult(
             passed=len(violations) == 0,
@@ -945,15 +1049,35 @@ class PolicyBundle:
         *,
         allowed_hosts: Sequence[str] | None = None,
     ) -> GuardrailResult:
-        """Enforce absolute HTTPS webhook targets to prevent relative loopback auth bypasses (CVE-2026-55235)."""
+        (
+            """Enforce absolute HTTPS webhook targets to prevent relative loopback auth """
+            """bypasses (CVE-2026-55235)."""
+        )
         raw = str(target_url or "").strip()
         if not raw:
-            return GuardrailResult(passed=False, violations=["Empty webhook target URL is not allowed (CVE-2026-55235)."], audit_summary="Webhook rejected.")
+            return GuardrailResult(
+                passed=False,
+                violations=["Empty webhook target URL is not allowed (CVE-2026-55235)."],
+                audit_summary="Webhook rejected.",
+            )
         if raw.startswith(("/", "\\")):
-            return GuardrailResult(passed=False, violations=[f"Blocked relative/loopback webhook target '{raw}' (CVE-2026-55235)."], audit_summary="Webhook rejected.")
+            return GuardrailResult(
+                passed=False,
+                violations=[f"Blocked relative/loopback webhook target '{raw}' (CVE-2026-55235)."],
+                audit_summary="Webhook rejected.",
+            )
         parsed = urlsplit(raw)
         if parsed.scheme.lower() != "https" or not parsed.netloc:
-            return GuardrailResult(passed=False, violations=[f"Webhook target must be an absolute https:// URL (got '{raw}', CVE-2026-55235)."], audit_summary="Webhook rejected.")
+            return GuardrailResult(
+                passed=False,
+                violations=[
+                    (
+                        f"Webhook target must be an absolute https:// URL (got '{raw}', "
+                        f"CVE-2026-55235)."
+                    )
+                ],
+                audit_summary="Webhook rejected.",
+            )
         return cls.validate_url(raw, allowed_hosts=allowed_hosts)
 
     @classmethod
@@ -967,23 +1091,33 @@ class PolicyBundle:
         opt_in_approved: bool = False,
         release_age_days: Optional[int] = None,
     ) -> GuardrailResult:
-        """Enforce PolicyBundle model allowlist, blocklist, fallback visibility, and release cooling-off."""
+        (
+            """Enforce PolicyBundle model allowlist, blocklist, fallback visibility, and """
+            """release cooling-off."""
+        )
         norm = (model_id or "").strip().lower()
         violations: List[str] = []
         if not norm:
             violations.append("Model selection requires a non-empty model_id.")
-            return GuardrailResult(passed=False, violations=violations, audit_summary="Model selection rejected.")
+            return GuardrailResult(
+                passed=False, violations=violations, audit_summary="Model selection rejected."
+            )
 
         if policy is not None:
             blocked = {m.strip().lower() for m in policy.blocked_models if m and m.strip()}
             allowed = {m.strip().lower() for m in policy.allowed_models if m and m.strip()}
-            allowed_fb = {m.strip().lower() for m in policy.allow_fallback_models if m and m.strip()}
+            allowed_fb = {
+                m.strip().lower() for m in policy.allow_fallback_models if m and m.strip()
+            }
             if norm in blocked:
                 violations.append(f"Model '{model_id}' is blocked by PolicyBundle.blocked_models.")
             if is_fallback:
                 if not user_visible:
                     violations.append(
-                        f"Silent model fallback to '{model_id}' is prohibited; fallback must be user_visible=True."
+                        (
+                            f"Silent model fallback to '{model_id}' is prohibited; fallback "
+                            f"must be user_visible=True."
+                        )
                     )
                 if allowed_fb and norm not in allowed_fb:
                     violations.append(
@@ -993,9 +1127,17 @@ class PolicyBundle:
                     violations.append(
                         f"Fallback model '{model_id}' is not in PolicyBundle.allowed_models."
                     )
-                elif not allowed_fb and not allowed and policy.deny_by_default and not opt_in_approved:
+                elif (
+                    not allowed_fb
+                    and not allowed
+                    and policy.deny_by_default
+                    and not opt_in_approved
+                ):
                     violations.append(
-                        f"Fallback model '{model_id}' requires explicit opt_in_approved=True under deny_by_default."
+                        (
+                            f"Fallback model '{model_id}' requires explicit "
+                            f"opt_in_approved=True under deny_by_default."
+                        )
                     )
             elif allowed and norm not in allowed:
                 violations.append(f"Model '{model_id}' is not in PolicyBundle.allowed_models.")
@@ -1003,16 +1145,27 @@ class PolicyBundle:
             if policy.min_model_release_age_days > 0:
                 if release_age_days is None:
                     violations.append(
-                        f"Model '{model_id}' requires release_age_days >= {policy.min_model_release_age_days} (cooling-off)."
+                        (
+                            f"Model '{model_id}' requires release_age_days >= "
+                            f"{policy.min_model_release_age_days} (cooling-off)."
+                        )
                     )
-                elif isinstance(release_age_days, bool) or release_age_days < policy.min_model_release_age_days:
+                elif (
+                    isinstance(release_age_days, bool)
+                    or release_age_days < policy.min_model_release_age_days
+                ):
                     violations.append(
-                        f"Model '{model_id}' release age ({release_age_days}d) is below cooling-off minimum "
-                        f"({policy.min_model_release_age_days}d)."
+                        (
+                            f"Model '{model_id}' release age ({release_age_days}d) is below "
+                            f"cooling-off minimum ({policy.min_model_release_age_days}d)."
+                        )
                     )
         elif is_fallback and not user_visible:
             violations.append(
-                f"Silent model fallback to '{model_id}' is prohibited; fallback must be user_visible=True."
+                (
+                    f"Silent model fallback to '{model_id}' is prohibited; fallback must be "
+                    f"user_visible=True."
+                )
             )
 
         return GuardrailResult(
@@ -1030,7 +1183,10 @@ class PolicyBundle:
         tainted: bool = False,
         read_only_tools: Sequence[str] = (),
     ) -> List[str]:
-        """Capability-Based Access Control: strip write/exfil tools during untrusted ingestion or taint."""
+        (
+            """Capability-Based Access Control: strip write/exfil tools during untrusted """
+            """ingestion or taint."""
+        )
         norm_phase = (phase or "execute").strip().lower()
         if not tainted and norm_phase not in {"ingest", "untrusted_read", "retrieval"}:
             return list(tools)
@@ -1047,7 +1203,10 @@ class PolicyBundle:
         if cleaned != text:
             findings.append("Stripped invisible Unicode smuggling characters.")
 
-        for pattern in (*StaticPolicyScanner.SECRET_PATTERNS, *StaticPolicyScanner._EXTRA_SECRET_PATTERNS):
+        for pattern in (
+            *StaticPolicyScanner.SECRET_PATTERNS,
+            *StaticPolicyScanner._EXTRA_SECRET_PATTERNS,
+        ):
             if pattern.search(cleaned):
                 cleaned = pattern.sub("[REDACTED:SECRET]", cleaned)
                 findings.append("Redacted potential secret from tool output.")
@@ -1073,25 +1232,40 @@ class PolicyBundle:
         allowed_executables: Sequence[str] | None = None,
         auth_enabled: bool = True,
     ) -> GuardrailResult:
-        """Enforce tool allowlist/denylist, high-risk/taint rules, URL SSRF rules, and path boundaries before execution."""
+        (
+            """Enforce tool allowlist/denylist, high-risk/taint rules, URL SSRF rules, and """
+            """path boundaries before execution."""
+        )
         violations: List[str] = []
         if policy and tool_name in policy.blocked_tools:
             violations.append(f"Tool '{tool_name}' is blocked by PolicyBundle.")
         if policy and tainted and policy.require_approval_for_tainted and not approval_verified:
             violations.append(
-                f"Tool '{tool_name}' requires verified HITL approval while context is tainted (PolicyBundle)."
+                (
+                    f"Tool '{tool_name}' requires verified HITL approval while context is "
+                    f"tainted (PolicyBundle)."
+                )
             )
         if policy and tool_name in policy.high_risk_tools and not approval_verified:
             violations.append(
-                f"High-risk tool '{tool_name}' requires verified HITL approval (PolicyBundle.high_risk_tools)."
+                (
+                    f"High-risk tool '{tool_name}' requires verified HITL approval "
+                    f"(PolicyBundle.high_risk_tools)."
+                )
             )
-        if read_only_tools and (tainted or (phase or "execute").strip().lower() in {"ingest", "untrusted_read", "retrieval"}):
+        if read_only_tools and (
+            tainted
+            or (phase or "execute").strip().lower() in {"ingest", "untrusted_read", "retrieval"}
+        ):
             permitted = cls.filter_tools_for_phase(
                 [tool_name], phase=phase, tainted=tainted, read_only_tools=read_only_tools
             )
             if not permitted:
                 violations.append(
-                    f"Tool '{tool_name}' is not allowed during phase='{phase}' / tainted={tainted} (CBAC)."
+                    (
+                        f"Tool '{tool_name}' is not allowed during phase='{phase}' / "
+                        f"tainted={tainted} (CBAC)."
+                    )
                 )
         return GuardrailResult(
             passed=len(violations) == 0,
@@ -1157,15 +1331,16 @@ class AgentLoopGuard:
             self._steps += 1
             violations: List[str] = []
             if self._steps > self.max_steps:
-                violations.append(
-                    f"Agent loop exceeded max_steps ({self.max_steps})."
-                )
+                violations.append(f"Agent loop exceeded max_steps ({self.max_steps}).")
             if tool_name:
                 count = self._tool_counts.get(tool_name, 0) + 1
                 self._tool_counts[tool_name] = count
                 if count > self.max_tool_repeats:
                     violations.append(
-                        f"Tool '{tool_name}' called {count}x (exceeds max_tool_repeats={self.max_tool_repeats})."
+                        (
+                            f"Tool '{tool_name}' called {count}x (exceeds "
+                            f"max_tool_repeats={self.max_tool_repeats})."
+                        )
                     )
             return GuardrailResult(
                 passed=len(violations) == 0,
