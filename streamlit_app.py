@@ -36,9 +36,10 @@ import asyncio
 import json
 import logging
 import os
+import re
 import threading
 import time as _time
-from typing import Optional
+from typing import List, Optional
 
 from dotenv import find_dotenv, load_dotenv
 
@@ -1098,6 +1099,44 @@ def _get_ui_copy(context_key: str) -> dict:
     )
 
 
+# ---------------------------------------------------------------------------
+# Chat-input screening (replaces AST parse on free-form user questions)
+# ---------------------------------------------------------------------------
+# AST parsing is the wrong tool for natural-language chat: `ast.parse` raises a
+# SyntaxError on anything that isn't valid Python, and the previous code filtered
+# those syntax errors out, so a question like "what is going on with my life? exec"
+# passed through untouched. Instead, screen the raw prompt for dangerous dynamic
+# execution keywords / patterns directly.
+_FORBIDDEN_EXEC_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bexec\b"),            # exec (bare keyword or call)
+    re.compile(r"\beval\b"),            # eval (bare keyword or call)
+    re.compile(r"\b__import__\b"),      # __import__ (bare keyword or call)
+    re.compile(r"\bcompile\b"),         # compile (bare keyword or call)
+    re.compile(r"\bos\.system\b"),      # os.system
+    re.compile(r"\bos\.popen\b"),       # os.popen
+    re.compile(r"\bos\.execl\b"),       # os.execl
+    re.compile(r"\bos\.execvp\b"),      # os.execvp
+    re.compile(r"\bsubprocess\."),      # subprocess.*
+    re.compile(r"\bgetattr\b"),         # getattr(..., "exec")
+)
+
+
+def _screen_chat_prompt(text: str) -> List[str]:
+    """Return a list of forbidden dynamic-execution terms found in a chat question.
+
+    This is a keyword/pattern screen over raw user text — not an AST parse — so
+    natural-language questions are checked for dangerous code-execution intent
+    without requiring the input to be valid Python.
+    """
+    if not text:
+        return []
+    hits: List[str] = []
+    for pat in _FORBIDDEN_EXEC_PATTERNS:
+        if pat.search(text):
+            hits.append(pat.pattern)
+    return hits
+
+
 def _render_rag_interface() -> None:
     """Main RAG search UI — only shown when authenticated."""
     roles: list[str] = st.session_state.get("app_roles", [])
@@ -1472,7 +1511,6 @@ def _render_rag_interface() -> None:
             st.error(f"⛔ Token consumption turned OFF: {block_reason}")
             st.stop()
 
-        from agent.guardrails import PolicyEngine
         from agent.quality_control import PromptInjectionSanitizer
 
         injection_hits = PromptInjectionSanitizer.detect(prompt_input)
@@ -1487,12 +1525,12 @@ def _render_rag_interface() -> None:
             st.error("⛔ Question must not be empty.")
             st.stop()
 
-        ast_violations = [
-            v for v in PolicyEngine.verify_ast(prompt_input)
-            if not v.startswith("Syntax error in code:")
-        ]
+        ast_violations = _screen_chat_prompt(prompt_input)
         if ast_violations:
-            st.error(f"⛔ AST security violation: {'; '.join(ast_violations)}")
+            msg = "⛔ Forbidden dynamic execution term in question: " + "; ".join(
+                ast_violations
+            )
+            st.error(msg)
             st.stop()
 
         from app.services.governance_guard import evaluate_rag_response
