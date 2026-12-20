@@ -10,6 +10,6 @@ re-validated before being consumed by RBAC retrieval paths.
 
 from __future__ import annotations
 
-from quality_gate.access_control import UserClaims, claims_from_payload
+from .quality_gate.access_control import UserClaims, claims_from_payload
 
 __all__ = ["UserClaims", "claims_from_payload"]
