@@ -4868,7 +4868,7 @@ name = "quality-gate"
 version = "0.1.0"
 source = { git = "https://github.com/Kenono2000/quality-gate.git", resolved-revision = "da7b8f8580048007a6475bf98827f96a7ffb9f8f" }
 dependencies = [
-    { name = "pydantic", version = ">=2.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "pydantic", specifier = ">=2.0", source = { registry = "https://pypi.org/simple" } },
 ]
 
 [[package]]
