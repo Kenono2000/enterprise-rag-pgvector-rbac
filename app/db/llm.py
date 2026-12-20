@@ -120,9 +120,9 @@ def _get_embedding_model_or_deployment() -> str:
     return "text-embedding-3-small"
 
 
-def _get_chat_model_or_deployment(default_model: str = "gpt-5-mini") -> str:
+def _get_chat_model_or_deployment(default_model: str = "gpt-5.4-mini") -> str:
     if is_azure_backend():
-        return os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-5-mini")
+        return os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-5.4-mini")
     if is_databricks_backend():
         return os.getenv("DATABRICKS_CHAT_ENDPOINT", "databricks-meta-llama-3-1-8b-instruct")
     if is_gcp_backend():
@@ -146,7 +146,7 @@ async def generate_embedding(text: str, dimensions: int = 1536) -> list[float]:
     return [0.01 * (i % 5) for i in range(dimensions)]
 
 
-def get_active_chat_model(default_model: str = "gpt-5-mini") -> str:
+def get_active_chat_model(default_model: str = "gpt-5.4-mini") -> str:
     """Return the resolved chat model or deployment name for the active backend."""
     return _get_chat_model_or_deployment(default_model)
 
@@ -157,7 +157,7 @@ def _supports_sampling_params(model: str) -> bool:
 
 
 def _get_chat_client_and_model(
-    model: str = "gpt-5-mini",
+    model: str = "gpt-5.4-mini",
 ) -> tuple[AsyncOpenAI | AsyncAzureOpenAI | None, str]:
     """Resolve the async client and target model, routing Gemini/OpenAI models."""
     if _is_gemini_model(model):
@@ -178,7 +178,7 @@ def _get_chat_client_and_model(
 
 
 def _get_sync_chat_client_and_model(
-    model: str = "gpt-5-mini",
+    model: str = "gpt-5.4-mini",
 ) -> tuple[OpenAI | AzureOpenAI | None, str]:
     """Resolve the sync client and target model name for streaming responses."""
     if _is_gemini_model(model):
@@ -218,7 +218,7 @@ def _get_sync_chat_client_and_model(
 
 async def chat_completion_with_usage(
     prompt: str,
-    model: str = "gpt-5-mini",
+    model: str = "gpt-5.4-mini",
     temperature: float = 0.0,
 ) -> tuple[str, dict]:
     """Execute a chat completion and return ``(text, usage_metadata)``."""
@@ -248,12 +248,12 @@ async def chat_completion_with_usage(
     }
 
 
-async def chat_completion(prompt: str, model: str = "gpt-5-mini", temperature: float = 0.0) -> str:
+async def chat_completion(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0) -> str:
     text, _ = await chat_completion_with_usage(prompt, model=model, temperature=temperature)
     return text
 
 
-async def chat_completion_stream(prompt: str, model: str = "gpt-5-mini", temperature: float = 0.0):
+async def chat_completion_stream(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0):
     """Async generator yielding LLM response tokens in real-time."""
     client, target_model = _get_chat_client_and_model(model)
     if client:
@@ -278,7 +278,7 @@ async def chat_completion_stream(prompt: str, model: str = "gpt-5-mini", tempera
             yield word + " "
 
 
-def chat_completion_stream_sync(prompt: str, model: str = "gpt-5-mini", temperature: float = 0.0):
+def chat_completion_stream_sync(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0):
     """Synchronous generator yielding LLM response tokens (compatible with st.write_stream)."""
     sync_client, target_model = _get_sync_chat_client_and_model(model)
     if sync_client:
