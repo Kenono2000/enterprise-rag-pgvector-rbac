@@ -55,7 +55,8 @@ def is_gcp_backend() -> bool:
 
 
 def get_openai_client() -> AsyncOpenAI | AsyncAzureOpenAI | None:
-    """Return an AsyncOpenAI or AsyncAzureOpenAI client scoped to the currently running event loop."""
+    """Return an AsyncOpenAI or AsyncAzureOpenAI client scoped to the currently running event loop.
+    """
     if is_azure_backend():
         try:
             loop = asyncio.get_running_loop()
@@ -152,7 +153,8 @@ def get_active_chat_model(default_model: str = "gpt-5.4-mini") -> str:
 
 
 def _supports_sampling_params(model: str) -> bool:
-    """Return False for Anthropic Claude models (API 2026-10-21 rejects temperature/top_p/top_k with HTTP 400)."""
+    """Return False for Anthropic Claude models (API 2026-10-21 rejects temperature/top_p/top_k with
+    HTTP 400)."""
     return "claude" not in (model or "").lower()
 
 
@@ -248,12 +250,20 @@ async def chat_completion_with_usage(
     }
 
 
-async def chat_completion(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0) -> str:
+async def chat_completion(
+    prompt: str,
+    model: str = "gpt-5.4-mini",
+    temperature: float = 0.0
+) -> str:
     text, _ = await chat_completion_with_usage(prompt, model=model, temperature=temperature)
     return text
 
 
-async def chat_completion_stream(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0):
+async def chat_completion_stream(
+    prompt: str,
+    model: str = "gpt-5.4-mini",
+    temperature: float = 0.0
+):
     """Async generator yielding LLM response tokens in real-time."""
     client, target_model = _get_chat_client_and_model(model)
     if client:

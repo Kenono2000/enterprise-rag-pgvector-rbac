@@ -70,7 +70,11 @@ def tool_list_incidents() -> Dict[str, Any]:
     return {"count": len(rows), "incidents": rows}
 
 
-def tool_query_logs(service: str, since_minutes: int = 120, level: Optional[str] = None) -> Dict[str, Any]:
+def tool_query_logs(
+    service: str,
+    since_minutes: int = 120,
+    level: Optional[str] = None
+) -> Dict[str, Any]:
     """Query structured logs for a service within a lookback window."""
     if not service or not str(service).strip():
         raise ValueError("service is required; pass e.g. 'svc-payments'.")
@@ -190,7 +194,9 @@ TOOL_SPECS: Dict[str, Dict[str, Any]] = {
         "handler": tool_list_changes,
     },
     "memory.recall_similar": {
-        "description": "Recall previously solved incidents similar to this one from long-term memory.",
+        "description": (
+            "Recall previously solved incidents similar to this one from long-term memory."
+        ),
         "parameters": {"incident_id": "str, required", "top_k": "int, optional (default 3)"},
         "handler": tool_recall_similar_incidents,
     },

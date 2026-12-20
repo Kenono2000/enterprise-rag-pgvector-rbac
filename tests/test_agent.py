@@ -113,7 +113,9 @@ def test_prefix_caching_and_context_compaction():
     )
     assert len(bundle["prefix_hash"]) == 16
     assert bundle["static_prefix_tokens"] > 10
-    assert bundle["prompt"].startswith("You are a warm, compassionate, and thoughtful AI knowledge advisor.")
+    assert bundle["prompt"].startswith(
+        "You are a warm, compassionate, and thoughtful AI knowledge advisor."
+    )
 
     compacted = compact_agent_context(
         raw_trace="line1\n" * 1000 + "E   AssertionError: expected 200",
@@ -364,7 +366,10 @@ async def test_pro_cross_model_judge_subagent():
     assert judge.name == "cross-model-judge"
 
     safe_verdict = await judge.evaluate_diff(
-        [PatchProposal(file_path="app/utils.py", content="def add(a: int, b: int) -> int:\n    return a + b\n")],
+        [PatchProposal(
+            file_path="app/utils.py",
+            content="def add(a: int, b: int) -> int:\n    return a + b\n"
+        )],
         requirements="Add integer helper",
     )
     assert safe_verdict.verdict == "PASS"
@@ -482,7 +487,8 @@ async def test_production_rollback_judge_healing_and_hitl(tmp_path):
 
 @pytest.mark.asyncio
 async def test_hitl_rejection_resume_flow(tmp_path):
-    """High-risk HITL gate: human rejection resumes from the PostgresSaver checkpoint and finalizes as rejected."""
+    """High-risk HITL gate: human rejection resumes from the PostgresSaver checkpoint and finalizes
+    as rejected."""
     git(tmp_path, "init")
     git(tmp_path, "config", "user.email", "test@example.com")
     git(tmp_path, "config", "user.name", "Test")
@@ -491,7 +497,11 @@ async def test_hitl_rejection_resume_flow(tmp_path):
     git(tmp_path, "commit", "-m", "initial")
 
     payload = {
-        "issue": {"number": 204, "title": "Update auth token rotation", "body": "High-risk auth token rotation proposal"},
+        "issue": {
+            "number": 204,
+            "title": "Update auth token rotation",
+            "body": "High-risk auth token rotation proposal"
+        },
         "repository": {"full_name": "org/repo"},
         "patches": [{"file_path": "app/auth/config.py", "content": "AUTH_TOKEN_TTL = 900\n"}],
     }
@@ -538,7 +548,10 @@ async def test_langgraph_workflow_parallel_verify(tmp_path):
         "patches": [{"file_path": "value.py", "content": "VALUE = 2\n"}],
     }
     workflow = LangGraphSDLCWorkflow(
-        sandbox_root=str(tmp_path), test_command="python -m pytest -q", push=False, parallel_verify=True,
+        sandbox_root=str(tmp_path),
+        test_command="python -m pytest -q",
+        push=False,
+        parallel_verify=True,
     )
     result = await workflow.run(payload)
     assert result["status"] == "completed"
@@ -674,7 +687,8 @@ def test_low_precision_vs_high_precision_framework_routing():
 
 
 def test_apply_patches_search_replace_and_missing_block(tmp_path):
-    """Verify targeted search/replace preserves untouched code, normalizes CRLF, and skips missing blocks."""
+    """Verify targeted search/replace preserves untouched code, normalizes CRLF, and skips missing
+    blocks."""
     from agent.workflow import LangGraphSDLCWorkflow, PatchProposal
 
     target = tmp_path / "sample.py"
@@ -710,7 +724,8 @@ def test_apply_patches_search_replace_and_missing_block(tmp_path):
 
 @pytest.mark.asyncio
 async def test_payload_patch_agent_fences_issues_and_hermes_blocks_poisoned_skills(tmp_path):
-    """Verify ASI01 issue fencing in PayloadPatchAgent and ASI06 poisoned skill filtering in Hermes."""
+    """Verify ASI01 issue fencing in PayloadPatchAgent and ASI06 poisoned skill filtering in Hermes.
+    """
     from unittest.mock import AsyncMock, patch
 
     from agent.workflow import HermesSkillSynthesizer, PayloadPatchAgent

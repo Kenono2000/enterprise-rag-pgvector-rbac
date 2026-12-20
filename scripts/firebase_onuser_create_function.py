@@ -15,7 +15,8 @@ Or with the gcloud CLI:
     --trigger-event-filters="type=google.firebase.auth.user.v1.created" \
     --entry-point assign_roles_on_create \
     --region us-central1 \
-    --set-env-vars ROLE_MAP='{"@acme.com":["engineer"],"cfo@acme.com":["finance_executive","executive"]}'
+    --set-env-vars ROLE_MAP='{"@acme.com":["engineer"],
+        "cfo@acme.com":["finance_executive","executive"]}'
 
 Environment variables
 ---------------------

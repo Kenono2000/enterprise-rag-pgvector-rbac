@@ -47,7 +47,8 @@ def test_get_vector_search_adapter_factory():
 
 @pytest.mark.asyncio
 async def test_all_adapters_enforce_zero_trust_empty_roles():
-    """All adapters must instantly return empty results without downstream execution if user_roles is empty."""
+    """All adapters must instantly return empty results without downstream execution if user_roles
+    is empty."""
     adapters = [
         PgvectorSearchAdapter(),
         AzureSearchAdapter(),
@@ -77,7 +78,10 @@ async def test_pgvector_adapter_delegation():
             "allowed_roles": ["engineer"],
         }
     ]
-    with patch("app.db.adapters.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search:
+    with patch(
+        "app.db.adapters.DatabaseManager.secure_search",
+        new_callable=AsyncMock
+    ) as mock_search:
         mock_search.return_value = mock_rows
         adapter = PgvectorSearchAdapter()
         res = await adapter.search("query", [0.1] * 1536, ["engineer"], limit=1)
@@ -89,7 +93,8 @@ async def test_pgvector_adapter_delegation():
 
 
 def test_badger_lsm_checkpointer_aliases():
-    """Verify BadgerSaver and BadgerLSMCheckpointSaver alias LangGraph crash-resilient checkpointers."""
+    """Verify BadgerSaver and BadgerLSMCheckpointSaver alias LangGraph crash-resilient
+    checkpointers."""
     from agent import BadgerLSMCheckpointSaver as BLSMSaver
     from agent import BadgerSaver as BSaver
     from agent.workflow import (

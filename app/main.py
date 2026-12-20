@@ -90,16 +90,31 @@ _SCAN_SOURCE_EXTENSIONS = {".py", ".ts", ".tsx", ".js", ".jsx"}
 _SCAN_EVENT_PATTERNS = [
     ("observability.record_retrieval", re.compile(r"\.record_retrieval\(", re.IGNORECASE)),
     ("observability.record_generation", re.compile(r"\.record_generation\(", re.IGNORECASE)),
-    ("observability.record_chat_interaction", re.compile(r"\.record_chat_interaction\(", re.IGNORECASE)),
-    ("observability.record_mcp_tool_execution", re.compile(r"\.record_mcp_tool_execution\(", re.IGNORECASE)),
+    (
+        "observability.record_chat_interaction",
+        re.compile(r"\.record_chat_interaction\(", re.IGNORECASE)
+    ),
+    (
+        "observability.record_mcp_tool_execution",
+        re.compile(r"\.record_mcp_tool_execution\(", re.IGNORECASE)
+    ),
     ("observability.record_rag_triad", re.compile(r"\.record_rag_triad\(", re.IGNORECASE)),
-    ("observability.record_retrieval_audit", re.compile(r"\.record_retrieval_audit\(", re.IGNORECASE)),
+    (
+        "observability.record_retrieval_audit",
+        re.compile(r"\.record_retrieval_audit\(", re.IGNORECASE)
+    ),
     ("logger.info", re.compile(r"\blogger\.info\(", re.IGNORECASE)),
     ("logger.warning", re.compile(r"\blogger\.warning\(", re.IGNORECASE)),
     ("logger.debug", re.compile(r"\blogger\.debug\(", re.IGNORECASE)),
     ("logger.error", re.compile(r"\blogger\.error\(", re.IGNORECASE)),
     ("sdlc.event", re.compile(r"\bSDLCEvent\b|\bparse_github_webhook\b", re.IGNORECASE)),
-    ("security.finding", re.compile(r"security\.finding\s*=\s*true|SEC\d{3}|secret_scanner|prompt_injection|ASI\d{2}", re.IGNORECASE)),
+    (
+        "security.finding",
+        re.compile(
+            r"security\.finding\s*=\s*true|SEC\d{3}|secret_scanner|prompt_injection|ASI\d{2}",
+            re.IGNORECASE
+        )
+    ),
     ("mcp.tool.event", re.compile(r"mcp_tool_execution|MCP TOOL EXECUTION", re.IGNORECASE)),
     ("rag.triad.event", re.compile(r"rag_triad_evaluation|RAG TRIAD EVALUATION", re.IGNORECASE)),
     ("audit.event", re.compile(r"rag_access_audit|RAG ACCESS AUDIT", re.IGNORECASE)),
@@ -112,10 +127,25 @@ _SCAN_ERROR_PATTERNS = [
     ("console.error", re.compile(r"\bconsole\.error\(", re.IGNORECASE)),
     ("st.error", re.compile(r"\bst\.error\(", re.IGNORECASE)),
     ("raise.exception", re.compile(r"\braise\s+\w+[\w.]*\(", re.IGNORECASE)),
-    ("tool.error", re.compile(r"\[TOOL ERROR|Tool authorization error|tool.*error|error.*tool", re.IGNORECASE)),
+    (
+        "tool.error",
+        re.compile(r"\[TOOL ERROR|Tool authorization error|tool.*error|error.*tool", re.IGNORECASE)
+    ),
     ("http.error", re.compile(r"\b(40[0-9]|50[0-9])\b", re.IGNORECASE)),
-    ("security.violation", re.compile(r"security\.finding\s*=\s*true|scan_for_secrets|verify_ast|Severity\.BLOCKING|blocking_count", re.IGNORECASE)),
-    ("failed.failure", re.compile(r'status\s*=\s*["\']failed["\']|returncode\s*!=\s*0|returncode\s*==\s*1', re.IGNORECASE)),
+    (
+        "security.violation",
+        re.compile((
+            r"security\.finding\s*=\s*true|scan_for_secrets|verify_ast|Severity\.BLOCKING|blocking_"
+            r"count"
+        ), re.IGNORECASE)
+    ),
+    (
+        "failed.failure",
+        re.compile(
+            r'status\s*=\s*["\']failed["\']|returncode\s*!=\s*0|returncode\s*==\s*1',
+            re.IGNORECASE
+        )
+    ),
     ("except.block", re.compile(r"\bexcept\s", re.IGNORECASE)),
 ]
 
@@ -170,7 +200,12 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
             # Match events
             for category, pattern in _SCAN_EVENT_PATTERNS:
                 if pattern.search(line):
-                    entry = {"file": rel_path, "line": line_no, "category": category, "text": stripped}
+                    entry = {
+                        "file": rel_path,
+                        "line": line_no,
+                        "category": category,
+                        "text": stripped
+                    }
                     all_events.append(entry)
                     logger.info("  %s:%d  [%s]  %s", rel_path, line_no, category, stripped)
                     break
@@ -178,7 +213,12 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
             # Match errors
             for category, pattern in _SCAN_ERROR_PATTERNS:
                 if pattern.search(line):
-                    entry = {"file": rel_path, "line": line_no, "category": category, "text": stripped}
+                    entry = {
+                        "file": rel_path,
+                        "line": line_no,
+                        "category": category,
+                        "text": stripped
+                    }
                     all_errors.append(entry)
                     logger.error("  %s:%d  [%s]  %s", rel_path, line_no, category, stripped)
                     break
@@ -200,7 +240,11 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
     }
 
 
-def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool) -> tuple[str, bool]:
+def _apply_output_governance(
+    question: str,
+    answer_text: str,
+    gate_blocked: bool
+) -> tuple[str, bool]:
     """Apply moderation, PII redaction, and domain disclaimers to a final answer."""
     gov = evaluate_rag_response(
         prompt=question,
@@ -211,7 +255,8 @@ def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool
     )
     if gov.blocked:
         return (
-            gov.blocked_message or "Your request or response was blocked by the active governance policy.",
+            gov.blocked_message
+            or "Your request or response was blocked by the active governance policy.",
             True,
         )
     return gov.sanitized_text, gate_blocked
@@ -233,17 +278,27 @@ class Citation(BaseModel):
 class RAGQueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    question: str = Field(..., min_length=1, max_length=4000, json_schema_extra={"example": "What is my life purpose in God's eyes?"})
+    question: str = Field(
+        ...,
+        min_length=1,
+        max_length=4000,
+        json_schema_extra={"example": "What is my life purpose in God's eyes?"}
+    )
     mode: str = Field(
         default="hybrid",
         validation_alias=AliasChoices("mode", "search_mode"),
-        description="Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')",
+        description=(
+            "Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')"
+        ),
     )
     thinking_budget: Optional[int] = Field(
         default=0,
         ge=0,
         le=128000,
-        description="Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex queries)",
+        description=(
+            "Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex "
+            "queries)"
+        ),
     )
 
     @field_validator("mode")
@@ -271,8 +326,14 @@ class TokenLimitUpdateRequest(BaseModel):
 
     caller_id: str = Field(..., min_length=1, description="Target caller ID, email, or 'global'")
     max_budget_tokens: Optional[int] = Field(default=None, ge=1, description="Managed token limit")
-    enforce_limit: Optional[bool] = Field(default=None, description="Option to turn on/off limit enforcement")
-    is_blocked: Optional[bool] = Field(default=None, description="Option to turn on/off token consumption immediately")
+    enforce_limit: Optional[bool] = Field(
+        default=None,
+        description="Option to turn on/off limit enforcement"
+    )
+    is_blocked: Optional[bool] = Field(
+        default=None,
+        description="Option to turn on/off token consumption immediately"
+    )
 
 
 class TokenResetRequest(BaseModel):
@@ -311,7 +372,10 @@ class DocumentIngestRequest(BaseModel):
     document_id: str = Field(..., min_length=1, description="Unique business document ID")
     title: str = Field(..., min_length=1, description="Human-readable title")
     content: str = Field(..., min_length=1, description="Document body or markdown text")
-    allowed_roles: List[str] = Field(default_factory=lambda: ["engineer"], description="List of authorized roles")
+    allowed_roles: List[str] = Field(
+        default_factory=lambda: ["engineer"],
+        description="List of authorized roles"
+    )
 
 
 class DocumentIngestResponse(BaseModel):
@@ -339,11 +403,24 @@ class DocumentDeleteResponse(BaseModel):
 class MemoryChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: Optional[str] = Field(default=None, description="Existing shared thread ID to continue; omit to create a new thread.")
+    thread_id: Optional[str] = Field(
+        default=None,
+        description="Existing shared thread ID to continue; omit to create a new thread."
+    )
     title: Optional[str] = Field(default=None, description="Title for a new thread.")
-    message: str = Field(..., min_length=1, description="Chat message to append to the shared thread.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read a new thread (defaults to caller roles).")
-    role: str = Field(default="user", description="The role of the sender (e.g., 'user', 'assistant').")
+    message: str = Field(
+        ...,
+        min_length=1,
+        description="Chat message to append to the shared thread."
+    )
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read a new thread (defaults to caller roles)."
+    )
+    role: str = Field(
+        default="user",
+        description="The role of the sender (e.g., 'user', 'assistant')."
+    )
 
     @field_validator("thread_id")
     @classmethod
@@ -368,23 +445,42 @@ class MemoryFactRequest(BaseModel):
 
     key: str = Field(..., min_length=1, description="Stable fact key.")
     value: str = Field(..., min_length=1, description="Fact text/value to remember.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read this fact (defaults to caller roles).")
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read this fact (defaults to caller roles)."
+    )
     source: str = Field(default="agent", description="Provenance label.")
 
 
 class MemoryCleanupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    older_than_days: int = Field(default=30, ge=1, le=3650, description="Delete shared chat messages older than this many days.")
+    older_than_days: int = Field(
+        default=30,
+        ge=1,
+        le=3650,
+        description="Delete shared chat messages older than this many days."
+    )
 
 
 class MemorySummaryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: str = Field(..., min_length=1, description="Thread whose conversation is being summarized.")
+    thread_id: str = Field(
+        ...,
+        min_length=1,
+        description="Thread whose conversation is being summarized."
+    )
     summary: str = Field(..., min_length=1, description="Rolling summary text.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read the summary (defaults to caller roles).")
-    message_count: Optional[int] = Field(default=None, ge=1, description="Number of raw messages the summary covers.")
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read the summary (defaults to caller roles)."
+    )
+    message_count: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description="Number of raw messages the summary covers."
+    )
 
     @field_validator("thread_id")
     @classmethod
@@ -508,7 +604,8 @@ async def trace_http_requests(request: Request, call_next):
                     request.url.path,
                     response.status_code,
                 )
-            # Mirror RFC 2026/Streamable HTTP transport headers when present for zero-DPI gateway routing
+            # Mirror RFC 2026/Streamable HTTP transport headers when present for zero-DPI gateway
+            # routing
             mcp_method = request.headers.get("Mcp-Method")
             mcp_name = request.headers.get("Mcp-Name")
             if mcp_method:
@@ -645,7 +742,10 @@ async def query_rag(request: RAGQueryRequest, response: Response):
         )
 
     req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
-    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(caller_key, req_tokens)
+    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(
+        caller_key,
+        req_tokens
+    )
     if not allowed_tokens:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -654,18 +754,31 @@ async def query_rag(request: RAGQueryRequest, response: Response):
 
     # In-database managed token limit & kill switch check
     try:
-        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(caller_key, req_tokens)
+        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(
+            caller_key,
+            req_tokens
+        )
         if not db_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=db_err or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                detail=db_err or (
+                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned "
+                    "off."
+                ),
             )
     except HTTPException:
         raise
     except Exception as exc:
         logger.debug("Database token limit check bypassed (deferred/pool offline): %s", exc)
 
-    logger.info("RAG query: user=%s roles=%s mode=%s thinking_budget=%d query=%r", caller_key, user.roles, request.mode, request.thinking_budget, request.question[:60])
+    logger.info(
+        "RAG query: user=%s roles=%s mode=%s thinking_budget=%d query=%r",
+        caller_key,
+        user.roles,
+        request.mode,
+        request.thinking_budget,
+        request.question[:60]
+    )
 
     t_start = time.perf_counter()
     query_vector = await generate_embedding(request.question)
@@ -698,7 +811,10 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
     if thinking_budget > 0:
         # Scale context budget linearly with thinking budget, capped at 32K tokens
-        context_max_tokens = min(32000, ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4)
+        context_max_tokens = min(
+            32000,
+            ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4
+        )
 
     if not rows:
         return RAGResponse(
@@ -745,7 +861,11 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
-    answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+    answer_text, gate_blocked = _apply_output_governance(
+        request.question,
+        answer_text,
+        gate_blocked
+    )
     p_tokens = len(prompt.split())
     c_tokens = len(answer_text.split())
     tracer.record_rag_triad(
@@ -874,7 +994,10 @@ async def query_rag_stream(request: RAGQueryRequest):
         )
 
     req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
-    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(caller_key, req_tokens)
+    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(
+        caller_key,
+        req_tokens
+    )
     if not allowed_tokens:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -882,11 +1005,17 @@ async def query_rag_stream(request: RAGQueryRequest):
         )
 
     try:
-        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(caller_key, req_tokens)
+        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(
+            caller_key,
+            req_tokens
+        )
         if not db_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=db_err or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                detail=db_err or (
+                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned "
+                    "off."
+                ),
             )
     except HTTPException:
         raise
@@ -922,11 +1051,23 @@ async def query_rag_stream(request: RAGQueryRequest):
     thinking_budget = int(request.thinking_budget or 0)
     context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
     if thinking_budget > 0:
-        context_max_tokens = min(32000, ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4)
+        context_max_tokens = min(
+            32000,
+            ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4
+        )
 
     async def event_generator():
         if not rows:
-            yield f"data: {json.dumps({'event': 'refusal', 'answer': 'No authorized documentation found for your verified role claims.', 'citations': []})}\n\n"
+            refusal_payload = json.dumps(
+                {
+                    "event": "refusal",
+                    "answer": (
+                        "No authorized documentation found for your verified role claims."
+                    ),
+                    "citations": [],
+                }
+            )
+            yield f"data: {refusal_payload}\n\n"
             yield f"data: {json.dumps({'event': 'done', 'confidence_score': 0.0})}\n\n"
             return
 
@@ -969,9 +1110,21 @@ async def query_rag_stream(request: RAGQueryRequest):
             answer=sanitized_stream_answer,
             context_chunks=rows,
         )
-        answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+        answer_text, gate_blocked = _apply_output_governance(
+            request.question,
+            answer_text,
+            gate_blocked
+        )
         if gate_blocked:
-            yield f"data: {json.dumps({'event': 'guardrail', 'blocked': True, 'safe_answer': answer_text, 'triad_status': triad_score.status})}\n\n"
+            guardrail_payload = json.dumps(
+                {
+                    "event": "guardrail",
+                    "blocked": True,
+                    "safe_answer": answer_text,
+                    "triad_status": triad_score.status,
+                }
+            )
+            yield f"data: {guardrail_payload}\n\n"
         c_tokens = len(answer_text.split())
         tracer.record_rag_triad(
             question=request.question,
@@ -1067,7 +1220,11 @@ async def query_rag_stream(request: RAGQueryRequest):
 # Document Ingestion & Catalog Endpoints
 # ---------------------------------------------------------------------------
 
-@secured_router.get("/api/v1/documents", response_model=List[DocumentMetadataResponse], tags=["Documents"])
+@secured_router.get(
+    "/api/v1/documents",
+    response_model=List[DocumentMetadataResponse],
+    tags=["Documents"]
+)
 async def list_documents(limit: int = 50, offset: int = 0):
     """
     List documents pre-filtered by caller's verified roles using PostgreSQL GIN index.
@@ -1077,7 +1234,11 @@ async def list_documents(limit: int = 50, offset: int = 0):
     if not user.roles:
         return []
     try:
-        docs = await DatabaseManager.list_documents(user_roles=user.roles, limit=limit, offset=offset)
+        docs = await DatabaseManager.list_documents(
+            user_roles=user.roles,
+            limit=limit,
+            offset=offset
+        )
         return [
             DocumentMetadataResponse(
                 id=d["id"],
@@ -1092,7 +1253,10 @@ async def list_documents(limit: int = 50, offset: int = 0):
         ]
     except Exception as exc:
         logger.error("Failed to list documents: %s", exc)
-        raise HTTPException(status_code=500, detail="Database error retrieving document catalog.") from exc
+        raise HTTPException(
+            status_code=500,
+            detail="Database error retrieving document catalog."
+        ) from exc
 
 
 @secured_router.post("/api/v1/documents", response_model=DocumentIngestResponse, tags=["Documents"])
@@ -1105,7 +1269,10 @@ async def ingest_document(doc: DocumentIngestRequest):
     if not ("admin" in user.roles or any(r in user.roles for r in doc.allowed_roles)):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: caller lacks necessary role clearance to ingest document with requested allowed_roles.",
+            detail=(
+                "Forbidden: caller lacks necessary role clearance to ingest document with "
+                "requested allowed_roles."
+            ),
         )
 
     from agent.quality_control import IngestionSecurityScanner
@@ -1143,7 +1310,10 @@ async def ingest_document(doc: DocumentIngestRequest):
 
     from libs.utilities import split_chunks
 
-    raw_docs = [LCDocument(page_content=scan_res.sanitized_content, metadata={"document_id": doc.document_id, "title": doc.title})]
+    raw_docs = [LCDocument(
+        page_content=scan_res.sanitized_content,
+        metadata={"document_id": doc.document_id, "title": doc.title}
+    )]
     chunks = split_chunks(raw_docs, chunk_size=800, chunk_overlap=100)
 
     chunk_dicts = []
@@ -1178,7 +1348,11 @@ async def ingest_document(doc: DocumentIngestRequest):
     )
 
 
-@secured_router.delete("/api/v1/documents/{document_id}", response_model=DocumentDeleteResponse, tags=["Documents"])
+@secured_router.delete(
+    "/api/v1/documents/{document_id}",
+    response_model=DocumentDeleteResponse,
+    tags=["Documents"]
+)
 async def delete_document(document_id: str):
     """
     Delete a document and cascade deletion to all associated document chunks.
@@ -1209,7 +1383,11 @@ async def delete_document(document_id: str):
 # Token Consumption & Managed Limits Endpoints
 # ---------------------------------------------------------------------------
 
-@secured_router.get("/api/v1/tokens/usage", response_model=List[TokenManagedLimitResponse], tags=["Token Budget"])
+@secured_router.get(
+    "/api/v1/tokens/usage",
+    response_model=List[TokenManagedLimitResponse],
+    tags=["Token Budget"]
+)
 async def get_token_usage(caller_id: Optional[str] = None):
     """
     Retrieve token consumption and managed limits for the authenticated caller.
@@ -1278,10 +1456,18 @@ async def configure_token_limit(request: TokenLimitUpdateRequest):
     or toggle emergency shutoff (`is_blocked`) to turn off token consumption.
     """
     user = current_user_ctx.get()
-    if "admin" not in user.roles and "engineer" not in user.roles and request.caller_id not in (user.email, user.sub, "anonymous", "legacy-header-user"):
+    if "admin" not in user.roles and "engineer" not in user.roles and request.caller_id not in (
+        user.email,
+        user.sub,
+        "anonymous",
+        "legacy-header-user"
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Forbidden: Admin or Engineer role required to modify global or other caller token limits.",
+            detail=(
+                "Forbidden: Admin or Engineer role required to modify global or other caller token "
+                "limits."
+            ),
         )
 
     if request.max_budget_tokens is not None:
@@ -1304,7 +1490,9 @@ async def configure_token_limit(request: TokenLimitUpdateRequest):
         return {
             "status": "success",
             "caller_id": request.caller_id,
-            "max_budget_tokens": request.max_budget_tokens or api_token_breaker.max_tokens_per_issue,
+            "max_budget_tokens": (
+                request.max_budget_tokens or api_token_breaker.max_tokens_per_issue
+            ),
             "enforce_limit": request.enforce_limit if request.enforce_limit is not None else True,
             "is_blocked": request.is_blocked if request.is_blocked is not None else False,
             "storage": "memory_fallback",
@@ -1367,7 +1555,9 @@ async def memory_chat(request: MemoryChatRequest):
     visibility is governed by allowed_roles (defaults to the caller's roles).
     """
     user = current_user_ctx.get()
-    thread_roles = sanitize_roles_for_query(request.allowed_roles) if request.allowed_roles else list(user.roles)
+    thread_roles = sanitize_roles_for_query(
+        request.allowed_roles
+    ) if request.allowed_roles else list(user.roles)
     if not thread_roles:
         # Fail closed: a thread with no authorized roles is not shareable.
         thread_roles = ["engineer"]
@@ -1433,7 +1623,13 @@ async def memory_recall(request: MemoryRecallRequest):
         return recall
     except Exception as exc:
         logger.warning("Shared memory recall deferred: %s", exc)
-        return {"query": request.query, "memories": [], "chat_messages": [], "total": 0, "error": str(exc)}
+        return {
+            "query": request.query,
+            "memories": [],
+            "chat_messages": [],
+            "total": 0,
+            "error": str(exc)
+        }
 
 
 @secured_router.post("/api/v1/memory/fact", tags=["Shared Memory"])
@@ -1448,7 +1644,9 @@ async def memory_store_fact(request: MemoryFactRequest):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Admin or Engineer role required to store agent memory facts.",
         )
-    fact_roles = sanitize_roles_for_query(request.allowed_roles) if request.allowed_roles else list(user.roles)
+    fact_roles = sanitize_roles_for_query(
+        request.allowed_roles
+    ) if request.allowed_roles else list(user.roles)
     if not fact_roles:
         fact_roles = ["engineer"]
     try:
@@ -1588,11 +1786,17 @@ async def incident_investigate_endpoint(request: IncidentInvestigateRequest):
 
     allowed = {"engineer", "admin"}
     if not any(r in allowed for r in user.roles):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident investigation")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient role for incident investigation"
+        )
     try:
         fired_at = datetime.fromisoformat(request.alert_fired_at.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Invalid alert_fired_at: {exc}") from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid alert_fired_at: {exc}"
+        ) from exc
 
     severity_map = {
         "critical": IncidentSeverity.P1,
@@ -1623,7 +1827,10 @@ async def incident_webhook_endpoint(request: Request):
 
     allowed = {"engineer", "admin"}
     if not any(r in allowed for r in user.roles):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident webhook")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient role for incident webhook"
+        )
     body = await request.body()
     try:
         payload = json.loads(body.decode("utf-8"))
@@ -1638,7 +1845,10 @@ async def incident_webhook_endpoint(request: Request):
         body=body, signature=signature, secret=secret, payload=payload
     )
     if result.get("status") == "rejected":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=result.get("reason", "Invalid signature"))
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=result.get("reason", "Invalid signature")
+        )
     return result
 
 
@@ -1652,7 +1862,10 @@ async def incident_eval_endpoint(request: IncidentEvalRequest):
 
     allowed = {"engineer", "compliance_auditor", "admin", "executive"}
     if not any(r in allowed for r in user.roles):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient role for incident eval")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient role for incident eval"
+        )
     evaluator = ReplayEvaluator(runs=request.runs_per_case)
     scoreboard = await evaluator.run_suite()
     return asdict(scoreboard) if is_dataclass(scoreboard) else vars(scoreboard)

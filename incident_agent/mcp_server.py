@@ -106,7 +106,11 @@ def _check_acl(tool_name: str, roles: List[str]) -> Optional[str]:
     )
 
 
-async def _guarded_dispatch(tool_name: str, request: _BaseRequest, arguments: Dict[str, Any]) -> str:
+async def _guarded_dispatch(
+    tool_name: str,
+    request: _BaseRequest,
+    arguments: Dict[str, Any]
+) -> str:
     """Rate limit -> token budget -> RBAC -> dispatch, mirroring the SDLC gateway."""
     import json
     import time

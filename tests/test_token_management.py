@@ -23,7 +23,11 @@ client = TestClient(app)
 
 def test_circuit_breaker_enforce_limit_toggle():
     """Verify option to turn off limit enforcement (enforce_limit=False)."""
-    breaker = TokenCircuitBreaker(max_tokens_per_request=500, max_tokens_per_issue=200, enforce_limit=True)
+    breaker = TokenCircuitBreaker(
+        max_tokens_per_request=500,
+        max_tokens_per_issue=200,
+        enforce_limit=True
+    )
     caller = "test-user-1"
 
     # Consumes 150 tokens - within limit
@@ -91,8 +95,19 @@ async def test_db_record_token_consumption():
 
     # Mock fetchrow for ledger insert and limit upsert
     mock_conn.fetchrow.side_effect = [
-        {"id": "a0000000-0000-0000-0000-000000000001", "caller_id": "eng@corp.com", "total_tokens": 120, "created_at": "2026-10-30T12:00:00Z"},
-        {"caller_id": "eng@corp.com", "max_budget_tokens": 50000, "current_tokens": 120, "enforce_limit": True, "is_blocked": False},
+        {
+            "id": "a0000000-0000-0000-0000-000000000001",
+            "caller_id": "eng@corp.com",
+            "total_tokens": 120,
+            "created_at": "2026-10-30T12:00:00Z"
+        },
+        {
+            "caller_id": "eng@corp.com",
+            "max_budget_tokens": 50000,
+            "current_tokens": 120,
+            "enforce_limit": True,
+            "is_blocked": False
+        },
     ]
 
     mock_acquire = AsyncMock()
@@ -134,7 +149,10 @@ async def test_db_check_token_limit_allowed_and_blocked():
     mock_pool.acquire.return_value = mock_acquire
 
     with patch.object(DatabaseManager, "get_pool", return_value=mock_pool):
-        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit("user1@corp.com", 500)
+        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit(
+            "user1@corp.com",
+            500
+        )
         assert allowed is True
         assert cur == 4000
         assert max_b == 10000
@@ -148,7 +166,10 @@ async def test_db_check_token_limit_allowed_and_blocked():
             "enforce_limit": True,
             "is_blocked": False,
         }
-        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit("user1@corp.com", 300)
+        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit(
+            "user1@corp.com",
+            300
+        )
         assert allowed is False
         assert "Token managed limit reached" in err
 
@@ -160,7 +181,10 @@ async def test_db_check_token_limit_allowed_and_blocked():
             "enforce_limit": False,
             "is_blocked": False,
         }
-        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit("user1@corp.com", 300)
+        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit(
+            "user1@corp.com",
+            300
+        )
         assert allowed is True
         assert enforce is False
         assert err is None
@@ -173,7 +197,10 @@ async def test_db_check_token_limit_allowed_and_blocked():
             "enforce_limit": True,
             "is_blocked": True,
         }
-        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit("user1@corp.com", 50)
+        allowed, cur, max_b, enforce, err = await DatabaseManager.check_token_limit(
+            "user1@corp.com",
+            50
+        )
         assert allowed is False
         assert "Token consumption turned off" in err
 
@@ -185,8 +212,20 @@ async def test_db_set_managed_limit_and_reset():
     mock_conn = AsyncMock()
 
     mock_conn.fetchrow.side_effect = [
-        {"caller_id": "user1@corp.com", "max_budget_tokens": 50000, "current_tokens": 1000, "enforce_limit": True, "is_blocked": False},
-        {"caller_id": "user1@corp.com", "max_budget_tokens": 75000, "current_tokens": 1000, "enforce_limit": False, "is_blocked": False},
+        {
+            "caller_id": "user1@corp.com",
+            "max_budget_tokens": 50000,
+            "current_tokens": 1000,
+            "enforce_limit": True,
+            "is_blocked": False
+        },
+        {
+            "caller_id": "user1@corp.com",
+            "max_budget_tokens": 75000,
+            "current_tokens": 1000,
+            "enforce_limit": False,
+            "is_blocked": False
+        },
     ]
     mock_conn.execute.return_value = "UPDATE 1"
 
@@ -222,7 +261,11 @@ def test_api_token_usage_endpoint(monkeypatch):
         get_current_user,
         lambda: UserIdentity(sub="dev-user", roles=["engineer"]),
     )
-    with patch.object(DatabaseManager, "get_token_managed_limits", new_callable=AsyncMock) as mock_limits:
+    with patch.object(
+        DatabaseManager,
+        "get_token_managed_limits",
+        new_callable=AsyncMock
+    ) as mock_limits:
         mock_limits.return_value = [
             {
                 "caller_id": "dev-user",
@@ -233,7 +276,10 @@ def test_api_token_usage_endpoint(monkeypatch):
                 "tier": "enterprise",
             }
         ]
-        resp = client.get("/api/v1/tokens/usage?caller_id=dev-user", headers={"X-User-Roles": '["engineer"]'})
+        resp = client.get(
+            "/api/v1/tokens/usage?caller_id=dev-user",
+            headers={"X-User-Roles": '["engineer"]'}
+        )
         assert resp.status_code == 200
         data = resp.json()
         assert len(data) == 1
@@ -253,7 +299,11 @@ def test_api_token_limit_configure_and_turn_off(monkeypatch):
         get_current_user,
         lambda: UserIdentity(sub="test-user", roles=["admin"]),
     )
-    with patch.object(DatabaseManager, "set_token_managed_limit", new_callable=AsyncMock) as mock_set:
+    with patch.object(
+        DatabaseManager,
+        "set_token_managed_limit",
+        new_callable=AsyncMock
+    ) as mock_set:
         mock_set.return_value = {
             "caller_id": "dev-user",
             "max_budget_tokens": 30000,
@@ -263,7 +313,12 @@ def test_api_token_limit_configure_and_turn_off(monkeypatch):
         }
         resp = client.post(
             "/api/v1/tokens/limit",
-            json={"caller_id": "dev-user", "max_budget_tokens": 30000, "enforce_limit": False, "is_blocked": True},
+            json={
+                "caller_id": "dev-user",
+                "max_budget_tokens": 30000,
+                "enforce_limit": False,
+                "is_blocked": True
+            },
             headers={"X-User-Roles": '["admin"]'},
         )
         assert resp.status_code == 200
@@ -297,7 +352,8 @@ def test_query_blocked_when_token_consumption_turned_off(monkeypatch):
             50000,
             50000,
             True,
-            "Token managed limit reached: 50000 exceeds managed limit of 50000. Token consumption turned off.",
+            "Token managed limit reached: 50000 exceeds managed limit of 50000. Token consumption "
+            "turned off.",
         )
         resp = client.post(
             "/api/v1/query",

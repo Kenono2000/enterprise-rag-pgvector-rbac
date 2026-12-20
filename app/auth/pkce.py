@@ -154,7 +154,11 @@ def decode_pkce_state(state: str, max_age_seconds: int = 300) -> Optional[str]:
         return None
 
     b64_data, sig = state.rsplit(".", 1)
-    expected_sig = hmac.new(_get_hmac_secret(), b64_data.encode("ascii"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(
+        _get_hmac_secret(),
+        b64_data.encode("ascii"),
+        hashlib.sha256
+    ).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return None
 
@@ -208,7 +212,11 @@ def decode_session_cookie(cookie_str: str) -> Optional[dict]:
         return None
 
     b64_data, sig = cookie_str.rsplit(".", 1)
-    expected_sig = hmac.new(_get_hmac_secret(), b64_data.encode("ascii"), hashlib.sha256).hexdigest()
+    expected_sig = hmac.new(
+        _get_hmac_secret(),
+        b64_data.encode("ascii"),
+        hashlib.sha256
+    ).hexdigest()
     if not hmac.compare_digest(sig, expected_sig):
         return None
 

@@ -25,7 +25,10 @@ def _chunk(title: str, content: str, chunk_index: int = 0, similarity: float = 0
 
 def test_context_text_uses_citation_format():
     """Assembled context must use the canonical `[Doc: <Title>, Chunk <N>]` citation format."""
-    result = ContextAssembler.assemble([_chunk("Policy", "Strict RBAC applies.")], "What is the policy?")
+    result = ContextAssembler.assemble(
+        [_chunk("Policy", "Strict RBAC applies.")],
+        "What is the policy?"
+    )
 
     assert isinstance(result, ContextAssemblyResult)
     assert "[Doc: Policy, Chunk 0]:\nStrict RBAC applies." in result.context_text
@@ -58,7 +61,8 @@ def test_assemble_empty_context_has_no_citations_required():
 
 
 def test_assemble_over_budget_compacts_to_highest_similarity():
-    """Over-budget authorized context must be deterministically compacted to the highest-ranked chunks."""
+    """Over-budget authorized context must be deterministically compacted to the highest-ranked
+    chunks."""
     chunks = [
         _chunk("Doc B", "AAAAAAAAAA", chunk_index=0, similarity=0.50),
         _chunk("Doc A", "AAAAAAAAAA", chunk_index=0, similarity=0.90),
@@ -75,12 +79,18 @@ def test_assemble_over_budget_compacts_to_highest_similarity():
 
 
 def test_assemble_prefix_hash_and_static_prefix_tokens_present():
-    """The assembled prompt must expose a deterministic SHA-256 prefix hash and static-prefix token count."""
-    result = ContextAssembler.assemble([_chunk("Policy", "Strict RBAC applies.")], "What is the policy?")
+    """The assembled prompt must expose a deterministic SHA-256 prefix hash and static-prefix token
+    count."""
+    result = ContextAssembler.assemble(
+        [_chunk("Policy", "Strict RBAC applies.")],
+        "What is the policy?"
+    )
 
     assert len(result.prefix_hash) == 16
     assert result.static_prefix_tokens > 0
-    assert result.prompt.startswith("You are a warm, compassionate, and thoughtful AI knowledge advisor.")
+    assert result.prompt.startswith(
+        "You are a warm, compassionate, and thoughtful AI knowledge advisor."
+    )
     assert "Strict RBAC applies." in result.prompt
 
 

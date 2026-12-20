@@ -33,9 +33,15 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     )
     subparsers = parser.add_subparsers(dest="command")
 
-    subparsers.add_parser("status", help="Display CrewAI roles, LangGraph topology, and Hermes skills")
+    subparsers.add_parser(
+        "status",
+        help="Display CrewAI roles, LangGraph topology, and Hermes skills"
+    )
 
-    recall_p = subparsers.add_parser("recall", help="Recall matching Hermes Agent SKILL.md playbooks")
+    recall_p = subparsers.add_parser(
+        "recall",
+        help="Recall matching Hermes Agent SKILL.md playbooks"
+    )
     recall_p.add_argument("query", nargs="+", help="Search query keywords")
     recall_p.add_argument("--max-skills", type=int, default=3, help="Maximum skills to recall")
 
@@ -43,11 +49,17 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     crew_p.add_argument("title", help="Issue or task title")
     crew_p.add_argument("description", nargs="?", default="", help="Optional issue description")
 
-    synth_p = subparsers.add_parser("synthesize", help="Preview Hermes SKILL.md & ShareGPT RL synthesis")
+    synth_p = subparsers.add_parser(
+        "synthesize",
+        help="Preview Hermes SKILL.md & ShareGPT RL synthesis"
+    )
     synth_p.add_argument("title", help="Issue or task title")
     synth_p.add_argument("--persist", action="store_true", help="Write SKILL.md to .agent/skills/")
 
-    chk_p = subparsers.add_parser("checkpoints", help="Inspect chronological checkpoint history for a thread")
+    chk_p = subparsers.add_parser(
+        "checkpoints",
+        help="Inspect chronological checkpoint history for a thread"
+    )
     chk_p.add_argument("thread_id", help="Workflow thread ID (e.g. sdlc-repo-1)")
     chk_p.add_argument("--limit", type=int, default=10, help="Maximum checkpoints to display")
 
@@ -57,7 +69,9 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     if args.command in (None, "status"):
         crew_bundle = SDLCCrewOrchestrator.build_crewai_crew("Status Check")
         skills_dir = sandbox_root / ".agent" / "skills"
-        all_skills = sorted(p.parent.name for p in skills_dir.glob("*/SKILL.md")) if skills_dir.exists() else []
+        all_skills = sorted(
+            p.parent.name for p in skills_dir.glob("*/SKILL.md")
+        ) if skills_dir.exists() else []
         hermes_skills = [s for s in all_skills if s.startswith("hermes-")]
         payload = {
             "service": "Hermes + CrewAI + LangGraph Autonomous SDLC CLI",
@@ -109,7 +123,11 @@ def run_cli(argv: Optional[List[str]] = None) -> int:
     if args.command == "synthesize":
         event = parse_github_webhook(
             {
-                "issue": {"number": 1, "title": args.title, "body": f"Synthesize skill for {args.title}"},
+                "issue": {
+                    "number": 1,
+                    "title": args.title,
+                    "body": f"Synthesize skill for {args.title}"
+                },
                 "repository": {"full_name": "Kenono2000/enterprise-rag-pgvector-rbac"},
             }
         )

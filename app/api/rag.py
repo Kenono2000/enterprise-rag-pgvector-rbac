@@ -90,13 +90,18 @@ class RAGQueryRequest(BaseModel):
     mode: str = Field(
         default="hybrid",
         validation_alias=AliasChoices("mode", "search_mode"),
-        description="Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')",
+        description=(
+            "Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')"
+        ),
     )
     thinking_budget: Optional[int] = Field(
         default=0,
         ge=0,
         le=128000,
-        description="Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex queries)",
+        description=(
+            "Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex "
+            "queries)"
+        ),
     )
 
     @field_validator("mode")
@@ -119,7 +124,11 @@ class RAGResponse(BaseModel):
     authorized_roles_evaluated: List[str]
 
 
-def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool) -> tuple[str, bool]:
+def _apply_output_governance(
+    question: str,
+    answer_text: str,
+    gate_blocked: bool
+) -> tuple[str, bool]:
     """Apply moderation, PII redaction, and domain disclaimers to a final answer."""
     gov = evaluate_rag_response(
         prompt=question,
@@ -130,7 +139,8 @@ def _apply_output_governance(question: str, answer_text: str, gate_blocked: bool
     )
     if gov.blocked:
         return (
-            gov.blocked_message or "Your request or response was blocked by the active governance policy.",
+            gov.blocked_message
+            or "Your request or response was blocked by the active governance policy.",
             True,
         )
     return gov.sanitized_text, gate_blocked
@@ -169,7 +179,10 @@ async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) ->
         )
 
     req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
-    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(caller_key, req_tokens)
+    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(
+        caller_key,
+        req_tokens
+    )
     if not allowed_tokens:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -183,7 +196,10 @@ async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) ->
         if not db_allowed:
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=db_err or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                detail=db_err or (
+                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned "
+                    "off."
+                ),
             )
     except HTTPException:
         raise
@@ -231,7 +247,10 @@ def _context_max_tokens(request: RAGQueryRequest) -> tuple[int, int]:
     thinking_budget = int(request.thinking_budget or 0)
     context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
     if thinking_budget > 0:
-        context_max_tokens = min(32000, ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4)
+        context_max_tokens = min(
+            32000,
+            ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4
+        )
     return thinking_budget, context_max_tokens
 
 
@@ -298,7 +317,11 @@ async def query_rag(request: RAGQueryRequest, response: Response):
 
     citations = _build_citations(rows)
     avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
-    assembly = ContextAssembler.assemble(rows, request.question, max_context_tokens=context_max_tokens)
+    assembly = ContextAssembler.assemble(
+        rows,
+        request.question,
+        max_context_tokens=context_max_tokens
+    )
     prompt = assembly.prompt
 
     active_model = get_active_chat_model()
@@ -318,7 +341,11 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
-    answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+    answer_text, gate_blocked = _apply_output_governance(
+        request.question,
+        answer_text,
+        gate_blocked
+    )
 
     p_tokens = len(prompt.split())
     c_tokens = len(answer_text.split())
@@ -430,15 +457,31 @@ async def stream_rag(request: RAGQueryRequest):
 
     async def event_generator():
         if not rows:
-            yield f"data: {json.dumps({'event': 'refusal', 'answer': 'No authorized documentation found for your verified role claims.', 'citations': []})}\n\n"
+            refusal_payload = json.dumps(
+                {
+                    "event": "refusal",
+                    "answer": (
+                        "No authorized documentation found for your verified role claims."
+                    ),
+                    "citations": [],
+                }
+            )
+            yield f"data: {refusal_payload}\n\n"
             yield f"data: {json.dumps({'event': 'done', 'confidence_score': 0.0})}\n\n"
             return
 
         citations = _build_citations(rows)
         avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
-        yield f"data: {json.dumps({'event': 'citations', 'citations': [c.model_dump() for c in citations]})}\n\n"
+        citations_payload = json.dumps(
+            {"event": "citations", "citations": [c.model_dump() for c in citations]}
+        )
+        yield f"data: {citations_payload}\n\n"
 
-        assembly = ContextAssembler.assemble(rows, request.question, max_context_tokens=context_max_tokens)
+        assembly = ContextAssembler.assemble(
+            rows,
+            request.question,
+            max_context_tokens=context_max_tokens
+        )
         prompt = assembly.prompt
         full_answer: List[str] = []
         gen_start = time.perf_counter()
@@ -457,9 +500,21 @@ async def stream_rag(request: RAGQueryRequest):
             answer=sanitized,
             context_chunks=rows,
         )
-        answer_text, gate_blocked = _apply_output_governance(request.question, answer_text, gate_blocked)
+        answer_text, gate_blocked = _apply_output_governance(
+            request.question,
+            answer_text,
+            gate_blocked
+        )
         if gate_blocked:
-            yield f"data: {json.dumps({'event': 'guardrail', 'blocked': True, 'safe_answer': answer_text, 'triad_status': triad_score.status})}\n\n"
+            guardrail_payload = json.dumps(
+                {
+                    "event": "guardrail",
+                    "blocked": True,
+                    "safe_answer": answer_text,
+                    "triad_status": triad_score.status,
+                }
+            )
+            yield f"data: {guardrail_payload}\n\n"
 
         p_tokens = len(prompt.split())
         c_tokens = len(answer_text.split())

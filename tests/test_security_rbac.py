@@ -91,7 +91,11 @@ def test_api_rejects_malformed_x_user_roles(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     with patch("app.main.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536), \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock, return_value=[]), \
-         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch(
+             "app.main.DatabaseManager.check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock):
         response = client.post(
             "/api/v1/query",
@@ -103,11 +107,16 @@ def test_api_rejects_malformed_x_user_roles(monkeypatch):
 
 
 def test_api_filters_sql_injection_in_headers(monkeypatch):
-    """Verify malicious SQL injection in header roles gets sanitized and returns no unauthorized docs."""
+    """Verify malicious SQL injection in header roles gets sanitized and returns no unauthorized
+    docs."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch(
+             "app.main.DatabaseManager.check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock):
 
         mock_emb.return_value = [0.1] * 1536

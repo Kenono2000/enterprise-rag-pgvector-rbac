@@ -334,7 +334,10 @@ def extract_roles(token_payload: Dict[str, Any]) -> List[str]:
         claim_candidates.append(token_payload["custom:roles"])
     if "custom_roles" in token_payload:
         claim_candidates.append(token_payload["custom_roles"])
-    if isinstance(token_payload.get("realm_access"), dict) and "roles" in token_payload["realm_access"]:
+    if isinstance(
+        token_payload.get("realm_access"),
+        dict
+    ) and "roles" in token_payload["realm_access"]:
         claim_candidates.append(token_payload["realm_access"]["roles"])
 
     extracted: set[str] = set()

@@ -42,7 +42,10 @@ payload = {
         "closed_at": None,
         "timeline_type": "creation",
         "author_association": "owner",
-        "body_html": "<p>Add a new file named hello_world.py that prints 'Hello from Autonomous Agent 1'.</p>",
+        "body_html": (
+            "<p>Add a new file named hello_world.py that prints 'Hello from Autonomous Agent 1'.</"
+            "p>"
+        ),
         "reactions": {
             "url": "https://api.github.com/repos/Kenono2000/enterprise-rag-pgvector-rbac/issues/1/reactions",
             "total_count": 0,

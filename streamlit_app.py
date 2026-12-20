@@ -102,7 +102,8 @@ SESSION_COOKIE_NAME = "enterprise_rag_session"
 _pkce_store_lock = threading.Lock()
 # {state_token: {"verifier": str, "created_at": float}}
 _pkce_store: dict[str, dict] = {}
-_PKCE_TTL_SECONDS = 24 * 3600  # discard dangling entries after 24 hours (prevents idle sign-in page expiration)
+# discard dangling entries after 24 hours (prevents idle sign-in page expiration)
+_PKCE_TTL_SECONDS = 24 * 3600
 
 
 def _pkce_store_put(state: str, verifier: str) -> None:
@@ -144,7 +145,8 @@ def _secret(key: str) -> Optional[str]:
 
 
 def _is_google_auth_required() -> bool:
-    """Check if Google OAuth is strictly required (defaults to False if explicitly configured as false)."""
+    """Check if Google OAuth is strictly required (defaults to False if explicitly configured as
+    false)."""
     val = _secret("REQUIRE_GOOGLE_AUTH")
     if val is None:
         return False
@@ -307,7 +309,10 @@ def _handle_oauth_callback() -> None:
         "login_time": now,
         "last_activity": now,
     }
-    st.session_state["_cookie_to_set"] = encode_session_cookie(session_payload, ttl_seconds=MAX_SESSION_SECONDS)
+    st.session_state["_cookie_to_set"] = encode_session_cookie(
+        session_payload,
+        ttl_seconds=MAX_SESSION_SECONDS
+    )
     st.session_state.pop("_just_signed_out", None)
 
     # Remove ?code= from URL (cleaner UX, prevents double-exchange on refresh)
@@ -503,11 +508,16 @@ def _render_session_tracker_component() -> None:
             try {{
                 const cVal = "{cookie_to_set}";
                 const maxAge = {MAX_SESSION_SECONDS};
-                const cookieStr = "{SESSION_COOKIE_NAME}=" + cVal + "; path=/; max-age=" + maxAge + "; SameSite=Lax";
+                const cookieStr = (
+                    "{SESSION_COOKIE_NAME}=" + cVal
+                    + "; path=/; max-age=" + maxAge + "; SameSite=Lax"
+                );
                 document.cookie = cookieStr;
                 if (window.parent && window.parent.document) {{
                     window.parent.document.cookie = cookieStr;
-                    try {{ window.parent.localStorage.setItem("{SESSION_COOKIE_NAME}", cVal); }} catch(e) {{}}
+                    try {{
+                        window.parent.localStorage.setItem("{SESSION_COOKIE_NAME}", cVal);
+                    }} catch(e) {{}}
                 }}
             }} catch(e) {{
                 console.error("[SessionTracker] Cookie write error:", e);
@@ -541,16 +551,26 @@ def _render_session_tracker_component() -> None:
                 const idle = Date.now() - lastActivity;
                 if (idle >= WARN_LIMIT_MS && !warned) {{
                     warned = true;
-                    console.warn("[SessionIdleManager] Warning: 2 minutes remaining before inactivity timeout.");
+                    console.warn(
+                        "[SessionIdleManager] Warning: 2 minutes remaining "
+                        + "before inactivity timeout."
+                    );
                 }}
                 if (idle >= IDLE_LIMIT_MS) {{
-                    console.error("[SessionIdleManager] Inactivity limit reached (15m). Terminating session.");
+                    console.error(
+                        "[SessionIdleManager] Inactivity limit reached (15m). "
+                        + "Terminating session."
+                    );
                     try {{
-                        const clearCookie = "{SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax";
+                        const clearCookie = (
+                            "{SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax"
+                        );
                         document.cookie = clearCookie;
                         if (window.parent && window.parent.document) {{
                             window.parent.document.cookie = clearCookie;
-                            try {{ window.parent.localStorage.removeItem("{SESSION_COOKIE_NAME}"); }} catch(e) {{}}
+                            try {{
+                            window.parent.localStorage.removeItem("{SESSION_COOKIE_NAME}");
+                        }} catch(e) {{}}
                         }}
                     }} catch(e) {{}}
                     window.parent.location.reload();
@@ -582,7 +602,9 @@ def _render_sign_in_page() -> None:
                     document.cookie = clearCookie;
                     if (window.parent && window.parent.document) {{
                         window.parent.document.cookie = clearCookie;
-                        try {{ window.parent.localStorage.removeItem("{SESSION_COOKIE_NAME}"); }} catch(e) {{}}
+                        try {{
+                            window.parent.localStorage.removeItem("{SESSION_COOKIE_NAME}");
+                        }} catch(e) {{}}
                     }}
                 }} catch(e) {{}}
             }})();
@@ -601,7 +623,8 @@ def _render_sign_in_page() -> None:
         )
     elif expired_reason == "max_session":
         st.warning(
-            "⚠️ **Session Terminated:** Maximum session duration (12 hours) reached. Please sign in again."
+            "⚠️ **Session Terminated:** Maximum session duration (12 hours) reached. Please sign "
+            "in again."
         )
 
     # Check whether Google OAuth is strictly required
@@ -611,7 +634,8 @@ def _render_sign_in_page() -> None:
         st.markdown(
             '<div style="text-align:center;padding:2rem 0">'
             "<h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>"
-            '<p style="color:gray">Secure biblical and spiritual knowledge guidance powered by Zero-Trust RBAC. Sign in with your Google account.</p>'
+            '<p style="color:gray">Secure biblical and spiritual knowledge guidance powered by '
+            'Zero-Trust RBAC. Sign in with your Google account.</p>'
             "</div>",
             unsafe_allow_html=True,
         )
@@ -651,11 +675,13 @@ def _render_sign_in_page() -> None:
         st.markdown(
             '<div style="text-align:center;padding:1.5rem 0">'
             "<h1>🕊️ Christian Faith & Knowledge Advisory RAG</h1>"
-            '<span style="background-color:#ffeeba;color:#856404;padding:4px 10px;border-radius:12px;font-size:0.85rem;font-weight:600;">'
+            '<span style="background-color:#ffeeba;color:#856404;padding:4px 10px;border-radius:'
+            '12px;font-size:0.85rem;font-weight:600;">'
             "DEVELOPMENT ADVISORY SIMULATOR (REQUIRE_GOOGLE_AUTH=false)"
             "</span>"
             '<p style="color:gray;margin-top:0.5rem">'
-            "Google OAuth is disabled for this environment. Select user ministry and application roles below to evaluate zero-trust spiritual knowledge advisory retrieval."
+            "Google OAuth is disabled for this environment. Select user ministry and application "
+            "roles below to evaluate zero-trust spiritual knowledge advisory retrieval."
             "</p>"
             "</div>",
             unsafe_allow_html=True,
@@ -676,7 +702,10 @@ def _render_sign_in_page() -> None:
                     "🔑 Application Roles",
                     options=sorted_roles,
                     default=["engineer"],
-                    help="Roles that will be evaluated directly against PostgreSQL allowed_roles arrays.",
+                    help=(
+                        "Roles that will be evaluated directly against PostgreSQL allowed_roles "
+                        "arrays."
+                    ),
                 )
 
                 custom_role = st.text_input(
@@ -710,7 +739,9 @@ def _render_sign_in_page() -> None:
                     st.session_state["last_activity"] = now
                     st.session_state["user_sub"] = f"dev-user-{dev_email}"
                     st.session_state["user_email"] = dev_email
-                    st.session_state["user_name"] = dev_email.split("@")[0].replace(".", " ").title()
+                    st.session_state["user_name"] = (
+                        dev_email.split("@")[0].replace(".", " ").title()
+                    )
                     st.session_state["user_picture"] = ""
                     st.session_state["app_roles"] = effective_roles
                     st.session_state.pop("_just_signed_out", None)
@@ -720,7 +751,11 @@ def _render_sign_in_page() -> None:
     st.markdown(
         """
         <div style="text-align: center; color: #888888; font-size: 0.85rem; padding-top: 0.5rem;">
-            Architected by <b>Ken Wong</b> | <a href="https://linkedin.com/in/kenwong-architect" target="_blank" style="color: inherit; text-decoration: underline;">LinkedIn</a> | <a href="https://github.com/Kenono2000/enterprise-rag-pgvector-rbac" target="_blank" style="color: inherit; text-decoration: underline;">GitHub</a>
+            Architected by <b>Ken Wong</b> |
+            <a href="https://linkedin.com/in/kenwong-architect" target="_blank"
+               style="color: inherit; text-decoration: underline;">LinkedIn</a> |
+            <a href="https://github.com/Kenono2000/enterprise-rag-pgvector-rbac" target="_blank"
+               style="color: inherit; text-decoration: underline;">GitHub</a>
         </div>
         """,
         unsafe_allow_html=True,
@@ -745,7 +780,15 @@ def _render_user_header() -> None:
         st.caption(email)
         st.selectbox(
             "Quality Gate Context",
-            options=["default", "customer_support", "sales_marketing", "internal_hr", "medical", "legal", "Christian"],
+            options=[
+                "default",
+                "customer_support",
+                "sales_marketing",
+                "internal_hr",
+                "medical",
+                "legal",
+                "Christian"
+            ],
             key="quality_gate_context",
         )
         st.divider()
@@ -830,7 +873,9 @@ def _render_user_header() -> None:
                         st.error("Failed to refresh token: server rejected grant.")
 
         # Token Budget & Managed Quota Sidebar
-        caller_key = st.session_state.get("user_email") or st.session_state.get("user_sub") or "anonymous"
+        caller_key = st.session_state.get(
+            "user_email"
+        ) or st.session_state.get("user_sub") or "anonymous"
         st.divider()
         st.markdown("**📊 Token Budget & Managed Limit**")
         try:
@@ -839,7 +884,9 @@ def _render_user_header() -> None:
         except Exception:
             limit_info = None
 
-        cur_tok = int(limit_info["current_tokens"]) if limit_info else st.session_state.get("token_usage_cached", 0)
+        cur_tok = int(
+            limit_info["current_tokens"]
+        ) if limit_info else st.session_state.get("token_usage_cached", 0)
         max_tok = int(limit_info["max_budget_tokens"]) if limit_info else 50000
         enforce = bool(limit_info["enforce_limit"]) if limit_info else True
         blocked = bool(limit_info["is_blocked"]) if limit_info else False
@@ -864,7 +911,10 @@ def _render_user_header() -> None:
             new_blocked = st.toggle(
                 "Emergency Kill-Switch (Block Tokens)",
                 value=blocked,
-                help="Turn ON to immediately shut off all token consumption and lock the chat input.",
+                help=(
+                    "Turn ON to immediately shut off all token consumption "
+                    "and lock the chat input."
+                ),
                 key="token_killswitch_toggle",
             )
             if (new_enforce != enforce) or (new_blocked != blocked):
@@ -938,7 +988,8 @@ def _format_citations_display(text: str, citations: list) -> str:
 
 
 def _get_ui_copy(context_key: str) -> dict:
-    """Return UI title, headers, and greeting copy tailored to the selected audience/context type."""
+    """Return UI title, headers, and greeting copy tailored to the selected audience/context type.
+    """
     key = (context_key or "default").strip().lower()
     mapping = {
         "christian": {
@@ -948,8 +999,14 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Christian Faith & Knowledge Advisory System",
             "consultation_header": "📖 Faith & Knowledge Advisory Consultation",
             "advisor_role": "Christian Knowledge Advisor",
-            "greeting_body": "I am here to provide thoughtful, well-researched, and spiritually grounded insights drawn from authorized scriptures, theological documents, and discipleship teachings.",
-            "greeting_prompt": "How may I assist you in your journey of faith, purpose, or study today?",
+            "greeting_body": (
+                "I am here to provide thoughtful, well-researched, and spiritually grounded "
+                "insights drawn from authorized scriptures, theological documents, and "
+                "discipleship teachings."
+            ),
+            "greeting_prompt": (
+                "How may I assist you in your journey of faith, purpose, or study today?"
+            ),
         },
         "customer_support": {
             "title": "🎧 Customer Support Knowledge Advisory RAG",
@@ -958,7 +1015,10 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Customer Support Knowledge Advisory System",
             "consultation_header": "💬 Customer Support Consultation",
             "advisor_role": "Customer Support Advisor",
-            "greeting_body": "I am here to provide empathetic, accurate, and actionable answers drawn from your authorized support documentation and troubleshooting guides.",
+            "greeting_body": (
+                "I am here to provide empathetic, accurate, and actionable answers drawn from your "
+                "authorized support documentation and troubleshooting guides."
+            ),
             "greeting_prompt": "How may I help resolve your question or support case today?",
         },
         "sales_marketing": {
@@ -968,8 +1028,13 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Sales & Marketing Knowledge Advisory System",
             "consultation_header": "📊 Sales & Marketing Consultation",
             "advisor_role": "Sales & Marketing Advisor",
-            "greeting_body": "I am here to provide clear, compelling, and accurate insights drawn from your authorized product briefs, playbooks, and market materials.",
-            "greeting_prompt": "What campaign, positioning, or product question can I assist you with today?",
+            "greeting_body": (
+                "I am here to provide clear, compelling, and accurate insights drawn from your "
+                "authorized product briefs, playbooks, and market materials."
+            ),
+            "greeting_prompt": (
+                "What campaign, positioning, or product question can I assist you with today?"
+            ),
         },
         "internal_hr": {
             "title": "🤝 Internal HR Knowledge Advisory RAG",
@@ -978,8 +1043,13 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Internal HR Knowledge Advisory System",
             "consultation_header": "📋 HR Policy & People Consultation",
             "advisor_role": "Internal HR Knowledge Advisor",
-            "greeting_body": "I am here to provide supportive, clear, and policy-aware guidance drawn from your authorized HR handbooks and workplace documents.",
-            "greeting_prompt": "How may I assist you with workplace policies or people guidance today?",
+            "greeting_body": (
+                "I am here to provide supportive, clear, and policy-aware guidance drawn from your "
+                "authorized HR handbooks and workplace documents."
+            ),
+            "greeting_prompt": (
+                "How may I assist you with workplace policies or people guidance today?"
+            ),
         },
         "medical": {
             "title": "🩺 Medical Knowledge Advisory RAG",
@@ -988,8 +1058,13 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Medical Knowledge Advisory System",
             "consultation_header": "🔬 Medical Knowledge Consultation",
             "advisor_role": "Medical Knowledge Advisor",
-            "greeting_body": "I am here to provide precise, calm, and compassionate insights drawn from your authorized clinical and medical reference documents.",
-            "greeting_prompt": "What medical or clinical reference question may I assist you with today?",
+            "greeting_body": (
+                "I am here to provide precise, calm, and compassionate insights drawn from your "
+                "authorized clinical and medical reference documents."
+            ),
+            "greeting_prompt": (
+                "What medical or clinical reference question may I assist you with today?"
+            ),
         },
         "legal": {
             "title": "⚖️ Legal Knowledge Advisory RAG",
@@ -998,7 +1073,10 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Legal Knowledge Advisory System",
             "consultation_header": "📜 Legal & Compliance Consultation",
             "advisor_role": "Legal Knowledge Advisor",
-            "greeting_body": "I am here to provide careful, precise, and objective insights drawn from your authorized legal, regulatory, and compliance documents.",
+            "greeting_body": (
+                "I am here to provide careful, precise, and objective insights drawn from your "
+                "authorized legal, regulatory, and compliance documents."
+            ),
             "greeting_prompt": "What legal or compliance question may I assist you with today?",
         },
     }
@@ -1011,7 +1089,10 @@ def _get_ui_copy(context_key: str) -> dict:
             "system_name": "Enterprise Knowledge Advisory System",
             "consultation_header": "📚 Knowledge Advisory Consultation",
             "advisor_role": "Enterprise Knowledge Advisor",
-            "greeting_body": "I am here to provide warm, thoughtful, and well-grounded insights drawn from your authorized knowledge base.",
+            "greeting_body": (
+                "I am here to provide warm, thoughtful, and well-grounded insights drawn from your "
+                "authorized knowledge base."
+            ),
             "greeting_prompt": "How may I assist you with your question or research today?",
         },
     )
@@ -1021,7 +1102,10 @@ def _render_rag_interface() -> None:
     """Main RAG search UI — only shown when authenticated."""
     roles: list[str] = st.session_state.get("app_roles", [])
     if not roles and st.session_state.get("user_email"):
-        roles = extract_roles({"sub": st.session_state.get("user_sub", ""), "email": st.session_state.get
+        roles = extract_roles({"sub": st.session_state.get(
+            "user_sub",
+            ""
+        ), "email": st.session_state.get
         ("user_email")})
         logger.info("Extracted roles 3: %s", roles)
         st.session_state["app_roles"] = roles
@@ -1081,7 +1165,7 @@ def _render_rag_interface() -> None:
             line-height: 1.35 !important;
             word-break: break-word;
         }
-        /* Top-level section subheaders only; don't add massive margin to headings inside chat messages */
+        /* Top-level section subheaders only; avoid huge margin on headings in chat messages */
         div.block-container > div[data-testid="stVerticalBlock"] > div > h2,
         div.block-container > div[data-testid="stVerticalBlock"] > div > h3,
         div.block-container > div[data-testid="stVerticalBlock"] > div > [data-testid="stHeading"] {
@@ -1156,7 +1240,10 @@ def _render_rag_interface() -> None:
                 padding-right: 1rem !important;
                 padding-top: 3.5rem !important;
             }
-            h1, h2, h3, h4, [data-testid="stHeading"], [data-testid="stMarkdownContainer"] > h1, [data-testid="stMarkdownContainer"] > h2, [data-testid="stMarkdownContainer"] > h3 {
+            h1, h2, h3, h4, [data-testid="stHeading"],
+            [data-testid="stMarkdownContainer"] > h1,
+            [data-testid="stMarkdownContainer"] > h2,
+            [data-testid="stMarkdownContainer"] > h3 {
                 text-align: left !important;
                 display: block !important;
                 width: 100% !important;
@@ -1192,8 +1279,10 @@ def _render_rag_interface() -> None:
         with st.expander(ui_copy["identity_header"], expanded=False):
             st.markdown(
                 f"Welcome to the **{ui_copy['system_name']}**. "
-                "Authenticated via Google OAuth 2.0 PKCE. Your role claims (e.g. `disciple`, `engineer`) "
-                "are enforced **inside the SQL query** — the advisory AI only accesses documents within your authorized domain."
+                "Authenticated via Google OAuth 2.0 PKCE. Your role claims (e.g. `disciple`, "
+                "`engineer`) "
+                "are enforced **inside the SQL query** — the advisory AI only accesses documents "
+                "within your authorized domain."
             )
             st.info(
                 f"🔑 **Verified Identity:** `{st.session_state.get('user_email', 'unknown')}`  \n"
@@ -1202,12 +1291,15 @@ def _render_rag_interface() -> None:
     else:
         with st.expander(ui_copy["dev_identity_header"], expanded=False):
             st.markdown(
-                "Running in **Development Advisory Simulation Mode** (`REQUIRE_GOOGLE_AUTH=false`). "
-                "Your simulated role claims are enforced **inside the SQL query** — the advisory AI only retrieves "
+                "Running in **Development Advisory Simulation Mode** (`REQUIRE_GOOGLE_AUTH=false`)."
+                " "
+                "Your simulated role claims are enforced **inside the SQL query** — the advisory "
+                "AI only retrieves "
                 "authorized doctrinal and spiritual knowledge within your active role domain."
             )
             st.info(
-                f"👤 **Simulated User Identity:** `{st.session_state.get('user_email', 'dev-user')}`  \n"
+                "👤 **Simulated User Identity:** "
+                f"`{st.session_state.get('user_email', 'dev-user')}`  \n"
                 f"📋 **Active Evaluated Roles:** `{roles}`"
             )
 
@@ -1215,7 +1307,9 @@ def _render_rag_interface() -> None:
     # -------------------------------------------------------------
     # 2. Interactive Conversational Chat Interface
     # -------------------------------------------------------------
-    caller_key = st.session_state.get("user_email") or st.session_state.get("user_sub") or "anonymous"
+    caller_key = st.session_state.get(
+        "user_email"
+    ) or st.session_state.get("user_sub") or "anonymous"
     thread_id = f"chat_history:{caller_key}"
 
     # Load persistent conversation history from database checkpoint on initial load
@@ -1275,10 +1369,16 @@ def _render_rag_interface() -> None:
         st.session_state.shared_memory_enabled = st.toggle(
             "🧠 Share to team memory",
             value=st.session_state.shared_memory_enabled,
-            help="When on, recall shared agent facts to enrich answers and persist this chat to a shared thread visible to your roles. Off by default (private).",
+            help=(
+                "When on, recall shared agent facts to enrich answers and persist this chat to a "
+                "shared thread visible to your roles. Off by default (private)."
+            ),
         )
         if st.session_state.shared_memory_enabled:
-            st.caption("Shared memory is backed by the same PostgreSQL + pgvector database (free, self-hosted) and is RBAC-pre-filtered to your roles.")
+            st.caption((
+                "Shared memory is backed by the same PostgreSQL + pgvector database (free, self-"
+                "hosted) and is RBAC-pre-filtered to your roles."
+            ))
             _sm_status = st.session_state.get("shared_memory_status")
             if _sm_status:
                 kind, msg = _sm_status
@@ -1308,11 +1408,16 @@ def _render_rag_interface() -> None:
                             if "rrf_score" in cit
                             else f"Similarity: `{float(cit.get('similarity', 0.0)):.2f}`"
                         )
-                        st.markdown(f"- **{_format_human_title(cit.get('title', 'Document'))}** ({score_str})")
+                        st.markdown((
+                            f"- **{_format_human_title(cit.get('title', 'Document'))}** "
+                            f"({score_str})"
+                        ))
                         st.caption(cit.get("content", "")[:250] + "...")
 
     # Check token limits and emergency kill-switch state before rendering chat input
-    caller_key = st.session_state.get("user_email") or st.session_state.get("user_sub") or "anonymous"
+    caller_key = st.session_state.get(
+        "user_email"
+    ) or st.session_state.get("user_sub") or "anonymous"
     token_is_blocked = False
     block_reason = None
     try:
@@ -1328,13 +1433,19 @@ def _render_rag_interface() -> None:
     if token_is_blocked:
         st.error(
             f"⛔ **Token Consumption Turned OFF**: {block_reason}  \n"
-            "Further questions are disabled. Disengage the Emergency Kill-Switch or reset token usage in the sidebar to re-enable chat."
+            "Further questions are disabled. Disengage the Emergency Kill-Switch or reset token "
+            "usage in the sidebar to re-enable chat."
         )
 
     # Clear button right above question textbox
     _, col_clear = st.columns([5, 1])
     with col_clear:
-        if st.button("🗑️ Clear", key="clear_chat_above_input", help="Reset and clear consultation conversation", width="stretch"):
+        if st.button(
+            "🗑️ Clear",
+            key="clear_chat_above_input",
+            help="Reset and clear consultation conversation",
+            width="stretch"
+        ):
             st.session_state.messages = []
             try:
                 run_async(
@@ -1416,44 +1527,63 @@ def _render_rag_interface() -> None:
         with st.chat_message("user"):
             st.markdown(prompt_input)
 
-        # Snapshot messages and caller identity on the main Streamlit thread before launching worker thread
+        # Snapshot messages and caller identity on the main Streamlit thread before launching worker
+        # thread
         current_messages_snapshot = list(st.session_state.get("messages", []))
-        caller_id_curr = st.session_state.get("user_email") or st.session_state.get("user_sub") or "anonymous"
+        caller_id_curr = st.session_state.get(
+            "user_email"
+        ) or st.session_state.get("user_sub") or "anonymous"
 
         with st.chat_message("assistant"):
             with st.status("Querying knowledge base...", expanded=True) as status:
                 from agent.guardrails import GroundingGuardrail
 
                 selected_audience = st.session_state.get("quality_gate_context", "default")
-                system_prompt = GroundingGuardrail.build_system_prompt(audience_type=selected_audience)
-                print(f"Instruction prompt (audience={selected_audience}):\n{system_prompt}", flush=True)
+                system_prompt = GroundingGuardrail.build_system_prompt(
+                    audience_type=selected_audience
+                )
+                print(
+                    f"Instruction prompt (audience={selected_audience}):\n{system_prompt}",
+                    flush=True
+                )
                 async def perform_search():
                     caller_id = caller_id_curr
                     est_tokens = max(len(prompt_input.split()), (len(prompt_input) + 3) // 4)
                     try:
-                        allowed, cur_tok, max_tok, enforce, err_reason = await DatabaseManager.check_token_limit(caller_id, est_tokens)
+                        allowed, cur_tok, max_tok, enforce, err_reason = (
+                            await DatabaseManager.check_token_limit(caller_id, est_tokens)
+                        )
                         if not allowed:
                             return {
                                 "blocked": True,
-                                "reason": err_reason or f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned off.",
+                                "reason": err_reason or (
+                                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token "
+                                    "consumption turned off."
+                                ),
                             }
                     except Exception as exc:
                         logger.warning("Token limit check error in perform_search: %s", exc)
                         return {
                             "blocked": True,
-                            "reason": f"Token verification error: {exc}. Token consumption turned off for security.",
+                            "reason": (
+                                f"Token verification error: {exc}. Token consumption turned off "
+                                "for security."
+                            ),
                         }
 
-                    # Incorporate prior conversational context for multi-turn inquiry awareness (from thread-safe snapshot)
+                    # Incorporate prior conversational context for multi-turn inquiry awareness
+                    # (from thread-safe snapshot)
                     prior_msgs = [m for m in current_messages_snapshot[:-1] if m.get("content")]
                     search_query = prompt_input
                     if prior_msgs:
-                        last_few = prior_msgs[-6:]  # Up to last 3 user/assistant conversational turns
+                        # Up to last 3 user/assistant conversational turns
+                        last_few = prior_msgs[-6:]
                         conv_history_text = "\n".join(
                             f"{'User' if m['role'] == 'user' else 'Advisor'}: {m['content']}"
                             for m in last_few
                         )
-                        # If user asks a follow-up ("tell me more", "how about that second point?"), augment search query with recent user queries
+                        # If user asks a follow-up ("tell me more", "how about that second point?"),
+                        # augment search query with recent user queries
                         prior_user_queries = [m["content"] for m in last_few if m["role"] == "user"]
                         if prior_user_queries:
                             search_query = f"{' '.join(prior_user_queries[-2:])} {prompt_input}"
@@ -1477,12 +1607,17 @@ def _render_rag_interface() -> None:
                             )
                             mem_lines = []
                             for m in recall.get("memories", []):
-                                mem_lines.append(f"- [Fact/{m.get('source', 'agent')}] {m.get('value', '')}")
+                                mem_lines.append(
+                                    f"- [Fact/{m.get('source', 'agent')}] {m.get('value', '')}"
+                                )
                             for c in recall.get("chat_messages", []):
-                                mem_lines.append(f"- [Chat/{c.get('role', 'user')}] {c.get('content', '')}")
+                                mem_lines.append(
+                                    f"- [Chat/{c.get('role', 'user')}] {c.get('content', '')}"
+                                )
                             if mem_lines:
                                 shared_memory_block = (
-                                    "\n\nShared Team Memory (recalled from the shared pgvector memory store, "
+                                    "\n\nShared Team Memory (recalled from the shared pgvector "
+                                    "memory store, "
                                     "visible to your roles):\n" + "\n".join(mem_lines[:8])
                                 )
                         except Exception as exc:
@@ -1499,7 +1634,12 @@ def _render_rag_interface() -> None:
                         rows = await databricks_hybrid_search(search_query, emb, roles, limit=5)
                     else:
                         await DatabaseManager.get_pool()
-                        rows = await DatabaseManager.hybrid_search(search_query, emb, roles, limit=5)
+                        rows = await DatabaseManager.hybrid_search(
+                            search_query,
+                            emb,
+                            roles,
+                            limit=5
+                        )
                         if not rows:
                             rows = await DatabaseManager.secure_search(emb, roles, limit=5)
 
@@ -1527,29 +1667,42 @@ def _render_rag_interface() -> None:
                 backend_current = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
                 if backend_current == "azure":
                     sql_query = (
-                        "-- Azure AI Search Query (VectorizedQuery + OData RBAC Filter + Semantic Re-ranker)\n"
+                        "-- Azure AI Search Query (VectorizedQuery + OData RBAC Filter + Semantic "
+                        "Re-ranker)\n"
                         f"-- Endpoint: {os.getenv('AZURE_SEARCH_ENDPOINT', 'https://<azure-search-instance>.search.windows.net')}\n"
-                        f"-- Index: {os.getenv('AZURE_SEARCH_INDEX_NAME', 'enterprise-documents-index')}\n"
+                        "-- Index: "
+                        f"{os.getenv('AZURE_SEARCH_INDEX_NAME', 'enterprise-documents-index')}\n"
                         f"-- Search Text: {json.dumps(prompt_input)}\n"
-                        f"-- OData RBAC Filter: allowed_roles/any(r: " + " or ".join([f"r eq '{role}'" for role in roles]) + ")\n"
+                        f"-- OData RBAC Filter: allowed_roles/any(r: " + " or ".join(
+                            [f"r eq '{role}'" for role in roles]
+                        ) + ")\n"
                         "-- Query Type: semantic (Bing Semantic Ranker 'semantic-config')\n"
                         "-- Top-K: 3"
                     )
                 elif backend_current in ("gcp", "google_cloud", "vertex"):
                     sql_query = (
-                        "-- Google Cloud Vertex AI Vector Search (findNeighbors + Restricts RBAC Filter)\n"
-                        f"-- Project: {os.getenv('GCP_PROJECT_ID', os.getenv('PROJECT_ID', 'gcp-project'))}\n"
+                        "-- Google Cloud Vertex AI Vector Search (findNeighbors + Restricts RBAC "
+                        "Filter)\n"
+                        "-- Project: "
+                        f"{os.getenv('GCP_PROJECT_ID', os.getenv('PROJECT_ID', 'gcp-project'))}\n"
                         f"-- Index Endpoint: {os.getenv('GCP_INDEX_ENDPOINT_ID', 'endpoint-id')}\n"
-                        f"-- Deployed Index: {os.getenv('GCP_DEPLOYED_INDEX_ID', 'enterprise_rag_index')}\n"
+                        "-- Deployed Index: "
+                        f"{os.getenv('GCP_DEPLOYED_INDEX_ID', 'enterprise_rag_index')}\n"
                         f"-- Restricts: namespace='allowed_roles', allowList={roles_repr}\n"
                         "-- Algorithm: ScaNN / Tree-AH HNSW cosine similarity\n"
                         "-- Neighbor Count: 3"
                     )
                 elif backend_current in ("databricks", "databrick"):
+                    dbx_index = os.getenv(
+                        "DATABRICKS_INDEX_NAME",
+                        "main.enterprise_rag.document_chunks_index",
+                    )
                     sql_query = (
-                        "-- Databricks Mosaic AI Vector Search Query (Direct Vector Access + Unity Catalog RBAC)\n"
-                        f"-- Host: {os.getenv('DATABRICKS_HOST', 'dbc-xxxx.cloud.databricks.com')}\n"
-                        f"-- Index: {os.getenv('DATABRICKS_INDEX_NAME', 'main.enterprise_rag.document_chunks_index')}\n"
+                        "-- Databricks Mosaic AI Vector Search Query (Direct Vector Access + Unity "
+                        "Catalog RBAC)\n"
+                        "-- Host: "
+                        f"{os.getenv('DATABRICKS_HOST', 'dbc-xxxx.cloud.databricks.com')}\n"
+                        f"-- Index: {dbx_index}\n"
                         f"-- Filters JSON: " + json.dumps({"allowed_roles": roles}) + "\n"
                         "-- Top-K: 3"
                     )
@@ -1571,14 +1724,25 @@ def _render_rag_interface() -> None:
                         "  AND c.tsv @@ plainto_tsquery('english', $3)\n"
                         "ORDER BY text_rank DESC LIMIT 6;\n\n"
                         "-- 3. Reciprocal Rank Fusion: RRF_Score = sum( 1 / (60 + rank) )\n"
-                        f"-- Parameter bindings: $1=<1536-dim vector>, $2={roles_repr}, $3={json.dumps(prompt_input)}"
+                        f"-- Parameter bindings: $1=<1536-dim vector>, $2={roles_repr}, "
+                        f"$3={json.dumps(prompt_input)}"
                     )
                 if result and result.get("blocked"):
-                    status.update(label="Token Quota Exceeded / Turn-Off Active", state="error", expanded=False)
-                    response_text = f"⛔ **Token Consumption Turned Off**: {result.get('reason', 'Managed limit reached.')}"
+                    status.update(
+                        label="Token Quota Exceeded / Turn-Off Active",
+                        state="error",
+                        expanded=False
+                    )
+                    response_text = (
+                        "⛔ **Token Consumption Turned Off**: "
+                        f"{result.get('reason', 'Managed limit reached.')}"
+                    )
                     st.error(response_text)
                     citations = []
-                    sql_query = "-- Query execution blocked: token consumption turned off by emergency kill-switch or managed budget limit."
+                    sql_query = (
+                        "-- Query execution blocked: token consumption turned off by emergency "
+                        "kill-switch or managed budget limit."
+                    )
                 elif not result:
                     status.update(label="Access Denied / Not Found", state="error", expanded=False)
                     response_text = (
@@ -1607,9 +1771,14 @@ def _render_rag_interface() -> None:
                     else:
                         response_text = _output_governance.sanitized_text
                     try:
-                        p_tokens = max(len(result["prompt"].split()), (len(result["prompt"]) + 3) // 4)
+                        p_tokens = max(
+                            len(result["prompt"].split()),
+                            (len(result["prompt"]) + 3) // 4
+                        )
                         c_tokens = max(len(response_text.split()), (len(response_text) + 3) // 4)
-                        caller_key_curr = st.session_state.get("user_email") or st.session_state.get("user_sub") or "anonymous"
+                        caller_key_curr = st.session_state.get(
+                            "user_email"
+                        ) or st.session_state.get("user_sub") or "anonymous"
                         rec = run_async(DatabaseManager.record_token_consumption(
                             caller_id=caller_key_curr,
                             prompt_tokens=p_tokens,
@@ -1629,10 +1798,12 @@ def _render_rag_interface() -> None:
 
                     from app.rag.evaluator import RAGTriadEvaluator
 
-                    _eval_answer, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
-                        question=prompt_input,
-                        answer=response_text,
-                        context_chunks=citations,
+                    _eval_answer, triad_score, gate_blocked = (
+                        RAGTriadEvaluator.enforce_grounding_gate(
+                            question=prompt_input,
+                            answer=response_text,
+                            context_chunks=citations,
+                        )
                     )
                     tracer.record_rag_triad(
                         question=prompt_input,
@@ -1695,15 +1866,25 @@ def _render_rag_interface() -> None:
                         thread_id=thread_id,
                         checkpoint_id="latest",
                         checkpoint_payload={"messages": st.session_state.messages},
-                        metadata={"caller_id": caller_key, "messages_count": len(st.session_state.messages)},
+                        metadata={
+                            "caller_id": caller_key,
+                            "messages_count": len(st.session_state.messages)
+                        },
                         checkpoint_ns="advisory_chat",
                     ),
                     timeout=30.0,
                 )
             )
         except Exception as exc:
-            detail = str(exc) or "database operation timed out after 30s (check DB connectivity or locks)"
-            logger.warning("Could not persist conversation history: %s (%s)", type(exc).__name__, detail)
+            detail = (
+                str(exc)
+                or "database operation timed out after 30s (check DB connectivity or locks)"
+            )
+            logger.warning(
+                "Could not persist conversation history: %s (%s)",
+                type(exc).__name__,
+                detail
+            )
             st.warning(f"Could not persist conversation history: {type(exc).__name__}: {detail}")
 
         # Opt-in shared team memory: persist this exchange to a shared thread
@@ -1753,23 +1934,35 @@ def _render_rag_interface() -> None:
                 if shared_tid:
                     shared_tid_str = str(shared_tid)
                     st.session_state["shared_thread_id"] = shared_tid_str
-                    st.session_state["shared_memory_status"] = ("ok", f"🧠 Saved to shared team memory (`{shared_tid_str[:8]}...`)")
+                    st.session_state["shared_memory_status"] = (
+                        "ok",
+                        f"🧠 Saved to shared team memory (`{shared_tid_str[:8]}...`)"
+                    )
                 else:
                     st.session_state["shared_memory_status"] = (
                         "warn",
-                        "Shared team memory: could not create or locate a shared thread (check server logs for `create_thread` details).",
+                        "Shared team memory: could not create or locate a shared thread (check "
+                        "server logs for `create_thread` details).",
                     )
             except Exception as exc:
                 detail = str(exc) or type(exc).__name__
                 logger.warning("Could not persist to shared team memory: %s", detail)
-                st.session_state["shared_memory_status"] = ("warn", f"Could not persist to shared team memory: {type(exc).__name__}: {detail}")
+                st.session_state["shared_memory_status"] = (
+                    "warn",
+                    f"Could not persist to shared team memory: {type(exc).__name__}: {detail}"
+                )
         st.rerun()
 
     # Centered Page Footer placed cleanly at the bottom
     st.markdown(
         """
-        <div style="text-align: center; color: #888888; font-size: 0.85rem; padding-top: 1.5rem; padding-bottom: 2rem;">
-            Architected by <b>Ken Wong</b> | <a href="https://linkedin.com/in/kenwong-architect" target="_blank" style="color: inherit; text-decoration: underline;">LinkedIn</a> | <a href="https://github.com/Kenono2000/enterprise-rag-pgvector-rbac" target="_blank" style="color: inherit; text-decoration: underline;">GitHub</a>
+        <div style="text-align: center; color: #888888; font-size: 0.85rem;
+                    padding-top: 1.5rem; padding-bottom: 2rem;">
+            Architected by <b>Ken Wong</b> |
+            <a href="https://linkedin.com/in/kenwong-architect" target="_blank"
+               style="color: inherit; text-decoration: underline;">LinkedIn</a> |
+            <a href="https://github.com/Kenono2000/enterprise-rag-pgvector-rbac" target="_blank"
+               style="color: inherit; text-decoration: underline;">GitHub</a>
         </div>
         """,
         unsafe_allow_html=True,

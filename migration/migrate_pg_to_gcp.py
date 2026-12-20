@@ -68,7 +68,8 @@ async def migrate_to_gcp(output_jsonl: str = "scripts/gcp_datapoints.jsonl"):
             roles = []
 
         # Vertex AI Vector Search Datapoint format:
-        # IndexDatapoints accept datapointId, featureVector, restricts (with allowList), and crowdingTag
+        # IndexDatapoints accept datapointId, featureVector, restricts (with allowList), and
+        # crowdingTag
         dp = {
             "datapointId": str(r["id"]),
             "featureVector": embedding_vals,
@@ -100,7 +101,10 @@ async def migrate_to_gcp(output_jsonl: str = "scripts/gcp_datapoints.jsonl"):
             "title": str(r["title"]),
             "content": str(r["content"]),
             "chunk_index": int(r["chunk_index"]) if r["chunk_index"] is not None else 0,
-            "allowed_roles": json.loads(r["allowed_roles"]) if isinstance(r["allowed_roles"], str) else list(r["allowed_roles"]),
+            "allowed_roles": json.loads(r["allowed_roles"]) if isinstance(
+                r["allowed_roles"],
+                str
+            ) else list(r["allowed_roles"]),
         }
         for r in records
     }
@@ -113,7 +117,10 @@ async def migrate_to_gcp(output_jsonl: str = "scripts/gcp_datapoints.jsonl"):
     target_index_id = os.getenv("GCP_INDEX_ID") or config["index_endpoint_id"]
     token = get_gcp_access_token()
     if config["project_id"] and target_index_id and token:
-        print(f"Uploading datapoints to Google Cloud Vertex AI Vector Search index {target_index_id}...")
+        print((
+            f"Uploading datapoints to Google Cloud Vertex AI Vector Search index {target_index_id}."
+            ".."
+        ))
         url = (
             f"https://{config['region']}-aiplatform.googleapis.com/v1/"
             f"projects/{config['project_id']}/locations/{config['region']}/"
@@ -125,13 +132,19 @@ async def migrate_to_gcp(output_jsonl: str = "scripts/gcp_datapoints.jsonl"):
             try:
                 resp = await client.post(url, json=payload, headers=headers)
                 if resp.status_code == 200:
-                    print(f"[OK] Successfully upserted {len(gcp_datapoints)} datapoints into Vertex AI Vector Search!")
+                    print((
+                        f"[OK] Successfully upserted {len(gcp_datapoints)} datapoints into Vertex "
+                        "AI Vector Search!"
+                    ))
                 else:
                     print(f"Vertex AI upsert status {resp.status_code}: {resp.text}")
             except Exception as e:
                 print(f"Vertex AI upsert request deferred: {e}")
     else:
-        print("[NOTE] Direct GCP upload skipped (configure GCP_INDEX_ID and credentials to enable live sync).")
+        print((
+            "[NOTE] Direct GCP upload skipped (configure GCP_INDEX_ID and credentials to enable "
+            "live sync)."
+        ))
 
 
 if __name__ == "__main__":

@@ -70,13 +70,21 @@ async def test_azure_hybrid_search_executes_with_rbac_filter():
 
 
 def test_main_query_routes_to_azure_when_configured(monkeypatch):
-    """Verify that POST /api/v1/query dispatches to Azure AI Search when RETRIEVAL_BACKEND='azure'."""
+    """Verify that POST /api/v1/query dispatches to Azure AI Search when RETRIEVAL_BACKEND='azure'.
+    """
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "azure")
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
-         patch("app.db.azure_search.azure_hybrid_search", new_callable=AsyncMock) as mock_azure_search, \
-         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch(
+             "app.db.azure_search.azure_hybrid_search",
+             new_callable=AsyncMock
+         ) as mock_azure_search, \
+         patch(
+             "app.main.DatabaseManager.check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
 

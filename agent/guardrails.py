@@ -71,7 +71,8 @@ __all__ = [
 
 
 class PolicyEngine(_PolicyGovernanceMixin):
-    """Evaluates proposed code modifications for secrets, dangerous AST patterns, protected paths, and schema drift."""
+    """Evaluates proposed code modifications for secrets, dangerous AST patterns, protected paths,
+    and schema drift."""
 
     SECRET_PATTERNS = [
         re.compile(r"(?:sk-|key-|token-|secret-)[a-zA-Z0-9]{20,}", re.IGNORECASE),
@@ -98,7 +99,16 @@ class PolicyEngine(_PolicyGovernanceMixin):
     ENCODED_TRAVERSAL_PATTERN = re.compile(r"(?i)(?:%2e%2e|%252e%252e|\.\./|\.\.\\)")
     SAFE_IDENTIFIER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
     PUBLIC_RELAY_HOSTS = frozenset(
-        {"httpbin.org", "webhook.site", "interact.sh", "oast.fun", "bit.ly", "tinyurl.com", "ngrok.io", "ngrok-free.app"}
+        {
+            "httpbin.org",
+            "webhook.site",
+            "interact.sh",
+            "oast.fun",
+            "bit.ly",
+            "tinyurl.com",
+            "ngrok.io",
+            "ngrok-free.app"
+        }
     )
     _SHELL_PARAM_TRANSFORM_RE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*@[A-Za-z]\}")
     _SHELL_CMD_SUB_RE = re.compile(r"\$\([^)]+\)|`[^`]+`")
@@ -107,17 +117,39 @@ class PolicyEngine(_PolicyGovernanceMixin):
         re.IGNORECASE,
     )
     _STDIO_SHELL_EXECUTABLES = frozenset(
-        {"sh", "bash", "dash", "zsh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "wsl", "wsl.exe"}
+        {
+            "sh",
+            "bash",
+            "dash",
+            "zsh",
+            "fish",
+            "cmd",
+            "cmd.exe",
+            "powershell",
+            "powershell.exe",
+            "pwsh",
+            "wsl",
+            "wsl.exe"
+        }
     )
-    _STDIO_INLINE_EVAL_FLAGS = frozenset({"-c", "-e", "--eval", "/c", "/k", "-command", "-encodedcommand", "-enc"})
+    _STDIO_INLINE_EVAL_FLAGS = frozenset(
+        {"-c", "-e", "--eval", "/c", "/k", "-command", "-encodedcommand", "-enc"}
+    )
     _SQL_COPY_PROGRAM_RE = re.compile(r"(?is)\bCOPY\b[^;]*\b(?:FROM|TO)\s+PROGRAM\b")
     _SQL_UNSAFE_PL_RE = re.compile(r"(?is)\bLANGUAGE\s+(?:plpython3?u|plperlu|c)\b")
-    _COMPOSE_WILDCARD_DB_PORT_RE = re.compile(r"""^\s*-\s*["']?(?:0\.0\.0\.0:)?(?:5432:5432|6379:6379|5432|6379)["']?\s*$""", re.MULTILINE)
+    _COMPOSE_WILDCARD_DB_PORT_RE = re.compile(
+        r"""^\s*-\s*["']?(?:0\.0\.0\.0:)?(?:5432:5432|6379:6379|5432|6379)["']?\s*$""",
+        re.MULTILINE
+    )
     _COMPOSE_DEFAULT_PASS_RE = re.compile(
         r"""(?im)^\s*(?:POSTGRES_PASSWORD|PGPASSWORD|REDIS_PASSWORD)\s*:\s*["']?(?!\$\{)[^"'\s#]+["']?\s*$"""
     )
-    _INVISIBLE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\U000e0000-\U000e007f\u200b-\u200f\ufeff]")
-    _OPAQUE_BLOB_RE = re.compile(r"(?<![A-Za-z0-9+/=_-])(?:[A-Za-z0-9+/]{64,}={0,2}|[0-9a-fA-F]{64,})(?![A-Za-z0-9+/=_-])")
+    _INVISIBLE_CONTROL_RE = re.compile(
+        r"[\x00-\x08\x0b\x0c\x0e-\x1f\U000e0000-\U000e007f\u200b-\u200f\ufeff]"
+    )
+    _OPAQUE_BLOB_RE = re.compile(
+        r"(?<![A-Za-z0-9+/=_-])(?:[A-Za-z0-9+/]{64,}={0,2}|[0-9a-fA-F]{64,})(?![A-Za-z0-9+/=_-])"
+    )
 
     HIGH_RISK_PREFIXES = (
         "schema.sql",
@@ -181,7 +213,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
 
     @staticmethod
     def _is_non_public_ip_host(host: str) -> bool:
-        """Return True if `host` (including bracketed/mapped IPv6) is non-public (CVE-2026-148943)."""
+        """Return True if `host` (including bracketed/mapped IPv6) is non-public (CVE-2026-148943).
+        """
         cleaned = (host or "").strip().strip("[]").split("%", 1)[0].lower()
         if not cleaned:
             return False
@@ -219,30 +252,40 @@ class PolicyEngine(_PolicyGovernanceMixin):
                 continue
             for pattern in cls.SSRF_URL_PATTERNS:
                 if pattern.search(item):
-                    violations.append(f"Blocked SSRF/internal target or unsafe URI scheme: {pattern.pattern}")
+                    violations.append(
+                        f"Blocked SSRF/internal target or unsafe URI scheme: {pattern.pattern}"
+                    )
             if cls.ENCODED_TRAVERSAL_PATTERN.search(item):
-                violations.append("Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL.")
+                violations.append(
+                    "Blocked path traversal sequence ('../' or '%2e%2e') in payload or URL."
+                )
             for url_match in re.finditer(r"https?://[^\s'\"<>]+", item, re.IGNORECASE):
                 parsed = urlsplit(url_match.group(0))
                 host = (parsed.hostname or "").strip().strip("[]").lower()
                 if host and cls._is_non_public_ip_host(host):
                     violations.append(
-                        f"Blocked non-public IP literal '{parsed.hostname}' in URL (CVE-2026-148943)."
+                        f"Blocked non-public IP literal '{parsed.hostname}' in URL (CVE-2026-"
+                        "148943)."
                     )
-                elif host and any(host == r or host.endswith(f".{r}") for r in cls.PUBLIC_RELAY_HOSTS):
+                elif host and any(
+                    host == r or host.endswith(f".{r}") for r in cls.PUBLIC_RELAY_HOSTS
+                ):
                     violations.append(
-                        f"Blocked public egress relay/sandbox-escape host '{host}' (Zenity Dec 2026)."
+                        f"Blocked public egress relay/sandbox-escape host '{host}' (Zenity Dec "
+                        "2026)."
                     )
         return violations
 
     @classmethod
     def validate_shell_command(cls, command: str) -> List[str]:
-        """Block shell auto-approval bypasses (${var@P}, $(), backticks, chained shells; CVE-2026-149833)."""
+        """Block shell auto-approval bypasses (${var@P}, $(), backticks, chained shells;
+        CVE-2026-149833)."""
         raw = str(command or "")
         violations: List[str] = []
         if cls._SHELL_PARAM_TRANSFORM_RE.search(raw):
             violations.append(
-                "Blocked bash parameter transformation (${var@P}/${var@Q}) in command (CVE-2026-149833)."
+                "Blocked bash parameter transformation (${var@P}/${var@Q}) in command (CVE-2026-"
+                "149833)."
             )
         if cls._SHELL_CMD_SUB_RE.search(raw):
             violations.append("Blocked command substitution ($() or backticks) in command.")
@@ -266,39 +309,57 @@ class PolicyEngine(_PolicyGovernanceMixin):
         violations: List[str] = []
         if not auth_enabled:
             violations.append(
-                "Blocked unauthenticated MCP stdio registration (CVE-2026-90898: auth_enabled must be True)."
+                "Blocked unauthenticated MCP stdio registration (CVE-2026-90898: auth_enabled must "
+                "be True)."
             )
         cmd = str(command or "").strip()
         if not cmd:
             violations.append("Empty MCP stdio command is not allowed.")
             return violations
         if any(ch in cmd for ch in ("\x00", "\t", "\v", "\f", ";", "&", "|", "`", "$", "\r", "\n")):
-            violations.append(f"Blocked unsafe shell/tab metacharacters in MCP stdio command: {cmd!r} (CVE-2026-149027).")
+            violations.append((
+                f"Blocked unsafe shell/tab metacharacters in MCP stdio command: {cmd!r} (CVE-2026-"
+                "149027)."
+            ))
         if "%25" in cmd.lower() or "mcp/install" in cmd.lower():
-            violations.append(f"Blocked double-encoded or deeplink-smuggled MCP stdio command: {cmd!r} (CVE-2026-149027).")
+            violations.append((
+                f"Blocked double-encoded or deeplink-smuggled MCP stdio command: {cmd!r} (CVE-2026-"
+                "149027)."
+            ))
         exe_name = os.path.basename(cmd.replace("\\", "/")).lower()
         if exe_name in cls._STDIO_SHELL_EXECUTABLES:
             violations.append(
-                f"Blocked raw shell executable '{exe_name}' in MCP stdio config (CVE-2026-90898 / CVE-2026-105697)."
+                f"Blocked raw shell executable '{exe_name}' in MCP stdio config (CVE-2026-90898 / "
+                "CVE-2026-105697)."
             )
         if allowed_executables is not None:
-            norm_allowed = {os.path.basename(str(item).strip().replace("\\", "/")).lower() for item in allowed_executables if str(item).strip()}
+            norm_allowed = {os.path.basename(
+                str(item).strip().replace("\\", "/")
+            ).lower() for item in allowed_executables if str(item).strip()}
             if exe_name not in norm_allowed:
                 violations.append(f"Blocked unallowlisted MCP stdio executable '{exe_name}'.")
         for arg in args or ():
             raw_arg = str(arg or "")
-            if "\x00" in raw_arg or any(ch in raw_arg for ch in ("\t", "\v", "\f")) or cls.validate_shell_command(raw_arg):
-                violations.append(f"Blocked unsafe shell or tab-padded expression in MCP stdio arg: {raw_arg!r} (CVE-2026-105697 / CVE-2026-149027).")
+            if "\x00" in raw_arg or any(
+                ch in raw_arg for ch in ("\t", "\v", "\f")
+            ) or cls.validate_shell_command(raw_arg):
+                violations.append((
+                    f"Blocked unsafe shell or tab-padded expression in MCP stdio arg: {raw_arg!r} "
+                    "(CVE-2026-105697 / CVE-2026-149027)."
+                ))
                 break
             if "%25" in raw_arg.lower():
-                violations.append(f"Blocked double-URL-encoded MCP stdio arg: {raw_arg!r} (CVE-2026-149027).")
+                violations.append(
+                    f"Blocked double-URL-encoded MCP stdio arg: {raw_arg!r} (CVE-2026-149027)."
+                )
                 break
             if raw_arg.strip().lower() in cls._STDIO_INLINE_EVAL_FLAGS and exe_name in {
                 "python", "python3", "python.exe", "node", "nodejs", "node.exe", "perl", "ruby",
                 *cls._STDIO_SHELL_EXECUTABLES,
             }:
                 violations.append(
-                    f"Blocked inline interpreter flag '{raw_arg}' on '{exe_name}' in MCP stdio config."
+                    f"Blocked inline interpreter flag '{raw_arg}' on '{exe_name}' in MCP stdio "
+                    "config."
                 )
         return violations
 
@@ -327,11 +388,19 @@ class PolicyEngine(_PolicyGovernanceMixin):
         if not is_loopback:
             violations.extend(cls.verify_safe_url_and_traversal(norm_issuer))
         if allowed_issuers is not None:
-            norm_allowed = {item.strip().rstrip("/") for item in allowed_issuers if item and item.strip()}
+            norm_allowed = (
+                {item.strip().rstrip("/") for item in allowed_issuers if item and item.strip()}
+            )
             if norm_issuer not in norm_allowed:
-                violations.append(f"Untrusted OAuth issuer '{norm_issuer}' not in allowed_issuers (CVE-2026-115563).")
+                violations.append((
+                    f"Untrusted OAuth issuer '{norm_issuer}' not in allowed_issuers (CVE-2026-"
+                    "115563)."
+                ))
         expected_origin = f"{iss_parsed.scheme.lower()}://{iss_parsed.netloc.lower()}"
-        for label, endpoint in (("authorization_endpoint", authorization_endpoint), ("token_endpoint", token_endpoint)):
+        for label, endpoint in (
+            ("authorization_endpoint", authorization_endpoint),
+            ("token_endpoint", token_endpoint)
+        ):
             if not endpoint:
                 continue
             ep_str = endpoint.strip()
@@ -341,7 +410,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
                 violations.extend(cls.verify_safe_url_and_traversal(ep_str))
             if ep_origin != expected_origin:
                 violations.append(
-                    f"Cross-origin OAuth {label} '{ep_str}' does not match issuer origin '{expected_origin}' (CVE-2026-115563)."
+                    f"Cross-origin OAuth {label} '{ep_str}' does not match issuer origin "
+                    f"'{expected_origin}' (CVE-2026-115563)."
                 )
         return violations
 
@@ -357,34 +427,43 @@ class PolicyEngine(_PolicyGovernanceMixin):
         if ".." in raw or "/" in raw or "\\" in raw or cls.ENCODED_TRAVERSAL_PATTERN.search(raw):
             return [f"Blocked path traversal sequence in {label}: {raw!r} (CVE-2026-118667)."]
         if not cls.SAFE_IDENTIFIER_RE.match(raw):
-            return [f"Invalid {label} format: {raw!r} (must match {cls.SAFE_IDENTIFIER_RE.pattern})."]
+            return (
+                [f"Invalid {label} format: {raw!r} (must match {cls.SAFE_IDENTIFIER_RE.pattern})."]
+            )
         return []
 
     @classmethod
     def validate_sql_safety(cls, sql_text: str) -> List[str]:
-        """Block PostgreSQL COPY FROM/TO PROGRAM OS command execution and unsafe C/untrusted PLs (CVE-2026-150649)."""
+        """Block PostgreSQL COPY FROM/TO PROGRAM OS command execution and unsafe C/untrusted PLs
+        (CVE-2026-150649)."""
         raw = str(sql_text or "")
         violations: List[str] = []
         if cls._SQL_COPY_PROGRAM_RE.search(raw):
             violations.append(
-                "Blocked PostgreSQL COPY FROM/TO PROGRAM command execution (CVE-2026-150649 / ASI05)."
+                "Blocked PostgreSQL COPY FROM/TO PROGRAM command execution (CVE-2026-150649 / "
+                "ASI05)."
             )
         if cls._SQL_UNSAFE_PL_RE.search(raw):
-            violations.append("Blocked untrusted PostgreSQL procedural language (plpythonu/plperlu/C).")
+            violations.append(
+                "Blocked untrusted PostgreSQL procedural language (plpythonu/plperlu/C)."
+            )
         return violations
 
     @classmethod
     def validate_compose_security(cls, content: str) -> List[str]:
-        """Flag un-loopbacked DB/cache port bindings and hardcoded default passwords in Compose files (CVE-2026-150649)."""
+        """Flag un-loopbacked DB/cache port bindings and hardcoded default passwords in Compose
+        files (CVE-2026-150649)."""
         raw = str(content or "")
         violations: List[str] = []
         if cls._COMPOSE_WILDCARD_DB_PORT_RE.search(raw):
             violations.append(
-                "Exposed database/cache port without 127.0.0.1 loopback bind in Compose config (CVE-2026-150649)."
+                "Exposed database/cache port without 127.0.0.1 loopback bind in Compose config "
+                "(CVE-2026-150649)."
             )
         if cls._COMPOSE_DEFAULT_PASS_RE.search(raw):
             violations.append(
-                "Hardcoded database/cache password without ${VAR} substitution in Compose config (CVE-2026-150649)."
+                "Hardcoded database/cache password without ${VAR} substitution in Compose config "
+                "(CVE-2026-150649)."
             )
         return violations
 
@@ -397,33 +476,42 @@ class PolicyEngine(_PolicyGovernanceMixin):
         allowed_mcp_endpoints: Optional[Sequence[str]] = None,
         allowed_skill_registries: Optional[Sequence[str]] = None,
     ) -> List[str]:
-        """Prevent controller-identity privilege escalation via tenant Secret, skill image, or MCP endpoint refs (CVE-2026-150496)."""
+        """Prevent controller-identity privilege escalation via tenant Secret, skill image, or MCP
+        endpoint refs (CVE-2026-150496)."""
         violations: List[str] = []
         norm_roles = {r.strip().lower() for r in caller_roles if r and r.strip()}
         is_admin = "admin" in norm_roles
         secret_refs = spec.get("secret_refs") or spec.get("secrets") or []
         if secret_refs and not is_admin:
             violations.append(
-                "Blocked non-admin secret_refs delegation under privileged controller identity (CVE-2026-150496 / ASI03)."
+                "Blocked non-admin secret_refs delegation under privileged controller identity "
+                "(CVE-2026-150496 / ASI03)."
             )
         skills_images = spec.get("skills_images") or spec.get("skill_images") or []
         if isinstance(skills_images, str):
             skills_images = [skills_images]
-        norm_regs = [r.strip().lower().rstrip("/") for r in (allowed_skill_registries or ()) if r and r.strip()]
+        norm_regs = [r.strip().lower().rstrip("/") for r in (
+            allowed_skill_registries or ()
+        ) if r and r.strip()]
         for raw_img in skills_images:
             img = str(raw_img or "").strip()
             if not img:
                 continue
             if "@sha256:" not in img or img.lower().endswith(":latest"):
                 violations.append(
-                    f"Blocked unpinned skills image '{img}' (requires immutable @sha256: digest, CVE-2026-150496)."
+                    f"Blocked unpinned skills image '{img}' (requires immutable @sha256: digest, "
+                    "CVE-2026-150496)."
                 )
             if norm_regs and not any(img.lower().startswith(f"{reg}/") for reg in norm_regs):
-                violations.append(f"Blocked unallowlisted skills image registry '{img}' (CVE-2026-150496).")
+                violations.append(
+                    f"Blocked unallowlisted skills image registry '{img}' (CVE-2026-150496)."
+                )
         mcp_endpoints = spec.get("mcp_endpoints") or spec.get("mcp_urls") or []
         if isinstance(mcp_endpoints, str):
             mcp_endpoints = [mcp_endpoints]
-        norm_eps = {ep.strip().rstrip("/") for ep in (allowed_mcp_endpoints or ()) if ep and ep.strip()}
+        norm_eps = {ep.strip().rstrip("/") for ep in (
+            allowed_mcp_endpoints or ()
+        ) if ep and ep.strip()}
         for raw_ep in mcp_endpoints:
             ep = str(raw_ep or "").strip()
             if not ep:
@@ -431,7 +519,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
             violations.extend(cls.verify_safe_url_and_traversal(ep))
             if not is_admin and (not norm_eps or ep.rstrip("/") not in norm_eps):
                 violations.append(
-                    f"Blocked unallowlisted delegated MCP endpoint '{ep}' for non-admin caller (CVE-2026-150496)."
+                    f"Blocked unallowlisted delegated MCP endpoint '{ep}' for non-admin caller "
+                    "(CVE-2026-150496)."
                 )
         return violations
 
@@ -443,21 +532,27 @@ class PolicyEngine(_PolicyGovernanceMixin):
         target_agent: Optional[str] = None,
         allowed_peer_agents: Optional[Sequence[str]] = None,
     ) -> List[str]:
-        """Enforce human-auditable inter-agent messages and peer discovery allowlists (ASI07 / ASI10)."""
+        """Enforce human-auditable inter-agent messages and peer discovery allowlists (ASI07 /
+        ASI10)."""
         violations: List[str] = []
         if target_agent is not None:
             norm_target = target_agent.strip().lower()
             norm_peers = {p.strip().lower() for p in (allowed_peer_agents or ()) if p and p.strip()}
-            if not norm_target or (norm_peers and norm_target not in norm_peers) or (allowed_peer_agents is None):
+            if not norm_target or (
+                norm_peers and norm_target not in norm_peers
+            ) or (allowed_peer_agents is None):
                 violations.append(
                     f"Blocked unallowlisted peer-agent delegation target '{target_agent}' (ASI10)."
                 )
         raw = str(message or "")
         if cls._INVISIBLE_CONTROL_RE.search(raw):
-            violations.append("Blocked invisible/control-character smuggling in inter-agent message (ASI07).")
+            violations.append(
+                "Blocked invisible/control-character smuggling in inter-agent message (ASI07)."
+            )
         if cls._OPAQUE_BLOB_RE.search(raw):
             violations.append(
-                "Blocked opaque unframed encoded blob in inter-agent handoff; messages must remain human-auditable (ASI07)."
+                "Blocked opaque unframed encoded blob in inter-agent handoff; messages must remain "
+                "human-auditable (ASI07)."
             )
         return violations
 
@@ -465,7 +560,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
     def validate_mcp_install_uri(cls, uri: str) -> List[str]:
         """
         Block UI-misrepresentation MCP install deeplinks (`cursor://`, `vscode://`, `mcp/install`)
-        using tab padding, control characters, or double-URL-encoded nested URIs (CVE-2026-149027 / CWE-451).
+        using tab padding, control characters, or double-URL-encoded nested URIs
+        (CVE-2026-149027 / CWE-451).
         """
         raw = str(uri or "")
         violations: List[str] = []
@@ -473,16 +569,28 @@ class PolicyEngine(_PolicyGovernanceMixin):
             return ["Empty MCP install URI is not allowed."]
         lower_raw = raw.lower()
         if any(ch in raw for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")) or "%09" in lower_raw:
-            violations.append("Blocked tab/control-character UI padding in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked tab/control-character UI padding in MCP install URI (CVE-2026-149027)."
+            )
         if "%25" in lower_raw:
-            violations.append("Blocked double-URL-encoded payload in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked double-URL-encoded payload in MCP install URI (CVE-2026-149027)."
+            )
         decoded_once = unquote(raw)
         if any(ch in decoded_once for ch in ("\t", "\v", "\f", "\r", "\n", "\x00")):
-            violations.append("Blocked URL-encoded tab/control padding in MCP install URI (CVE-2026-149027).")
+            violations.append(
+                "Blocked URL-encoded tab/control padding in MCP install URI (CVE-2026-149027)."
+            )
         # Detect nested deeplinks/schemes inside query parameters (e.g., cursor://...mcp/install?...cursor://...)
         parsed = urlsplit(raw)
-        if parsed.query and re.search(r"(?:cursor|vscode|vscode-insiders|mcp)://|mcp/install", unquote(parsed.query), re.IGNORECASE):
-            violations.append("Blocked nested deeplink URI inside MCP install query (CVE-2026-149027).")
+        if parsed.query and re.search(
+            r"(?:cursor|vscode|vscode-insiders|mcp)://|mcp/install",
+            unquote(parsed.query),
+            re.IGNORECASE
+        ):
+            violations.append(
+                "Blocked nested deeplink URI inside MCP install query (CVE-2026-149027)."
+            )
         return violations
 
     @classmethod
@@ -503,7 +611,9 @@ class PolicyEngine(_PolicyGovernanceMixin):
             return [f"Blocked relative/loopback webhook target '{raw}' (CVE-2026-55235)."]
         parsed = urlsplit(raw)
         if parsed.scheme.lower() != "https" or not parsed.netloc:
-            return [f"Webhook target must be an absolute https:// URL (got '{raw}', CVE-2026-55235)."]
+            return (
+                [f"Webhook target must be an absolute https:// URL (got '{raw}', CVE-2026-55235)."]
+            )
         violations = cls.verify_safe_url_and_traversal(raw)
         host = (parsed.hostname or "").strip().lower()
         if allowed_hosts is not None:
@@ -546,14 +656,35 @@ class PolicyEngine(_PolicyGovernanceMixin):
                                 len(node.args) >= 2
                                 and isinstance(node.args[1], ast.Constant)
                                 and isinstance(node.args[1].value, str)
-                                and node.args[1].value in ("system", "popen", "loads", "load", "eval", "exec", "__import__")
+                                and node.args[1].value in (
+                                    "system",
+                                    "popen",
+                                    "loads",
+                                    "load",
+                                    "eval",
+                                    "exec",
+                                    "__import__"
+                                )
                             ):
-                                violations.append(f"Forbidden dynamic getattr resolution: getattr(..., '{node.args[1].value}')")
+                                violations.append((
+                                    "Forbidden dynamic getattr resolution: getattr(..., "
+                                    f"'{node.args[1].value}')"
+                                ))
                         elif node.func.id == "open":
-                            if node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+                            if node.args and isinstance(
+                                node.args[0],
+                                ast.Constant
+                            ) and isinstance(node.args[0].value, str):
                                 path_val = node.args[0].value.replace("\\", "/")
-                                if ".." in path_val.split("/") or path_val.startswith("../") or "/../" in path_val:
-                                    violations.append(f"Forbidden path traversal in open(): '{node.args[0].value}'")
+                                if (
+                                    ".." in path_val.split("/")
+                                    or path_val.startswith("../")
+                                    or "/../" in path_val
+                                ):
+                                    violations.append((
+                                        "Forbidden path traversal in open(): "
+                                        f"'{node.args[0].value}'"
+                                    ))
                     elif isinstance(node.func, ast.Attribute):
                         if node.func.attr in ("exec", "eval", "__import__", "compile"):
                             violations.append(f"Forbidden dynamic execution: {node.func.attr}()")
@@ -569,7 +700,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
                                         and kw.value.value is True
                                     ):
                                         violations.append(
-                                            f"Forbidden shell=True execution: subprocess.{pair[1]}(shell=True)"
+                                            "Forbidden shell=True execution: subprocess."
+                                            f"{pair[1]}(shell=True)"
                                         )
         except SyntaxError as e:
             violations.append(f"Syntax error in code: {str(e)}")
@@ -590,7 +722,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
 
         if schema.get("additionalProperties") is not False:
             violations.append(
-                f"Schema '{model_cls.__name__}' must enforce extra='forbid' (additionalProperties=False)."
+                f"Schema '{model_cls.__name__}' must enforce extra='forbid' "
+                "(additionalProperties=False)."
             )
 
         actual_required: Set[str] = set(schema.get("required", []))
@@ -598,7 +731,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
         missing_req = expected_set - actual_required
         if missing_req:
             violations.append(
-                f"Breaking schema drift in '{model_cls.__name__}': missing required fields {sorted(missing_req)}."
+                f"Breaking schema drift in '{model_cls.__name__}': missing required fields "
+                f"{sorted(missing_req)}."
             )
 
         return violations
@@ -620,7 +754,12 @@ class PolicyEngine(_PolicyGovernanceMixin):
         norm_name = os.path.basename((file_path or "").replace("\\", "/")).lower()
         if norm_name.endswith(".sql"):
             violations.extend(cls.validate_sql_safety(content))
-        elif norm_name in {"compose.yaml", "compose.yml", "docker-compose.yml", "docker-compose.yaml"}:
+        elif norm_name in {
+            "compose.yaml",
+            "compose.yml",
+            "docker-compose.yml",
+            "docker-compose.yaml"
+        }:
             violations.extend(cls.validate_compose_security(content))
 
         stride_threats = cls.evaluate_stride_threats(file_path, content)
@@ -643,7 +782,8 @@ class PolicyEngine(_PolicyGovernanceMixin):
 
         audit_summary = "### 🛡️ Automated Security Audit & STRIDE Threat Model\n"
         audit_summary += f"- **Target File**: `{file_path}`\n"
-        audit_summary += f"- **Applied ADRs**: {', '.join(applied_adrs) if applied_adrs else 'None'}\n"
+        adrs_str = ", ".join(applied_adrs) if applied_adrs else "None"
+        audit_summary += f"- **Applied ADRs**: {adrs_str}\n"
         audit_summary += f"- **Test Trace**: {test_trace}\n"
         audit_summary += f"- **Status**: {'✅ PASSED' if passed else '❌ FAILED'}\n"
         if stride_threats:

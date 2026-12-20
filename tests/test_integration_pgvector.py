@@ -24,7 +24,10 @@ except Exception:
     _HAS_TESTCONTAINERS = False
 
 
-@pytest.mark.skipif(not _HAS_TESTCONTAINERS, reason="testcontainers-python not installed or Docker daemon unavailable")
+@pytest.mark.skipif(
+    not _HAS_TESTCONTAINERS,
+    reason="testcontainers-python not installed or Docker daemon unavailable"
+)
 def test_pgvector_container_integration():
     """
     Spins up pgvector/pgvector:pg16 container, applies schema.sql, and validates

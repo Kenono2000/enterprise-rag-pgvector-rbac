@@ -106,7 +106,9 @@ class TestCanonicalSanitizationContract:
 class TestDatabaseManagerDelegatesToCanonical:
     def test_manager_method_matches_canonical(self):
         for sample in (["engineer"], MALICIOUS_PAYLOADS, NON_STRING_CLAIMS, [], None):
-            assert DatabaseManager.sanitize_roles_for_query(sample) == sanitize_roles_for_query(sample)
+            assert DatabaseManager.sanitize_roles_for_query(sample) == sanitize_roles_for_query(
+                sample
+            )
 
     @pytest.mark.asyncio
     async def test_manager_secure_search_fail_closed_on_all_malicious(self):
@@ -231,7 +233,10 @@ class TestCloudAdaptersShareCanonicalContract:
                 captured["filters_json"] = kwargs["filters_json"]
                 return []
 
-        with patch("app.db.databricks_search.get_databricks_vector_client", return_value=_FakeDatabricks()):
+        with patch(
+            "app.db.databricks_search.get_databricks_vector_client",
+            return_value=_FakeDatabricks()
+        ):
             await DatabricksSearchAdapter().search(
                 query_text="q",
                 query_vector=[0.1] * 1536,

@@ -78,7 +78,9 @@ def check_markdown_mermaid(files: Dict[str, str]) -> List[str]:
                 if line.rstrip().endswith("`"):
                     errors.append(f"{path}:{lineno}: Stray trailing backtick in Mermaid block")
                 if "-->|" in line and '-->|"' not in line:
-                    errors.append(f"{path}:{lineno}: Unquoted Mermaid edge label (use -->|\"Label\"|)")
+                    errors.append(
+                        f"{path}:{lineno}: Unquoted Mermaid edge label (use -->|\"Label\"|)"
+                    )
     return errors
 
 
@@ -104,9 +106,13 @@ def format_detailed_report(report: Any, files: Dict[str, str]) -> str:
     if not report.findings:
         return report.to_agent_feedback()
     header = (
-        f"QUALITY_GATE_PASSED (audit_id={report.audit_id}, files={report.checked_files}, warnings={report.warning_count}):"
+        f"QUALITY_GATE_PASSED (audit_id={report.audit_id}, files={report.checked_files}, "
+        f"warnings={report.warning_count}):"
         if report.passed
-        else f"QUALITY_GATE_FAILED (audit_id={report.audit_id}, blocking={report.blocking_count}, warnings={report.warning_count}):"
+        else (
+            f"QUALITY_GATE_FAILED (audit_id={report.audit_id}, blocking={report.blocking_count}, "
+            f"warnings={report.warning_count}):"
+        )
     )
     lines = [header]
     for f in report.findings:
@@ -123,14 +129,41 @@ def format_detailed_report(report: Any, files: Dict[str, str]) -> str:
 
 
 def main(argv: List[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Run AI Code Agent & Manual Commit Quality Control Gate.")
+    parser = argparse.ArgumentParser(
+        description="Run AI Code Agent & Manual Commit Quality Control Gate."
+    )
     parser.add_argument("paths", nargs="*", help="Files or directories to inspect.")
-    parser.add_argument("--staged", action="store_true", help="Inspect git staged changes for manual commit proving.")
-    parser.add_argument("--commit", default=None, help="Inspect files changed in a specific git commit.")
-    parser.add_argument("--allow-prefix", action="append", default=[], help="Restrict edits to allowed path prefixes.")
-    parser.add_argument("--policy", default=None, help="Path to declarative .quality-gate.yaml policy file.")
-    parser.add_argument("--no-ruff", action="store_true", help="Skip Ruff PEP 8/format standards check.")
-    parser.add_argument("--prove", default=None, help="Write verifiable QualityProofAttestation JSON to this path.")
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Inspect git staged changes for manual commit proving."
+    )
+    parser.add_argument(
+        "--commit",
+        default=None,
+        help="Inspect files changed in a specific git commit."
+    )
+    parser.add_argument(
+        "--allow-prefix",
+        action="append",
+        default=[],
+        help="Restrict edits to allowed path prefixes."
+    )
+    parser.add_argument(
+        "--policy",
+        default=None,
+        help="Path to declarative .quality-gate.yaml policy file."
+    )
+    parser.add_argument(
+        "--no-ruff",
+        action="store_true",
+        help="Skip Ruff PEP 8/format standards check."
+    )
+    parser.add_argument(
+        "--prove",
+        default=None,
+        help="Write verifiable QualityProofAttestation JSON to this path."
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON report.")
     args = parser.parse_args(argv)
 
@@ -170,7 +203,9 @@ def main(argv: List[str] | None = None) -> int:
     )
 
     rules_cfg = policy.get("rules") or {}
-    ruff_enabled = not (args.no_ruff or bool(policy.get("no_ruff", False)) or rules_cfg.get("RUFF") is False)
+    ruff_enabled = not (
+        args.no_ruff or bool(policy.get("no_ruff", False)) or rules_cfg.get("RUFF") is False
+    )
     if ruff_enabled:
         log("[STEP] Running RuffStandardsGate")
         ruff_findings = RuffStandardsGate().inspect_paths(list(files.keys()))

@@ -177,7 +177,10 @@ ERROR_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     # Failed / failure indicators in actual code (not comments)
     (
         "failed.failure",
-        re.compile(r'status\s*=\s*["\']failed["\']|returncode\s*!=\s*0|returncode\s*==\s*1', re.IGNORECASE),
+        re.compile(
+            r'status\s*=\s*["\']failed["\']|returncode\s*!=\s*0|returncode\s*==\s*1',
+            re.IGNORECASE
+        ),
     ),
     # Except blocks
     (
@@ -233,7 +236,11 @@ def scan_file(
 
         # Skip pure comment lines for event/error detection to avoid false positives
         # from documentation text that mentions these terms
-        is_comment = stripped.startswith("#") or stripped.startswith("//") or stripped.startswith("/*")
+        is_comment = (
+            stripped.startswith("#")
+            or stripped.startswith("//")
+            or stripped.startswith("/*")
+        )
 
         if include_events and not is_comment:
             for category, pattern in EVENT_PATTERNS:
@@ -345,7 +352,8 @@ def main() -> int:
 
         print("\n" + "=" * 80)
         print(
-            f"[SUMMARY] Files scanned: {len(files)} | Events: {len(all_events)} | Errors: {len(all_errors)}"
+            f"[SUMMARY] Files scanned: {len(files)} | Events: {len(all_events)} | Errors: "
+            f"{len(all_errors)}"
         )
     else:
         result = {

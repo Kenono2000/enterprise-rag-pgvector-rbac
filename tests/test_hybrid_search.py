@@ -152,7 +152,8 @@ async def test_database_manager_hybrid_search_zero_trust_empty_roles():
 
 
 def test_rerank_candidates_deterministic_fallback():
-    """Verify rerank_candidates scores candidates combining similarity, query term overlap, and RRF."""
+    """Verify rerank_candidates scores candidates combining similarity, query term overlap, and RRF.
+    """
     candidates = [
         {
             "document_id": "doc-low",
@@ -164,7 +165,9 @@ def test_rerank_candidates_deterministic_fallback():
         {
             "document_id": "doc-high",
             "title": "Exact Architecture",
-            "content": "Detailed microservices architecture and zero-trust authentication guidelines.",
+            "content": (
+                "Detailed microservices architecture and zero-trust authentication guidelines."
+            ),
             "similarity": 0.90,
             "rrf_score": 0.03,
         },
@@ -178,7 +181,8 @@ def test_rerank_candidates_deterministic_fallback():
 
 
 def test_grounding_guardrail_valid_citation():
-    """Verify GroundingGuardrail accepts answers with exact [Doc: <Title>, Chunk <Index>] citations."""
+    """Verify GroundingGuardrail accepts answers with exact [Doc: <Title>, Chunk <Index>] citations.
+    """
     context = [{"title": "Q3 Financial Audit", "chunk_index": 0}]
     answer = "Operating margins increased by 14.2% [Doc: Q3 Financial Audit, Chunk 0]."
 
@@ -191,7 +195,9 @@ def test_grounding_guardrail_valid_citation():
 def test_grounding_guardrail_explicit_unknown_admission():
     """Verify GroundingGuardrail accepts explicit admission when information is missing."""
     context = []
-    answer = "I do not have sufficient information in the authorized documents to answer this question."
+    answer = (
+        "I do not have sufficient information in the authorized documents to answer this question."
+    )
 
     eval_result = GroundingGuardrail.validate_response(answer, context)
     assert eval_result["grounded"] is True
@@ -274,8 +280,18 @@ async def test_hybrid_search_prefiltering_prevents_recall_starvation():
     mock_pool = MagicMock()
     mock_pool.acquire.return_value = MockPoolAcquire()
 
-    with patch.object(DatabaseManager, "get_pool", new_callable=AsyncMock, return_value=mock_pool), \
-         patch.object(DatabaseManager, "configure_iterative_scan", new_callable=AsyncMock, return_value=True):
+    with patch.object(
+        DatabaseManager,
+        "get_pool",
+        new_callable=AsyncMock,
+        return_value=mock_pool
+    ), \
+         patch.object(
+             DatabaseManager,
+             "configure_iterative_scan",
+             new_callable=AsyncMock,
+             return_value=True
+         ):
         results = await DatabaseManager.hybrid_search(
             query_text="compliance verification",
             query_vector=[0.05] * 1536,

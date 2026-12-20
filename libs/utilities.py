@@ -296,7 +296,8 @@ def split_chunks(
     Pre-calculates parent document summaries and prepends Contextual Chunk Headers
     (`[Document Context: <id> | Section: <sec> | Summary: <summary>]`) to elevate
     RAG Context Precision > 0.90 across multi-document queries.
-    Attaches page, chunk_index, source, document_id, doc_summary, and contextual_header to each chunk.
+    Attaches page, chunk_index, source, document_id, doc_summary, and contextual_header
+    to each chunk.
     """
     if separators is None:
         # Markdown-table aware: keep `|---|` alignment rows and row separators
@@ -349,7 +350,8 @@ def split_chunks(
 
     chunks = text_splitter.split_documents(documents)
 
-    # Attach chunk metadata: page, chunk_index, source, document_id, chunk_id, and contextual headers
+    # Attach chunk metadata: page, chunk_index, source, document_id, chunk_id, and contextual
+    # headers
     doc_chunk_counters: dict[str, int] = {}
     active_section_by_source: dict[str, str | None] = {}
     for chunk in chunks:
@@ -461,7 +463,8 @@ def embed_chunks_with_retry(
     embeddings: list[list[float]] = []
     total_batches = (len(texts) + batch_size - 1) // batch_size
     print(
-        f"🚀 Generating embeddings for {len(texts)} chunks across {total_batches} batches (batch_size={batch_size})..."
+        f"🚀 Generating embeddings for {len(texts)} chunks across {total_batches} batches (batch_"
+        f"size={batch_size})..."
     )
     for i in range(0, len(texts), batch_size):
         batch = texts[i : i + batch_size]

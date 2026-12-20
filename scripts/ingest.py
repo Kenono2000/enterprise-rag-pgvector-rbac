@@ -3,14 +3,16 @@ scripts/ingest.py
 -----------------
 Document ingestion pipeline for PostgreSQL 16 + pgvector.
 Supports normalized schema (documents + document_chunks) with dual indexing (HNSW halfvec + GIN),
-Contextual Chunk Headers, cryptographic SHA-256 de-duplication, batched embeddings, and backward-compatible fallbacks.
+Contextual Chunk Headers, cryptographic SHA-256 de-duplication, batched embeddings, and
+backward-compatible fallbacks.
 Supported file types: .pdf, .md, .markdown, .docx, .txt, .json
 
 Usage:
     python scripts/ingest.py <path_to_file_or_directory> [path2 ...] [options]
 
 Parameters:
-    paths                  One or more file paths or directory paths to ingest (.pdf, .md, .markdown, .docx, .txt, .json).
+    paths                  One or more file paths or directory paths to ingest
+                           (.pdf, .md, .markdown, .docx, .txt, .json).
     --roles                Allowed RBAC roles for ingested documents (default: engineer).
                            Example: --roles engineer manager admin
     --force                Force re-ingestion of already existing documents.
@@ -52,7 +54,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "libs"))
 sys.path.insert(0, str(PROJECT_ROOT))
 
-# History tracking file (outside the repo or configurable via env var) to avoid re-ingesting the same JSON files.
+# History tracking file (outside the repo or configurable via env var) to avoid re-ingesting the
+# same JSON files.
 # Format: {"files": ["#PressOn.json", "I_Will_Not_Come_Down.json", ...]}
 # Separate from idisciple_history.json so JSON-import tracking is independent.
 import os
@@ -253,7 +256,10 @@ def ingest_data(
                     # 1. Upsert master document
                     cur.execute(
                         """
-                        INSERT INTO documents (document_id, title, source_path, file_hash, file_type, allowed_roles, updated_at)
+                        INSERT INTO documents (
+                            document_id, title, source_path, file_hash,
+                            file_type, allowed_roles, updated_at
+                        )
                         VALUES (%s, %s, %s, %s, %s, %s::jsonb, CURRENT_TIMESTAMP)
                         ON CONFLICT (document_id) DO UPDATE
                         SET title = EXCLUDED.title,
@@ -293,7 +299,10 @@ def ingest_data(
                     execute_values(
                         cur,
                         """
-                        INSERT INTO document_chunks (document_id, chunk_id, chunk_index, content, token_count, embedding, embedding_model)
+                        INSERT INTO document_chunks (
+                            document_id, chunk_id, chunk_index, content,
+                            token_count, embedding, embedding_model
+                        )
                         VALUES %s
                         ON CONFLICT (chunk_id) DO UPDATE
                         SET content = EXCLUDED.content,
@@ -406,7 +415,8 @@ def main():
                         db_files_to_process.append(file_path)
         except psycopg2.Error as e:
             print(
-                f"⚠️ Could not verify existing documents in database ({e}). Proceeding with all files."
+                f"⚠️ Could not verify existing documents in database ({e}). Proceeding with all "
+                "files."
             )
             db_files_to_process = files_to_process
 
@@ -439,7 +449,8 @@ def main():
         all_files = processed_files | set(newly_processed_files)
         save_processed_files(all_files)
         print(
-            f"📝 History updated: {len(newly_processed_files)} new file(s) tracked in {HISTORY_FILE}"
+            f"📝 History updated: {len(newly_processed_files)} "
+            f"new file(s) tracked in {HISTORY_FILE}"
         )
 
     # Move ingested .json files to the sibling `imported` folder after DB insertion succeeds.

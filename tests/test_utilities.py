@@ -119,7 +119,8 @@ def test_split_chunks_attaches_semantic_metadata(tmp_path):
 
 
 def test_contextual_chunk_headers_elevate_context_precision():
-    """Verify Anthropic Contextual Chunk Headers disambiguate multi-document chunks and boost Context Precision > 0.90."""
+    """Verify Anthropic Contextual Chunk Headers disambiguate multi-document chunks and boost
+    Context Precision > 0.90."""
     q3_doc = Document(
         page_content=(
             "# Q3 2026 Enterprise Revenue Audit\n"
@@ -157,13 +158,21 @@ def test_contextual_chunk_headers_elevate_context_precision():
     assert ranked[0]["document_id"] == "q3_2026_audit"
     assert "Summary: Q3 2026 Enterprise Revenue Audit" in ranked[0]["content"]
 
-    header = build_contextual_chunk_header("FIN-2026-001", "Executive Q3 Financial Audit", "Margin Breakdown")
-    assert header == "[Document Context: FIN-2026-001 | Section: Margin Breakdown | Summary: Executive Q3 Financial Audit]"
+    header = build_contextual_chunk_header(
+        "FIN-2026-001",
+        "Executive Q3 Financial Audit",
+        "Margin Breakdown"
+    )
+    assert header ==(
+        "[Document Context: FIN-2026-001 | Section: Margin Breakdown | Summary: Executive Q3 "
+        "Financial Audit]"
+    )
     assert len(summarize_document_context("# Title\nBody text.", max_chars=80)) > 5
 
 
 def test_quantize_to_halfvec_compaction():
-    """Verify 16-bit halfvec quantization truncates to 1536-d, L2-normalizes, and casts to float16."""
+    """Verify 16-bit halfvec quantization truncates to 1536-d, L2-normalizes, and casts to float16.
+    """
     import math
     raw_3072 = [0.123456789] * 3072
     half_vec = quantize_to_halfvec(raw_3072, target_dim=1536)

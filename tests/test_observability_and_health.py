@@ -91,7 +91,8 @@ def test_observability_tracer_records_metrics_and_spans():
 
 
 def test_chat_completion_stream_sync_generator():
-    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream using the live model API."""
+    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream using the live
+    model API."""
     tokens = list(chat_completion_stream_sync("What are the quarterly figures?", model="gpt-5.4"))
     assert len(tokens) > 0
     full_text = "".join(tokens)
@@ -99,7 +100,8 @@ def test_chat_completion_stream_sync_generator():
 
 
 def test_observability_metrics_endpoint(monkeypatch):
-    """Verify /api/v1/metrics/observability returns structured telemetry summary and recent traces."""
+    """Verify /api/v1/metrics/observability returns structured telemetry summary and recent traces.
+    """
     from app.main import UserIdentity, get_current_user
 
     monkeypatch.setitem(

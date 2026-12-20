@@ -224,7 +224,13 @@ async def test_append_message_writes_when_thread_exists(mock_db):
 
 @pytest.mark.asyncio
 async def test_list_threads_prefilters_by_roles(mock_db):
-    mock_db.fetch = AsyncMock(return_value=[{"thread_id": "t1", "title": "T1", "created_by": "alice", "allowed_roles": ["engineer"], "created_at": None}])
+    mock_db.fetch = AsyncMock(return_value=[{
+        "thread_id": "t1",
+        "title": "T1",
+        "created_by": "alice",
+        "allowed_roles": ["engineer"],
+        "created_at": None
+    }])
     threads = await SharedMemoryStore.list_threads(user_roles=["engineer"], limit=5)
     assert len(threads) == 1
     assert threads[0]["thread_id"] == "t1"
@@ -246,8 +252,24 @@ async def test_store_fact_upsert_on_conflict(mock_db):
 async def test_recall_facts_ordering_and_limit(mock_db):
     mock_db.fetch = AsyncMock(
         return_value=[
-            {"memory_id": "a", "memory_key": "k1", "value": "v1", "source": "agent", "allowed_roles": ["engineer"], "created_at": None, "similarity": 0.9},
-            {"memory_id": "b", "memory_key": "k2", "value": "v2", "source": "agent", "allowed_roles": ["engineer"], "created_at": None, "similarity": 0.5},
+            {
+                "memory_id": "a",
+                "memory_key": "k1",
+                "value": "v1",
+                "source": "agent",
+                "allowed_roles": ["engineer"],
+                "created_at": None,
+                "similarity": 0.9
+            },
+            {
+                "memory_id": "b",
+                "memory_key": "k2",
+                "value": "v2",
+                "source": "agent",
+                "allowed_roles": ["engineer"],
+                "created_at": None,
+                "similarity": 0.5
+            },
         ]
     )
     result = await SharedMemoryStore.recall_facts(query="q", user_roles=["engineer"], top_k=2)
@@ -261,7 +283,15 @@ async def test_recall_facts_ordering_and_limit(mock_db):
 @pytest.mark.asyncio
 async def test_recall_chat_joins_threads_with_rbac(mock_db):
     mock_db.fetch = AsyncMock(
-        return_value=[{"message_id": "m1", "thread_id": "t1", "role": "user", "content": "hello", "metadata": {}, "created_at": None, "similarity": 0.8}]
+        return_value=[{
+            "message_id": "m1",
+            "thread_id": "t1",
+            "role": "user",
+            "content": "hello",
+            "metadata": {},
+            "created_at": None,
+            "similarity": 0.8
+        }]
     )
     result = await SharedMemoryStore._recall_chat(query="q", roles=["engineer"], top_k=5)
     assert len(result) == 1
@@ -422,7 +452,10 @@ async def test_agentic_memory_persistent_cross_session_context(mock_db):
             {
                 "memory_id": "mem-cost-opt-uuid",
                 "memory_key": "user_pref:cost_optimization_scaling",
-                "value": "User selected HNSW 16-bit halfvec compaction with dynamic ef_search scaling for AWS Bedrock RAG pipeline.",
+                "value": (
+                    "User selected HNSW 16-bit halfvec compaction with dynamic ef_search scaling "
+                    "for AWS Bedrock RAG pipeline."
+                ),
                 "source": "architect_agent",
                 "allowed_roles": ["cloud_architect", "engineer"],
                 "created_at": None,

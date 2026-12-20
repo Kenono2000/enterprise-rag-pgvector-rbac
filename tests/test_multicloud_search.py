@@ -143,7 +143,11 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
-         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch(
+             "app.main.DatabaseManager.check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
 
@@ -175,13 +179,21 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
 
 
 def test_main_query_routes_to_databricks_when_configured(monkeypatch):
-    """Verify that POST /api/v1/query dispatches to Databricks when RETRIEVAL_BACKEND='databricks'."""
+    """Verify that POST /api/v1/query dispatches to Databricks when RETRIEVAL_BACKEND='databricks'.
+    """
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
-         patch("app.db.databricks_search.databricks_hybrid_search", new_callable=AsyncMock) as mock_dbx_search, \
-         patch("app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch(
+             "app.db.databricks_search.databricks_hybrid_search",
+             new_callable=AsyncMock
+         ) as mock_dbx_search, \
+         patch(
+             "app.main.DatabaseManager.check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
 
@@ -252,13 +264,17 @@ async def test_mcp_gateway_routes_to_gcp(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_mcp_gateway_routes_to_databricks(monkeypatch):
-    """Verify FastMCP search_sdlc_context tool routes to Databricks when RETRIEVAL_BACKEND='databricks'."""
+    """Verify FastMCP search_sdlc_context tool routes to Databricks when
+    RETRIEVAL_BACKEND='databricks'."""
     from app.mcp.gateway import search_sdlc_context
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
 
     with patch("app.mcp.gateway.generate_embedding", new_callable=AsyncMock) as mock_emb, \
-         patch("app.db.databricks_search.databricks_hybrid_search", new_callable=AsyncMock) as mock_dbx_search, \
+         patch(
+             "app.db.databricks_search.databricks_hybrid_search",
+             new_callable=AsyncMock
+         ) as mock_dbx_search, \
          patch("app.mcp.gateway.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536

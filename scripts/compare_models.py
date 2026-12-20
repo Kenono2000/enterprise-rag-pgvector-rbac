@@ -107,14 +107,23 @@ async def evaluate_model_on_cases(model: str, cases: List[Dict[str, Any]]) -> Di
 def format_markdown_report(summary_a: Dict[str, Any], summary_b: Dict[str, Any]) -> str:
     """Format a side-by-side Markdown comparison table."""
     lines = [
-        "| Metric | Model A (`" + summary_a["model"] + "`) | Model B (`" + summary_b["model"] + "`) |",
+        (
+            "| Metric | Model A (`"
+            + summary_a["model"]
+            + "`) | Model B (`"
+            + summary_b["model"]
+            + "`) |"
+        ),
         "| :--- | ---: | ---: |",
         f"| Cases | {summary_a['cases']} | {summary_b['cases']} |",
         f"| Pass Rate | {summary_a['pass_rate']:.1%} | {summary_b['pass_rate']:.1%} |",
-        f"| Gate-Blocked Rate | {summary_a['gate_blocked_rate']:.1%} | {summary_b['gate_blocked_rate']:.1%} |",
-        f"| Avg Faithfulness | {summary_a['avg_faithfulness']:.3f} | {summary_b['avg_faithfulness']:.3f} |",
+        f"| Gate-Blocked Rate | {summary_a['gate_blocked_rate']:.1%} | "
+        f"{summary_b['gate_blocked_rate']:.1%} |",
+        f"| Avg Faithfulness | {summary_a['avg_faithfulness']:.3f} | "
+        f"{summary_b['avg_faithfulness']:.3f} |",
         f"| Avg Composite | {summary_a['avg_composite']:.3f} | {summary_b['avg_composite']:.3f} |",
-        f"| Avg Latency (ms) | {summary_a['avg_duration_ms']:.2f} | {summary_b['avg_duration_ms']:.2f} |",
+        f"| Avg Latency (ms) | {summary_a['avg_duration_ms']:.2f} | "
+        f"{summary_b['avg_duration_ms']:.2f} |",
         f"| Total Tokens | {summary_a['total_tokens']} | {summary_b['total_tokens']} |",
     ]
     return "\n".join(lines)
@@ -125,7 +134,11 @@ async def main() -> None:
     parser.add_argument("--model-a", default="gpt-5-mini", help="Baseline model name")
     parser.add_argument("--model-b", default="gemini-3.8-flash", help="Candidate model name")
     parser.add_argument("--cases-json", default="", help="Optional path to JSON list of eval cases")
-    parser.add_argument("--output-json", default="", help="Optional path to write detailed JSON report")
+    parser.add_argument(
+        "--output-json",
+        default="",
+        help="Optional path to write detailed JSON report"
+    )
     args = parser.parse_args()
 
     cases = DEFAULT_CASES

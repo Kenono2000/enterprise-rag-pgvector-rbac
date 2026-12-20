@@ -72,11 +72,27 @@ MAX_GET_THREAD_MESSAGES_LIMIT = 200
 class MemoryChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: Optional[str] = Field(default=None, description="Existing thread ID to continue; omitted to create a new thread.")
-    message: str = Field(..., min_length=1, description="The chat message to append to the shared thread.")
-    role: str = Field(default="user", description="Message author role label (user / assistant / agent).")
-    allowed_roles: List[str] = Field(default_factory=lambda: ["engineer"], description="Roles authorized to read this thread.")
-    metadata: Optional[Dict[str, Any]] = Field(default=None, description="Optional structured context attached to the message.")
+    thread_id: Optional[str] = Field(
+        default=None,
+        description="Existing thread ID to continue; omitted to create a new thread."
+    )
+    message: str = Field(
+        ...,
+        min_length=1,
+        description="The chat message to append to the shared thread."
+    )
+    role: str = Field(
+        default="user",
+        description="Message author role label (user / assistant / agent)."
+    )
+    allowed_roles: List[str] = Field(
+        default_factory=lambda: ["engineer"],
+        description="Roles authorized to read this thread."
+    )
+    metadata: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Optional structured context attached to the message."
+    )
 
     @field_validator("thread_id")
     @classmethod
@@ -100,7 +116,10 @@ class MemoryRecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(..., min_length=1, description="Natural-language recall query.")
-    user_roles: List[str] = Field(default_factory=list, description="Caller roles for RBAC pre-filtering.")
+    user_roles: List[str] = Field(
+        default_factory=list,
+        description="Caller roles for RBAC pre-filtering."
+    )
     top_k: int = Field(default=5, ge=1, le=50, description="Maximum memories/messages to return.")
     scope: str = Field(default="all", description="'chat', 'facts', or 'all'.")
 
@@ -119,8 +138,14 @@ class MemoryFactRequest(BaseModel):
 
     key: str = Field(..., min_length=1, description="Stable fact key (e.g. 'prefers_dark_mode').")
     value: str = Field(..., min_length=1, description="Fact text/value to remember.")
-    allowed_roles: List[str] = Field(default_factory=lambda: ["engineer"], description="Roles authorized to read this fact.")
-    source: str = Field(default="agent", description="Provenance label (agent name, tool, or 'chat').")
+    allowed_roles: List[str] = Field(
+        default_factory=lambda: ["engineer"],
+        description="Roles authorized to read this fact."
+    )
+    source: str = Field(
+        default="agent",
+        description="Provenance label (agent name, tool, or 'chat')."
+    )
 
 
 class MemoryFactResponse(BaseModel):
@@ -264,7 +289,10 @@ class SharedMemoryStore:
             user_roles if user_roles is not None else (allowed_roles or [])
         )
         if not caller_roles:
-            logger.warning("append_message refused for thread=%s: no caller roles (fail-closed).", thread_id)
+            logger.warning(
+                "append_message refused for thread=%s: no caller roles (fail-closed).",
+                thread_id
+            )
             return None
         from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
@@ -276,7 +304,10 @@ class SharedMemoryStore:
         stored_message = cleaned_message
         msg_metadata = dict(metadata or {})
         if PromptInjectionSanitizer.detect(message):
-            logger.warning("Potential indirect prompt injection detected in shared chat message thread=%s", thread_id)
+            logger.warning(
+                "Potential indirect prompt injection detected in shared chat message thread=%s",
+                thread_id
+            )
             msg_metadata["injection_detected"] = True
             stored_message = PromptInjectionSanitizer.fence_untrusted_text(
                 cleaned_message, source=f"shared_chat_{thread_id}"
@@ -297,7 +328,11 @@ class SharedMemoryStore:
                     return None
                 thread_roles = _coerce_roles(thread_roles_raw)
                 if not set(caller_roles).intersection(thread_roles):
-                    logger.warning("append_message: caller roles %s cannot access thread %s; refusing.", caller_roles, thread_id)
+                    logger.warning(
+                        "append_message: caller roles %s cannot access thread %s; refusing.",
+                        caller_roles,
+                        thread_id
+                    )
                     return None
                 msg_id = str(uuid.uuid4())
                 await conn.execute(
@@ -340,7 +375,8 @@ class SharedMemoryStore:
                 try:
                     rows = await conn.fetch(
                         """
-                        SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at
+                        SELECT m.message_id, m.thread_id, m.role, m.content,
+                               m.metadata, m.created_at
                         FROM shared_chat_messages m
                         JOIN shared_chat_threads t ON t.thread_id = m.thread_id
                         WHERE m.thread_id = $1 AND t.allowed_roles ?| $2::text[]
@@ -433,15 +469,24 @@ class SharedMemoryStore:
         """
         roles = sanitize_roles_for_query(allowed_roles)
         if not roles:
-            logger.warning("store_fact refused for key=%s: no valid allowed_roles (fail-closed).", key)
+            logger.warning(
+                "store_fact refused for key=%s: no valid allowed_roles (fail-closed).",
+                key
+            )
             return None
         from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 
         if PromptInjectionSanitizer.detect(value):
-            logger.warning("store_fact refused for key=%s: potential memory injection (MINJA) detected.", key)
+            logger.warning(
+                "store_fact refused for key=%s: potential memory injection (MINJA) detected.",
+                key
+            )
             return None
         if SecretScanner().scan(value, file_path=f"agent_memories:{key}"):
-            logger.warning("store_fact refused for key=%s: raw credential/secret detected (ASI06 DLP guard).", key)
+            logger.warning(
+                "store_fact refused for key=%s: raw credential/secret detected (ASI06 DLP guard).",
+                key
+            )
             return None
         safe_key = _safe_key(key)
         try:
@@ -451,7 +496,9 @@ class SharedMemoryStore:
             async with pool.acquire() as conn:
                 await conn.execute(
                     """
-                    INSERT INTO agent_memories (memory_id, memory_key, value, source, allowed_roles, embedding)
+                    INSERT INTO agent_memories (
+                        memory_id, memory_key, value, source, allowed_roles, embedding
+                    )
                     VALUES ($1, $2, $3, $4, $5::jsonb, $6::vector)
                     ON CONFLICT (memory_key) DO UPDATE SET
                         value = EXCLUDED.value,
@@ -495,7 +542,10 @@ class SharedMemoryStore:
             user_roles if user_roles is not None else allowed_roles
         )
         if not roles or not caller_roles:
-            logger.warning("store_thread_summary refused for thread=%s: no valid roles (fail-closed).", thread_id)
+            logger.warning(
+                "store_thread_summary refused for thread=%s: no valid roles (fail-closed).",
+                thread_id
+            )
             return None
         try:
             pool = await DatabaseManager.get_pool()
@@ -509,12 +559,19 @@ class SharedMemoryStore:
             return None
         thread_roles = _coerce_roles(thread_roles_raw)
         if not set(caller_roles).intersection(thread_roles):
-            logger.warning("store_thread_summary: caller roles %s cannot access thread %s; refusing.", caller_roles, thread_id)
+            logger.warning(
+                "store_thread_summary: caller roles %s cannot access thread %s; refusing.",
+                caller_roles,
+                thread_id
+            )
             return None
         # Never widen visibility beyond the source thread's access contract.
         safe_roles = [r for r in roles if r in thread_roles]
         if not safe_roles:
-            logger.warning("store_thread_summary refused for thread=%s: requested roles not on thread (fail-closed).", thread_id)
+            logger.warning((
+                "store_thread_summary refused for thread=%s: requested roles not on thread (fail-"
+                "closed)."
+            ), thread_id)
             return None
         key = f"thread_summary:{thread_id}"
         value = summary
@@ -581,7 +638,9 @@ class SharedMemoryStore:
                     rows = await conn.fetch(
                         """
                         SELECT memory_id, memory_key, value, source, allowed_roles, created_at,
-                               1 - (embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+                               1 - (
+                                   embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                               ) AS similarity
                         FROM agent_memories
                         WHERE allowed_roles ?| $2::text[]
                         ORDER BY embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
@@ -646,10 +705,20 @@ class SharedMemoryStore:
         include_facts = scope in ("facts", "all")
 
         if include_facts:
-            result["memories"] = await cls.recall_facts(query, user_roles, top_k, ef_search=ef_search)
+            result["memories"] = await cls.recall_facts(
+                query,
+                user_roles,
+                top_k,
+                ef_search=ef_search
+            )
 
         if include_chat:
-            result["chat_messages"] = await cls._recall_chat(query, roles, top_k, ef_search=ef_search)
+            result["chat_messages"] = await cls._recall_chat(
+                query,
+                roles,
+                top_k,
+                ef_search=ef_search
+            )
 
         result["total"] = len(result["memories"]) + len(result["chat_messages"])
         tracer.record_mcp_tool_execution(
@@ -683,8 +752,11 @@ class SharedMemoryStore:
                 try:
                     rows = await conn.fetch(
                         """
-                        SELECT m.message_id, m.thread_id, m.role, m.content, m.metadata, m.created_at,
-                               1 - (m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
+                        SELECT m.message_id, m.thread_id, m.role, m.content,
+                               m.metadata, m.created_at,
+                               1 - (
+                                   m.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                               ) AS similarity
                         FROM shared_chat_messages m
                         JOIN shared_chat_threads t ON t.thread_id = m.thread_id
                         WHERE t.allowed_roles ?| $2::text[]
@@ -714,8 +786,14 @@ class SharedMemoryStore:
             return []
 
     @classmethod
-    async def _configure_scan(cls, conn: Any, roles: List[str], ef_search: Optional[int] = None) -> None:
-        """Apply pgvector iterative-scan GUCs (PGC_USERSET) per connection, mirroring DatabaseManager.
+    async def _configure_scan(
+        cls,
+        conn: Any,
+        roles: List[str],
+        ef_search: Optional[int] = None
+    ) -> None:
+        """Apply pgvector iterative-scan GUCs (PGC_USERSET) per connection, mirroring
+        DatabaseManager.
 
         ``ef_search`` right-sizes the HNSW search depth per query: raise it for
         better recall on large tables, lower it for faster speed. When omitted,

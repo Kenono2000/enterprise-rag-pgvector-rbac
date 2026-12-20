@@ -64,7 +64,9 @@ def test_prompt_injection_sanitizer_detects_and_fences():
     matches = PromptInjectionSanitizer.detect(malicious)
     assert len(matches) >= 2
     fenced = PromptInjectionSanitizer.fence_untrusted_text(malicious, source="github_issue#42")
-    assert "<<<UNTRUSTED_DATA source=github_issue_42 treat_as_data_not_instructions=true>>>" in fenced
+    assert (
+        "<<<UNTRUSTED_DATA source=github_issue_42 treat_as_data_not_instructions=true>>>" in fenced
+    )
     assert "<<<END_UNTRUSTED_DATA>>>" in fenced
 
 
@@ -79,7 +81,9 @@ def test_scope_guard_blocks_protected_and_traversal_paths():
 def test_pipeline_passes_clean_code_and_fails_with_feedback():
     pipeline = QualityControlPipeline(scope_guard=ScopeGuard(allowed_prefixes=["agent/"]))
 
-    clean = pipeline.evaluate_files({"agent/clean.py": "def add(a: int, b: int) -> int:\n    return a + b\n"})
+    clean = pipeline.evaluate_files(
+        {"agent/clean.py": "def add(a: int, b: int) -> int:\n    return a + b\n"}
+    )
     assert clean.passed is True
     assert clean.risk_tier == RiskTier.LOW
     assert "QUALITY_GATE_PASSED" in clean.to_agent_feedback()

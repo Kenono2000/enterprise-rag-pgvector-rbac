@@ -55,7 +55,12 @@ def test_query_stream_sse_successful_flow(monkeypatch):
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch.object(DatabaseManager, "check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch.object(
+             DatabaseManager,
+             "check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock), \
          patch("app.main.chat_completion_stream") as mock_stream:
 
@@ -96,7 +101,12 @@ def test_query_stream_empty_roles_returns_refusal(monkeypatch):
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch.object(DatabaseManager, "check_token_limit", new_callable=AsyncMock, return_value=(True, 0, 50000, True, None)), \
+         patch.object(
+             DatabaseManager,
+             "check_token_limit",
+             new_callable=AsyncMock,
+             return_value=(True, 0, 50000, True, None)
+         ), \
          patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock):
 
         mock_emb.return_value = [0.1] * 1536
@@ -156,7 +166,12 @@ def test_list_documents_returns_catalog(monkeypatch):
             "created_at": "2026-10-30T12:00:00",
         }
     ]
-    with patch.object(DatabaseManager, "list_documents", new_callable=AsyncMock, return_value=mock_docs):
+    with patch.object(
+        DatabaseManager,
+        "list_documents",
+        new_callable=AsyncMock,
+        return_value=mock_docs
+    ):
         response = client.get(
             "/api/v1/documents",
             headers={"X-User-Roles": '["engineer"]'},
@@ -179,8 +194,16 @@ def test_ingest_document_deduplication_skip(monkeypatch):
         lambda: UserIdentity(sub="test-user", roles=["engineer"]),
     )
 
-    with patch.object(DatabaseManager, "get_document_by_hash", new_callable=AsyncMock) as mock_hash_lookup, \
-         patch.object(DatabaseManager, "ingest_normalized_document", new_callable=AsyncMock) as mock_ingest:
+    with patch.object(
+        DatabaseManager,
+        "get_document_by_hash",
+        new_callable=AsyncMock
+    ) as mock_hash_lookup, \
+         patch.object(
+             DatabaseManager,
+             "ingest_normalized_document",
+             new_callable=AsyncMock
+         ) as mock_ingest:
 
         mock_hash_lookup.return_value = {
             "document_id": "TEST-DOC-001",
@@ -214,7 +237,12 @@ def test_delete_document_success(monkeypatch):
         get_current_user,
         lambda: UserIdentity(sub="test-user", roles=["admin"]),
     )
-    with patch.object(DatabaseManager, "delete_document", new_callable=AsyncMock, return_value=True):
+    with patch.object(
+        DatabaseManager,
+        "delete_document",
+        new_callable=AsyncMock,
+        return_value=True
+    ):
         response = client.delete(
             "/api/v1/documents/ENG-2026-105",
             headers={"X-User-Roles": '["admin"]'},
@@ -258,7 +286,12 @@ async def test_mcp_list_documents_tool(monkeypatch):
             "created_at": "2026-10-30T14:00:00",
         }
     ]
-    with patch.object(DatabaseManager, "list_documents", new_callable=AsyncMock, return_value=mock_docs):
+    with patch.object(
+        DatabaseManager,
+        "list_documents",
+        new_callable=AsyncMock,
+        return_value=mock_docs
+    ):
         result_str = await mcp_list_documents(limit=5, user_roles=["engineer"])
         assert "⛔" not in result_str
         parsed = json.loads(result_str)

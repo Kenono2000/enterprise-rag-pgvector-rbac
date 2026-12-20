@@ -48,7 +48,9 @@ class TestCodeVerifier:
     def test_url_safe_chars(self):
         v = generate_code_verifier()
         # URL-safe base64: A-Z a-z 0-9 - _
-        assert all(c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in v)
+        assert all(
+            c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" for c in v
+        )
 
     def test_invalid_length(self):
         with pytest.raises(ValueError):
@@ -210,7 +212,14 @@ class TestExtractRoles:
 
     def test_all_known_roles_are_valid(self):
         """Sanity check: all KNOWN_ROLES match the DB schema values."""
-        expected = {"finance_executive", "compliance_auditor", "hr_manager", "executive", "engineer", "disciple"}
+        expected = {
+            "finance_executive",
+            "compliance_auditor",
+            "hr_manager",
+            "executive",
+            "engineer",
+            "disciple"
+        }
         assert KNOWN_ROLES == expected
 
 
@@ -322,11 +331,28 @@ class TestDynamicGoogleCredentials:
         monkeypatch.setitem(sys.modules, "streamlit", mock_st)
         monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
         monkeypatch.delenv("FIREBASE_SERVICE_ACCOUNT_PATH", raising=False)
-        monkeypatch.setattr(os.path, "exists", lambda p: False if "service_account" in str(p) or "firebase" in str(p) else os.path.exists.__wrapped__(p) if hasattr(os.path.exists, "__wrapped__") else True)
+        monkeypatch.setattr(
+            os.path,
+            "exists",
+            lambda p: (
+                False
+                if "service_account" in str(p) or "firebase" in str(p)
+                else (
+                    os.path.exists.__wrapped__(p)
+                    if hasattr(os.path.exists, "__wrapped__")
+                    else True
+                )
+            ),
+        )
 
         import app.auth.role_mapper as rm
         rm._TEMP_CREDENTIALS_FILE = None
-        with patch("os.path.exists", side_effect=lambda p: False if any(k in str(p) for k in ("service_account.json", "firebase-service-account.json")) else True):
+        with patch(
+            "os.path.exists",
+            side_effect=lambda p: False if any(
+                k in str(p) for k in ("service_account.json", "firebase-service-account.json")
+            ) else True
+        ):
             path = rm.ensure_google_application_credentials()
             assert path is not None
             with open(path, "r", encoding="utf-8") as f:

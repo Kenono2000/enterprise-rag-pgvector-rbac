@@ -50,7 +50,8 @@ def get_gcp_config() -> Dict[str, str]:
 
 
 def get_gcp_access_token() -> Optional[str]:
-    """Obtain a Google OAuth2 access token from service account credentials in .env or google-auth default."""
+    """Obtain a Google OAuth2 access token from service account credentials in .env or google-auth
+    default."""
     try:
         from google.auth.transport.requests import Request
         from google.oauth2 import service_account
@@ -156,7 +157,11 @@ class GCPVectorSearchClient:
                     if resp.status_code == 200:
                         break
                     else:
-                        logger.debug("Attempted Vertex AI endpoint %s: status %s", target_url, resp.status_code)
+                        logger.debug(
+                            "Attempted Vertex AI endpoint %s: status %s",
+                            target_url,
+                            resp.status_code
+                        )
                 except Exception as exc:
                     logger.debug("Failed contacting %s: %s", target_url, exc)
                     continue
@@ -175,7 +180,9 @@ class GCPVectorSearchClient:
                     dp = neighbor.get("datapoint", {})
                     distance = neighbor.get("distance", 0.0)
                     # Convert distance to similarity score
-                    similarity = 1.0 - float(distance) if distance <= 1.0 else 1.0 / (1.0 + float(distance))
+                    similarity = 1.0 - float(distance) if distance <= 1.0 else 1.0 / (
+                        1.0 + float(distance)
+                    )
 
                     # Extract attributes stored in crowdingTag or numeric/string restricts
                     metadata = dp.get("metadata", {})
@@ -217,7 +224,8 @@ async def gcp_hybrid_search(
     client = get_gcp_vector_client()
 
     # Build Vertex AI Restricts namespace clause:
-    # Restricts guarantee the index traverses only points where allowed_roles overlaps sanitized_roles
+    # Restricts guarantee the index traverses only points where allowed_roles overlaps
+    # sanitized_roles
     restricts = [
         {
             "namespace": "allowed_roles",
@@ -259,7 +267,8 @@ async def gcp_hybrid_search(
             async with pool.acquire() as conn:
                 records = await conn.fetch(
                     """
-                    SELECT c.id::text as id, d.document_id, d.title, c.content, c.chunk_index, d.allowed_roles
+                    SELECT c.id::text as id, d.document_id, d.title,
+                           c.content, c.chunk_index, d.allowed_roles
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE c.id::text = ANY($1::text[])

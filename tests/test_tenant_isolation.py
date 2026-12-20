@@ -87,7 +87,8 @@ async def test_secure_search_enforces_tenant_id_sql_and_rls():
 
 @pytest.mark.asyncio
 async def test_hybrid_search_and_list_documents_bind_tenant_id():
-    """hybrid_search and list_documents must bind d.tenant_id and short-circuit on invalid tenant."""
+    """hybrid_search and list_documents must bind d.tenant_id and short-circuit on invalid tenant.
+    """
     conn = _FakeConn(rows=[])
     pool = _FakePool(conn)
     with patch.object(DatabaseManager, "get_pool", new=AsyncMock(return_value=pool)):
@@ -113,8 +114,17 @@ async def test_invalid_tenant_short_circuits_without_db_pool():
     """Invalid tenant_id must fail closed without acquiring a DB connection."""
     mock_pool = MagicMock()
     with patch.object(DatabaseManager, "get_pool", new=AsyncMock(return_value=mock_pool)):
-        assert await DatabaseManager.secure_search([0.1] * 1536, ["engineer"], tenant_id="bad;sql") == []
-        assert await DatabaseManager.hybrid_search("q", [0.1] * 1536, ["engineer"], tenant_id="") == []
+        assert await DatabaseManager.secure_search(
+            [0.1] * 1536,
+            ["engineer"],
+            tenant_id="bad;sql"
+        ) == []
+        assert await DatabaseManager.hybrid_search(
+            "q",
+            [0.1] * 1536,
+            ["engineer"],
+            tenant_id=""
+        ) == []
         assert await DatabaseManager.list_documents(["engineer"], tenant_id="bad tenant") == []
     mock_pool.acquire.assert_not_called()
 

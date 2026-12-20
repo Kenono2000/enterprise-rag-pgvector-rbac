@@ -99,7 +99,8 @@ class DatabaseManager:
 
     @classmethod
     async def reset_rls_context(cls, conn: Any) -> bool:
-        """Clear `app.current_user_roles`, `app.current_tenant_id`, and `app.rls_mode` before returning a pooled connection."""
+        """Clear `app.current_user_roles`, `app.current_tenant_id`, and `app.rls_mode` before
+        returning a pooled connection."""
         try:
             await conn.execute("SELECT set_config('app.current_user_roles', '', false)")
             await conn.execute("SELECT set_config('app.current_tenant_id', '', false)")
@@ -142,7 +143,9 @@ class DatabaseManager:
         Clamps `max_scan_tuples` to [100, 100000], `ef_search` to [10, 1000], and
         `scan_mem_multiplier` to [1, 16]. Gracefully returns False on pgvector < 0.8.0.
         """
-        raw_mode = "strict_order" if strict_order else (mode or cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order")
+        raw_mode = "strict_order" if strict_order else (
+            mode or cls.HNSW_ITERATIVE_SCAN_MODE or "relaxed_order"
+        )
         scan_mode = raw_mode.strip()
         if scan_mode not in ("off", "strict_order", "relaxed_order"):
             scan_mode = "relaxed_order"
@@ -199,7 +202,8 @@ class DatabaseManager:
     def scaled_scan_tuples(cls, roles: List[str]) -> int:
         """
         Scale `hnsw.max_scan_tuples` by role selectivity: narrow callers (1 role) match few rows and
-        need deeper graph traversal (2x base); broad callers (3+ roles) stop earlier (base/2, floor 5000).
+        need deeper graph traversal (2x base); broad callers (3+ roles) stop earlier
+        (base/2, floor 5000).
         """
         base = int(cls.HNSW_MAX_SCAN_TUPLES or 20000)
         count = len({r for r in roles if r})
@@ -331,7 +335,12 @@ class DatabaseManager:
                 LIMIT $3
             """
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
+            await cls.configure_rls_context(
+                conn,
+                sanitized_roles,
+                read_only=True,
+                tenant_id=clean_tenant
+            )
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -384,7 +393,8 @@ class DatabaseManager:
         # 1. Dense retrieval (HNSW halfvec cosine distance)
         if halfvec_enabled:
             dense_sql = """
-                SELECT c.id::text as chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                SELECT c.id::text as chunk_id_pk, d.document_id, d.title,
+                       c.chunk_index, c.content, d.allowed_roles,
                        1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
@@ -395,22 +405,32 @@ class DatabaseManager:
                 LIMIT $3
             """
             sparse_sql = """
-                SELECT c.id::text as chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                SELECT c.id::text as chunk_id_pk, d.document_id, d.title,
+                       c.chunk_index, c.content, d.allowed_roles,
                        ts_rank(c.tsv, plainto_tsquery('english', $1)) AS text_rank,
                        1 - (c.embedding::halfvec(1536) <=> $2::vector::halfvec(1536)) AS similarity
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $3::text[]
                   AND d.tenant_id = $5
-                  AND (c.tsv @@ plainto_tsquery('english', $1) OR c.tsv @@ websearch_to_tsquery('english', $1))
+                  AND (
+                      c.tsv @@ plainto_tsquery('english', $1)
+                      OR c.tsv @@ websearch_to_tsquery('english', $1)
+                  )
                 ORDER BY text_rank DESC
                 LIMIT $4
             """
             fused_sql = """
                 WITH dense AS (
-                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content,
-                           d.allowed_roles, 1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity,
-                           ROW_NUMBER() OVER (ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS rnk
+                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title,
+                           c.chunk_index, c.content,
+                           d.allowed_roles,
+                           1 - (
+                               c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                           ) AS similarity,
+                           ROW_NUMBER() OVER (
+                               ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                           ) AS rnk
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
@@ -420,15 +440,24 @@ class DatabaseManager:
                     LIMIT $4
                 ),
                 sparse AS (
-                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content,
-                           d.allowed_roles, 1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity,
+                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title,
+                           c.chunk_index, c.content,
+                           d.allowed_roles,
+                           1 - (
+                               c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+                           ) AS similarity,
                            ts_rank(c.tsv, plainto_tsquery('english', $2)) AS text_rank,
-                           ROW_NUMBER() OVER (ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC) AS rnk
+                           ROW_NUMBER() OVER (
+                               ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC
+                           ) AS rnk
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
                       AND d.tenant_id = $9
-                      AND (c.tsv @@ plainto_tsquery('english', $2) OR c.tsv @@ websearch_to_tsquery('english', $2))
+                      AND (
+                          c.tsv @@ plainto_tsquery('english', $2)
+                          OR c.tsv @@ websearch_to_tsquery('english', $2)
+                      )
                     ORDER BY text_rank DESC
                     LIMIT $4
                 )
@@ -450,7 +479,8 @@ class DatabaseManager:
             """
         else:
             dense_sql = """
-                SELECT c.id::text as chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                SELECT c.id::text as chunk_id_pk, d.document_id, d.title,
+                       c.chunk_index, c.content, d.allowed_roles,
                        1 - (c.embedding <=> $1::vector) AS similarity
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
@@ -461,20 +491,25 @@ class DatabaseManager:
                 LIMIT $3
             """
             sparse_sql = """
-                SELECT c.id::text as chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content, d.allowed_roles,
+                SELECT c.id::text as chunk_id_pk, d.document_id, d.title,
+                       c.chunk_index, c.content, d.allowed_roles,
                        ts_rank(c.tsv, plainto_tsquery('english', $1)) AS text_rank,
                        1 - (c.embedding <=> $2::vector) AS similarity
                 FROM document_chunks c
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $3::text[]
                   AND d.tenant_id = $5
-                  AND (c.tsv @@ plainto_tsquery('english', $1) OR c.tsv @@ websearch_to_tsquery('english', $1))
+                  AND (
+                      c.tsv @@ plainto_tsquery('english', $1)
+                      OR c.tsv @@ websearch_to_tsquery('english', $1)
+                  )
                 ORDER BY text_rank DESC
                 LIMIT $4
             """
             fused_sql = """
                 WITH dense AS (
-                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content,
+                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title,
+                           c.chunk_index, c.content,
                            d.allowed_roles, 1 - (c.embedding <=> $1::vector) AS similarity,
                            ROW_NUMBER() OVER (ORDER BY c.embedding <=> $1::vector) AS rnk
                     FROM document_chunks c
@@ -486,15 +521,21 @@ class DatabaseManager:
                     LIMIT $4
                 ),
                 sparse AS (
-                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title, c.chunk_index, c.content,
+                    SELECT c.id::text AS chunk_id_pk, d.document_id, d.title,
+                           c.chunk_index, c.content,
                            d.allowed_roles, 1 - (c.embedding <=> $1::vector) AS similarity,
                            ts_rank(c.tsv, plainto_tsquery('english', $2)) AS text_rank,
-                           ROW_NUMBER() OVER (ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC) AS rnk
+                           ROW_NUMBER() OVER (
+                               ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC
+                           ) AS rnk
                     FROM document_chunks c
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
                       AND d.tenant_id = $9
-                      AND (c.tsv @@ plainto_tsquery('english', $2) OR c.tsv @@ websearch_to_tsquery('english', $2))
+                      AND (
+                          c.tsv @@ plainto_tsquery('english', $2)
+                          OR c.tsv @@ websearch_to_tsquery('english', $2)
+                      )
                     ORDER BY text_rank DESC
                     LIMIT $4
                 )
@@ -518,7 +559,12 @@ class DatabaseManager:
         fetch_limit = limit * 2
         try:
             async with pool.acquire() as conn:
-                await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
+                await cls.configure_rls_context(
+                    conn,
+                    sanitized_roles,
+                    read_only=True,
+                    tenant_id=clean_tenant
+                )
                 try:
                     await cls.configure_iterative_scan(
                         conn,
@@ -552,7 +598,12 @@ class DatabaseManager:
             pass  # Fall back to dual-query Python RRF (e.g. missing tsv column or older Postgres)
 
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, sanitized_roles, read_only=True, tenant_id=clean_tenant)
+            await cls.configure_rls_context(
+                conn,
+                sanitized_roles,
+                read_only=True,
+                tenant_id=clean_tenant
+            )
             try:
                 await cls.configure_iterative_scan(
                     conn,
@@ -560,9 +611,22 @@ class DatabaseManager:
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )
-                dense_rows = await conn.fetch(dense_sql, vector_str, sanitized_roles, fetch_limit, clean_tenant)
+                dense_rows = await conn.fetch(
+                    dense_sql,
+                    vector_str,
+                    sanitized_roles,
+                    fetch_limit,
+                    clean_tenant
+                )
                 try:
-                    sparse_rows = await conn.fetch(sparse_sql, query_text, vector_str, sanitized_roles, fetch_limit, clean_tenant)
+                    sparse_rows = await conn.fetch(
+                        sparse_sql,
+                        query_text,
+                        vector_str,
+                        sanitized_roles,
+                        fetch_limit,
+                        clean_tenant
+                    )
                 except Exception:
                     sparse_rows = []
             finally:
@@ -681,7 +745,10 @@ class DatabaseManager:
                 # 1. Upsert master document
                 doc_row = await conn.fetchrow(
                     """
-                    INSERT INTO documents (document_id, title, source_path, file_hash, file_type, allowed_roles, metadata, updated_at)
+                    INSERT INTO documents (
+                        document_id, title, source_path, file_hash,
+                        file_type, allowed_roles, metadata, updated_at
+                    )
                     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, CURRENT_TIMESTAMP)
                     ON CONFLICT (document_id) DO UPDATE
                     SET title = EXCLUDED.title,
@@ -718,14 +785,20 @@ class DatabaseManager:
                             source="db_ingest",
                         )
                         if scan_res.blocked:
-                            raise ValueError(f"Blocked poisoned/secret chunk in '{document_id}': {'; '.join(scan_res.block_reasons)}")
+                            raise ValueError((
+                                f"Blocked poisoned/secret chunk in '{document_id}': "
+                                f"{'; '.join(scan_res.block_reasons)}"
+                            ))
                         content = scan_res.sanitized_content
 
                     vector_str = cls.format_halfvec(embedding)
 
                     await conn.execute(
                         """
-                        INSERT INTO document_chunks (document_id, chunk_id, chunk_index, content, token_count, embedding, embedding_model)
+                        INSERT INTO document_chunks (
+                            document_id, chunk_id, chunk_index, content,
+                            token_count, embedding, embedding_model
+                        )
                         VALUES ($1, $2, $3, $4, $5, $6::vector::halfvec(1536)::vector, $7)
                         ON CONFLICT (chunk_id) DO UPDATE
                         SET content = EXCLUDED.content,
@@ -745,7 +818,8 @@ class DatabaseManager:
         async with pool.acquire() as conn:
             try:
                 row = await conn.fetchrow(
-                    "SELECT id, document_id, title, file_hash, created_at FROM documents WHERE file_hash = $1",
+                    "SELECT id, document_id, title, file_hash, created_at FROM documents WHERE "
+                    "file_hash = $1",
                     file_hash
                 )
                 return dict(row) if row else None
@@ -785,7 +859,12 @@ class DatabaseManager:
 
         pool = await cls.get_pool()
         async with pool.acquire() as conn:
-            await cls.configure_rls_context(conn, clean_roles, read_only=True, tenant_id=clean_tenant)
+            await cls.configure_rls_context(
+                conn,
+                clean_roles,
+                read_only=True,
+                tenant_id=clean_tenant
+            )
             try:
                 query = """
                     SELECT d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at,
@@ -794,7 +873,8 @@ class DatabaseManager:
                     LEFT JOIN document_chunks c ON d.id = c.document_id
                     WHERE d.allowed_roles ?| $1::text[]
                       AND d.tenant_id = $4
-                    GROUP BY d.id, d.document_id, d.title, d.file_hash, d.allowed_roles, d.created_at
+                    GROUP BY d.id, d.document_id, d.title, d.file_hash,
+                             d.allowed_roles, d.created_at
                     ORDER BY d.created_at DESC
                     LIMIT $2 OFFSET $3;
                 """
@@ -807,7 +887,10 @@ class DatabaseManager:
                     "document_id": r["document_id"],
                     "title": r["title"],
                     "file_hash": r["file_hash"],
-                    "allowed_roles": json.loads(r["allowed_roles"]) if isinstance(r["allowed_roles"], str) else (r["allowed_roles"] or []),
+                    "allowed_roles": json.loads(r["allowed_roles"]) if isinstance(
+                        r["allowed_roles"],
+                        str
+                    ) else (r["allowed_roles"] or []),
                     "chunk_count": int(r["chunk_count"]),
                     "created_at": r["created_at"].isoformat() if r["created_at"] else None,
                 }
@@ -837,7 +920,8 @@ class DatabaseManager:
         meta_json = json.dumps(metadata or {}, default=str)
         sql = """
             INSERT INTO sdlc_workflow_checkpoints (
-                thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata
+                thread_id, checkpoint_ns, checkpoint_id,
+                parent_checkpoint_id, checkpoint_payload, metadata
             )
             VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb)
             ON CONFLICT (thread_id, checkpoint_ns, checkpoint_id) DO UPDATE
@@ -874,7 +958,8 @@ class DatabaseManager:
             if checkpoint_id:
                 row = await conn.fetchrow(
                     """
-                    SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata
+                    SELECT thread_id, checkpoint_ns, checkpoint_id,
+                           parent_checkpoint_id, checkpoint_payload, metadata
                     FROM sdlc_workflow_checkpoints
                     WHERE thread_id = $1 AND checkpoint_ns = $2 AND checkpoint_id = $3
                     LIMIT 1
@@ -886,7 +971,8 @@ class DatabaseManager:
             else:
                 row = await conn.fetchrow(
                     """
-                    SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata
+                    SELECT thread_id, checkpoint_ns, checkpoint_id,
+                           parent_checkpoint_id, checkpoint_payload, metadata
                     FROM sdlc_workflow_checkpoints
                     WHERE thread_id = $1 AND checkpoint_ns = $2
                     ORDER BY created_at DESC
@@ -921,7 +1007,8 @@ class DatabaseManager:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT thread_id, checkpoint_ns, checkpoint_id, parent_checkpoint_id, checkpoint_payload, metadata, created_at
+                SELECT thread_id, checkpoint_ns, checkpoint_id,
+                       parent_checkpoint_id, checkpoint_payload, metadata, created_at
                 FROM sdlc_workflow_checkpoints
                 WHERE thread_id = $1 AND checkpoint_ns = $2
                 ORDER BY created_at ASC
@@ -1002,7 +1089,8 @@ class DatabaseManager:
                 attempts = e.attempts + 1
             FROM claimed
             WHERE e.id = claimed.id
-            RETURNING e.id, e.event_key, e.aggregate_type, e.payload, e.status, e.locked_by, e.attempts
+            RETURNING e.id, e.event_key, e.aggregate_type, e.payload,
+                      e.status, e.locked_by, e.attempts
         """
         async with pool.acquire() as conn:
             async with conn.transaction():
@@ -1068,7 +1156,8 @@ class DatabaseManager:
                 ledger_row = await conn.fetchrow(
                     """
                     INSERT INTO token_consumption_ledger (
-                        caller_id, model, prompt_tokens, completion_tokens, total_tokens, operation_type, metadata
+                        caller_id, model, prompt_tokens, completion_tokens,
+                        total_tokens, operation_type, metadata
                     )
                     VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
                     RETURNING id::text, caller_id, total_tokens, created_at
@@ -1085,19 +1174,27 @@ class DatabaseManager:
                 limit_row = await conn.fetchrow(
                     """
                     INSERT INTO token_managed_limits (
-                        caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked, updated_at
+                        caller_id, max_budget_tokens, current_tokens,
+                    enforce_limit, is_blocked, updated_at
                     )
                     VALUES ($1, $2, $3, TRUE, FALSE, CURRENT_TIMESTAMP)
                     ON CONFLICT (caller_id) DO UPDATE
-                    SET current_tokens = token_managed_limits.current_tokens + EXCLUDED.current_tokens,
+                    SET current_tokens = (
+                        token_managed_limits.current_tokens + EXCLUDED.current_tokens
+                    ),
                         is_blocked = CASE
                             WHEN token_managed_limits.enforce_limit
-                                 AND (token_managed_limits.current_tokens + EXCLUDED.current_tokens >= token_managed_limits.max_budget_tokens)
+                                 AND (
+                                     token_managed_limits.current_tokens
+                                     + EXCLUDED.current_tokens
+                                     >= token_managed_limits.max_budget_tokens
+                                 )
                             THEN TRUE
                             ELSE token_managed_limits.is_blocked
                         END,
                         updated_at = CURRENT_TIMESTAMP
-                    RETURNING caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked
+                    RETURNING caller_id, max_budget_tokens, current_tokens,
+                              enforce_limit, is_blocked
                     """,
                     cid,
                     int(default_budget_limit),
@@ -1166,7 +1263,8 @@ class DatabaseManager:
                     current_tokens,
                     max_budget,
                     enforce,
-                    f"Token consumption turned off for caller '{cid}': account is blocked or reached managed limit.",
+                    f"Token consumption turned off for caller '{cid}': account is blocked or "
+                    "reached managed limit.",
                 )
 
             if enforce and (current_tokens + req > max_budget):
@@ -1175,7 +1273,8 @@ class DatabaseManager:
                     current_tokens,
                     max_budget,
                     enforce,
-                    f"Token managed limit reached: projected tokens ({current_tokens + req}) exceed managed limit ({max_budget}). Token consumption turned off.",
+                    f"Token managed limit reached: projected tokens ({current_tokens + req}) "
+                    f"exceed managed limit ({max_budget}). Token consumption turned off.",
                 )
 
             return True, current_tokens, max_budget, enforce, None
@@ -1201,7 +1300,8 @@ class DatabaseManager:
                 if not rows:
                     rows = await conn.fetch(
                         """
-                        SELECT caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked,
+                        SELECT caller_id, max_budget_tokens, current_tokens,
+                               enforce_limit, is_blocked,
                                tier, reset_interval, last_reset_at, created_at, updated_at
                         FROM token_managed_limits
                         WHERE caller_id = 'global'
@@ -1227,14 +1327,16 @@ class DatabaseManager:
         is_blocked: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """
-        Update or create a managed token limit and controls (toggle enforce_limit or is_blocked kill-switch).
+        Update or create a managed token limit and controls
+        (toggle enforce_limit or is_blocked kill-switch).
         """
         pool = await cls.get_pool()
         cid = (caller_id or "anonymous").strip() or "anonymous"
 
         async with pool.acquire() as conn:
             existing = await conn.fetchrow(
-                "SELECT caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked FROM token_managed_limits WHERE caller_id = $1",
+                "SELECT caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked "
+                "FROM token_managed_limits WHERE caller_id = $1",
                 cid,
             )
             cur_limit = int(existing["max_budget_tokens"]) if existing else 50000
@@ -1255,7 +1357,8 @@ class DatabaseManager:
             row = await conn.fetchrow(
                 """
                 INSERT INTO token_managed_limits (
-                    caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked, updated_at
+                    caller_id, max_budget_tokens, current_tokens,
+                    enforce_limit, is_blocked, updated_at
                 )
                 VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
                 ON CONFLICT (caller_id) DO UPDATE
@@ -1346,7 +1449,8 @@ class DatabaseManager:
             res = await conn.execute(
                 """
                 INSERT INTO rag_access_audit_log (
-                    caller_id, roles, query_sha256, document_ids, chunk_indices, retrieval_backend, triad_status
+                    caller_id, roles, query_sha256, document_ids,
+                    chunk_indices, retrieval_backend, triad_status
                 )
                 VALUES ($1, $2::jsonb, $3, $4::jsonb, $5::jsonb, $6, $7)
                 """,

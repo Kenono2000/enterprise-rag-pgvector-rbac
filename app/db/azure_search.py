@@ -25,7 +25,9 @@ def get_search_client() -> SearchClient:
     key = os.getenv("AZURE_SEARCH_API_KEY")
 
     if not endpoint or not key:
-        raise ValueError("❌ AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY must be configured in environment.")
+        raise ValueError(
+            "❌ AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY must be configured in environment."
+        )
 
     return SearchClient(
         endpoint=endpoint,

@@ -87,9 +87,16 @@ class ObservabilityTracer:
                 from opentelemetry import trace
                 configure_azure_monitor(connection_string=appinsights_connection)
                 self._otel_tracer = trace.get_tracer(self.service_name)
-                logger.info("Azure Application Insights OpenTelemetry initialized for service: %s", self.service_name)
+                logger.info(
+                    "Azure Application Insights OpenTelemetry initialized for service: %s",
+                    self.service_name
+                )
             except Exception as exc:
-                logger.warning("Azure Application Insights setup failed (%s); falling back to standard tracer.", exc)
+                logger.warning(
+                    "Azure Application Insights setup failed (%s); "
+                    "falling back to standard tracer.",
+                    exc,
+                )
 
         if not self._otel_tracer and os.getenv("OTEL_ENABLED", "false").lower() == "true":
             try:
@@ -112,9 +119,16 @@ class ObservabilityTracer:
                 trace.set_tracer_provider(provider)
                 self._otel_tracer = trace.get_tracer(self.service_name)
                 _attach_jaeger_error_handler(self._otel_tracer)
-                logger.info("OpenTelemetry OTLP Tracer initialized for service: %s -> %s", self.service_name, endpoint)
+                logger.info(
+                    "OpenTelemetry OTLP Tracer initialized for service: %s -> %s",
+                    self.service_name,
+                    endpoint
+                )
             except Exception as exc:
-                logger.warning("OpenTelemetry OTLP setup failed (%s); using structured metric logging.", exc)
+                logger.warning(
+                    "OpenTelemetry OTLP setup failed (%s); using structured metric logging.",
+                    exc
+                )
 
 
     @contextmanager
@@ -182,7 +196,13 @@ class ObservabilityTracer:
             "timestamp": time.time(),
         }
         self._metrics.append(data)
-        logger.info("RETRIEVAL mode=%s count=%d latency=%.2fms roles=%s", mode, result_count, duration_ms, roles)
+        logger.info(
+            "RETRIEVAL mode=%s count=%d latency=%.2fms roles=%s",
+            mode,
+            result_count,
+            duration_ms,
+            roles
+        )
 
     def record_generation(
         self,
@@ -266,7 +286,8 @@ class ObservabilityTracer:
         duration_ms: float,
         error: Optional[str] = None,
     ) -> None:
-        """Capture MCP tool invocations, parameters, and responses in Jaeger spans, tags, and events."""
+        """Capture MCP tool invocations, parameters, and responses in Jaeger spans, tags, and
+        events."""
         data = {
             "event": "mcp_tool_execution",
             "tool_name": tool_name,
@@ -277,7 +298,13 @@ class ObservabilityTracer:
             "timestamp": time.time(),
         }
         self._metrics.append(data)
-        logger.info("MCP TOOL EXECUTION tool=%s roles=%s duration=%.2fms status=%s", tool_name, roles, duration_ms, data["status"])
+        logger.info(
+            "MCP TOOL EXECUTION tool=%s roles=%s duration=%.2fms status=%s",
+            tool_name,
+            roles,
+            duration_ms,
+            data["status"]
+        )
 
         if self._otel_tracer:
             try:
@@ -301,7 +328,12 @@ class ObservabilityTracer:
                         if "question" in parameters:
                             span.set_attribute("rag.question", str(parameters["question"]))
                         span.set_attribute("rag.response", result[:1000])
-                        span.add_event("mcp_parameters", {"params": json.dumps({k: str(v) for k, v in parameters.items() if k != "auth_token"})})
+                        span.add_event(
+                            "mcp_parameters",
+                            {"params": json.dumps(
+                                {k: str(v) for k, v in parameters.items() if k != "auth_token"}
+                            )}
+                        )
                         span.add_event("mcp_result", {"content": result[:2000]})
             except Exception as exc:
                 logger.debug("Failed exporting MCP tool execution to OTel: %s", exc)
@@ -316,7 +348,8 @@ class ObservabilityTracer:
         model: Optional[str] = None,
         variant: Optional[str] = None,
     ) -> None:
-        """Capture quantitative RAG Triad evaluation metrics in telemetry ring buffer and OTel spans."""
+        """Capture quantitative RAG Triad evaluation metrics in telemetry ring buffer and OTel
+        spans."""
         if hasattr(triad_score, "model_dump"):
             score_dict = triad_score.model_dump()
         elif isinstance(triad_score, dict):
@@ -341,7 +374,8 @@ class ObservabilityTracer:
         }
         self._metrics.append(data)
         logger.info(
-            "RAG TRIAD EVALUATION status=%s composite=%.2f context_rel=%.2f faith=%.2f ans_rel=%.2f",
+            "RAG TRIAD EVALUATION status=%s composite=%.2f context_rel=%.2f faith=%.2f ans_rel=%."
+            "2f",
             data["status"],
             data["composite_score"],
             data["context_relevance"],
@@ -443,7 +477,13 @@ class ObservabilityTracer:
             model_key = m.get("model") or "unknown"
             bucket = triad_by_model.setdefault(
                 model_key,
-                {"count": 0, "pass_count": 0, "composite_sum": 0.0, "faithfulness_sum": 0.0, "duration_sum": 0.0},
+                {
+                    "count": 0,
+                    "pass_count": 0,
+                    "composite_sum": 0.0,
+                    "faithfulness_sum": 0.0,
+                    "duration_sum": 0.0
+                },
             )
             bucket["count"] += 1
             if m.get("status") == "PASS":

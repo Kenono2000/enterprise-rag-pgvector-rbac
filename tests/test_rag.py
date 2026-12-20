@@ -238,7 +238,10 @@ def test_query_redacts_secrets_and_records_triad_and_audit(monkeypatch):
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
          patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm, \
-         patch("app.main.DatabaseManager.record_rag_access_audit", new_callable=AsyncMock) as mock_audit:
+         patch(
+             "app.main.DatabaseManager.record_rag_access_audit",
+             new_callable=AsyncMock
+         ) as mock_audit:
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = [

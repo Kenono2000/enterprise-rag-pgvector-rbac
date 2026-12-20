@@ -1,4 +1,5 @@
-"""Regression suite for 2026 Enterprise RAG, pgvector RBAC, LangGraph, and FastMCP security guardrails."""
+"""Regression suite for 2026 Enterprise RAG, pgvector RBAC, LangGraph, and FastMCP security
+guardrails."""
 
 from __future__ import annotations
 
@@ -75,7 +76,11 @@ async def test_api_rag_router_redacts_secrets_and_exfil_links(monkeypatch):
     client = TestClient(test_app)
 
     sk_dummy = "sk-" + "1234567890abcdefghijklmnop"
-    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536), patch(
+    with patch(
+        "app.api.rag.generate_embedding",
+        new_callable=AsyncMock,
+        return_value=[0.1] * 1536
+    ), patch(
         "app.api.rag.DatabaseManager.hybrid_search",
         new_callable=AsyncMock,
         return_value=[
@@ -169,7 +174,9 @@ async def test_langgraph_checkpoint_hmac_tamper_detection_and_serde(monkeypatch)
     assert loaded["metadata"]["checkpoint_hmac"]
 
     # Tamper with stored checkpoint payload (CVE-2026-28277 / ASI06 simulation)
-    PostgresCheckpointSaver._shared_store["thread-sec-1"]["checkpoint_payload"]["branch"] = "feature/pwned"
+    PostgresCheckpointSaver._shared_store["thread-sec-1"]["checkpoint_payload"]["branch"] = (
+        "feature/pwned"
+    )
     with pytest.raises(ValueError, match="Checkpoint integrity verification failed"):
         await saver.load_checkpoint("thread-sec-1")
 

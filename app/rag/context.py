@@ -46,7 +46,8 @@ class ContextAssemblyResult(BaseModel):
 
 
 class ContextAssembler:
-    """Deterministic context assembly, token-bounded compaction, and prefix-cached prompt builder."""
+    """Deterministic context assembly, token-bounded compaction, and prefix-cached prompt builder.
+    """
 
     DEFAULT_MAX_CONTEXT_TOKENS: int = 4000
 
@@ -60,7 +61,9 @@ class ContextAssembler:
             return "verified"
         meta = chunk.get("metadata") or {}
         prov = meta.get("provenance") if isinstance(meta, dict) else None
-        tier = (prov.get("trust_tier") if isinstance(prov, dict) else None) or chunk.get("trust_tier")
+        tier = (
+            prov.get("trust_tier") if isinstance(prov, dict) else None
+        ) or chunk.get("trust_tier")
         return str(tier or "verified").lower()
 
     @classmethod
@@ -84,7 +87,10 @@ class ContextAssembler:
                 chunk_index,
                 trust_tier,
             )
-            content = PromptInjectionSanitizer.fence_untrusted_text(cleaned, source=f"rag_{title}_c{chunk_index}")
+            content = PromptInjectionSanitizer.fence_untrusted_text(
+                cleaned,
+                source=f"rag_{title}_c{chunk_index}"
+            )
         else:
             content = cleaned
         return f"[Doc: {title}, Chunk {chunk_index}]:\n{content}"
@@ -110,13 +116,20 @@ class ContextAssembler:
     # Step 3 — Compact (deterministic, similarity-ranked, token-bounded)
     # ------------------------------------------------------------------
     @classmethod
-    def _compact(cls, context_chunks: List[Dict[str, Any]], max_context_tokens: int) -> List[Dict[str, Any]]:
+    def _compact(
+        cls,
+        context_chunks: List[Dict[str, Any]],
+        max_context_tokens: int
+    ) -> List[Dict[str, Any]]:
         kept: List[Dict[str, Any]] = []
         accumulated = ""
         budget = max(1, int(max_context_tokens))
         ordered = sorted(
             (c for c in context_chunks if c),
-            key=lambda c: (0 if cls._chunk_trust_tier(c) != "quarantined" else 1, -float(c.get("similarity") or 0.0)),
+            key=lambda c: (
+                0 if cls._chunk_trust_tier(c) != "quarantined" else 1,
+                -float(c.get("similarity") or 0.0)
+            ),
         )
         for chunk in ordered:
             line = cls.chunk_to_line(chunk)
@@ -139,7 +152,9 @@ class ContextAssembler:
         optimize_attention: bool = False,
         audience_type: Optional[str] = None,
     ) -> ContextAssemblyResult:
-        budget = int(max_context_tokens) if max_context_tokens is not None else cls.DEFAULT_MAX_CONTEXT_TOKENS
+        budget = int(
+            max_context_tokens
+        ) if max_context_tokens is not None else cls.DEFAULT_MAX_CONTEXT_TOKENS
         kept = [dict(c) for c in (context_chunks or []) if c]
         context_text = cls.assemble_context_text(kept, optimize_attention=optimize_attention)
         compacted = False

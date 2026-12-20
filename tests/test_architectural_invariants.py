@@ -363,7 +363,11 @@ def test_pool_is_recreated_across_event_loops():
                 "app.db.manager.get_db_url",
                 return_value="postgresql://user:pass@localhost:5432/db",
             ):
-                setattr(DatabaseManager, patch_attr, loop.run_until_complete(DatabaseManager.get_pool()))
+                setattr(
+                    DatabaseManager,
+                    patch_attr,
+                    loop.run_until_complete(DatabaseManager.get_pool())
+                )
         finally:
             loop.close()
 

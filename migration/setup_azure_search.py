@@ -37,7 +37,9 @@ def create_index(recreate: bool = False) -> SearchIndex:
     vector_dims = int(os.getenv("AZURE_SEARCH_VECTOR_DIMENSIONS", "1536"))
 
     if not endpoint or not key:
-        raise ValueError("❌ AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY must be configured in environment.")
+        raise ValueError(
+            "❌ AZURE_SEARCH_ENDPOINT and AZURE_SEARCH_API_KEY must be configured in environment."
+        )
 
     client = SearchIndexClient(endpoint=endpoint, credential=AzureKeyCredential(key))
 
@@ -51,7 +53,10 @@ def create_index(recreate: bool = False) -> SearchIndex:
     # Configure HNSW vector search profile
     vector_search = VectorSearch(
         algorithms=[HnswAlgorithmConfiguration(name="hnsw-config")],
-        profiles=[VectorSearchProfile(name="vector-profile", algorithm_configuration_name="hnsw-config")],
+        profiles=[VectorSearchProfile(
+            name="vector-profile",
+            algorithm_configuration_name="hnsw-config"
+        )],
     )
 
     # Configure Semantic Ranker (Bing AI re-ranking)
@@ -109,6 +114,10 @@ def create_index(recreate: bool = False) -> SearchIndex:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Create or update Azure AI Search index.")
-    parser.add_argument("--recreate", action="store_true", help="Delete and recreate index if it exists.")
+    parser.add_argument(
+        "--recreate",
+        action="store_true",
+        help="Delete and recreate index if it exists."
+    )
     args = parser.parse_args()
     create_index(recreate=args.recreate)

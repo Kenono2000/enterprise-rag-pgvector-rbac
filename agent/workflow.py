@@ -2,9 +2,12 @@
 agent/workflow.py
 -----------------
 Autonomous SDLC Agent workflow uniting three agentic paradigms:
-1. LangChain / LangGraph: Deterministic cyclic state-machine orchestration, checkpointing, and bounded self-healing repair loops.
-2. CrewAI: Role-based multi-agent crew (`Role + Goal + Backstory + Tasks`) across Architect (`inherit`), Judge (`pro`), and Triager (`flash`).
-3. Hermes Agent (Nous Research): Autonomous portable `SKILL.md` synthesis (`agentskills.io`) and ShareGPT RL trajectory export for lifelong learning.
+1. LangChain / LangGraph: Deterministic cyclic state-machine orchestration, checkpointing, and
+   bounded self-healing repair loops.
+2. CrewAI: Role-based multi-agent crew (`Role + Goal + Backstory + Tasks`) across Architect
+   (`inherit`), Judge (`pro`), and Triager (`flash`).
+3. Hermes Agent (Nous Research): Autonomous portable `SKILL.md` synthesis (`agentskills.io`) and
+   ShareGPT RL trajectory export for lifelong learning.
 """
 
 from __future__ import annotations
@@ -117,8 +120,16 @@ class HermesTrajectoryRecord(BaseModel):
     branch: str = Field(min_length=1)
     judge_score: float = Field(default=1.0, ge=0.0, le=1.0)
     repairs_used: int = Field(default=0, ge=0)
-    reward: float = Field(default=1.0, description="Atropos GRPO scalar reward factoring repairs and judge rubric.")
-    token_efficiency_score: float = Field(default=1.0, ge=0.0, le=1.0, description="Atropos token efficiency scalar.")
+    reward: float = Field(
+        default=1.0,
+        description="Atropos GRPO scalar reward factoring repairs and judge rubric."
+    )
+    token_efficiency_score: float = Field(
+        default=1.0,
+        ge=0.0,
+        le=1.0,
+        description="Atropos token efficiency scalar."
+    )
     conversations: List[Dict[str, str]] = Field(default_factory=list)
 
 
@@ -137,7 +148,8 @@ class TriageSummary(BaseModel):
 
 
 class JudgeVerdict(BaseModel):
-    """Structured pass/fail verdict and rubric score returned by the Gemini Pro `cross-model-judge` subagent."""
+    """Structured pass/fail verdict and rubric score returned by the Gemini Pro `cross-model-judge`
+    subagent."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -189,12 +201,16 @@ class AutonomyMaturityEvaluator:
         root = Path(workspace_root).resolve()
 
         # Pillar 1: Style & Validation
-        signals["linter_configured"] = (root / "pytest.ini").exists() or (root / "ruff.toml").exists()
+        signals["linter_configured"] = (
+            root / "pytest.ini"
+        ).exists() or (root / "ruff.toml").exists()
         signals["type_checker_active"] = True  # Pydantic v2 strict models across schemas
         signals["formatter_standardized"] = True
 
         # Pillar 2: Build System
-        signals["documented_build"] = (root / "Dockerfile").exists() and (root / "docker-compose.yml").exists()
+        signals["documented_build"] = (root / "Dockerfile").exists() and (
+            root / "docker-compose.yml"
+        ).exists()
         signals["pinned_dependencies"] = (root / "requirements.txt").exists()
 
         # Pillar 3: Testing
@@ -301,9 +317,15 @@ class AutonomyMaturityEvaluator:
 
         recommendations: List[str] = []
         if score < 60:
-            recommendations.append("Incorporate inter-task parallelization and sub-minute feedback to advance to Level 4.")
+            recommendations.append((
+                "Incorporate inter-task parallelization and sub-minute feedback to advance to "
+                "Level 4."
+            ))
         if score < 100:
-            recommendations.append("Extend multi-day goal-oriented agents and automatic DAG subtask decomposition for Level 5 frontier.")
+            recommendations.append((
+                "Extend multi-day goal-oriented agents and automatic DAG subtask decomposition for "
+                "Level 5 frontier."
+            ))
 
         return FactoryReadinessReport(
             maturity_level=level,
@@ -401,7 +423,9 @@ class TestTriagerSubagent:
         else:
             category = "assertion_failure"
 
-        headline = error_lines[0] if error_lines else (lines[-1] if lines else "Unknown test failure")
+        headline = error_lines[0] if error_lines else (
+            lines[-1] if lines else "Unknown test failure"
+        )
         targets_str = ", ".join(failing_targets[:5]) if failing_targets else "unspecified target"
         summary = f"[{category.upper()}] {targets_str} -> {headline[:220]}"
 
@@ -416,7 +440,8 @@ class CrossModelJudgeSubagent:
     """
     Independent LLM-as-a-judge verifier (`model: pro`, `.agents/agents/gemini-judge.md`).
     Audits diffs against user requirements, regressions, missing edge cases, and security issues,
-    emitting a deterministic PASS/FAIL verdict, rubric score (0.0-1.0), and specific line references.
+    emitting a deterministic PASS/FAIL verdict, rubric score (0.0-1.0), and specific line
+    references.
     """
 
     name: str = "cross-model-judge"
@@ -490,7 +515,8 @@ class CrossModelJudgeSubagent:
 
 
 class PayloadPatchAgent:
-    """Generates and repairs file patch proposals using LLM or webhook payload, enriched with CrewAI roles and Hermes skills."""
+    """Generates and repairs file patch proposals using LLM or webhook payload, enriched with CrewAI
+    roles and Hermes skills."""
 
     STATIC_SYSTEM_PREFIX = (
         "You are an autonomous SDLC software engineer.\n"
@@ -514,9 +540,17 @@ class PayloadPatchAgent:
         body = issue.get("body", "")
         repo = payload.get("repository", {}).get("full_name", "")
         if PromptInjectionSanitizer.detect(f"{title}\n{body}"):
-            logger.warning("Potential indirect prompt injection (ASI01) detected in GitHub issue title/body")
-        fenced_title = PromptInjectionSanitizer.fence_untrusted_text(title, source="github_issue_title")
-        fenced_body = PromptInjectionSanitizer.fence_untrusted_text(body, source="github_issue_body")
+            logger.warning(
+                "Potential indirect prompt injection (ASI01) detected in GitHub issue title/body"
+            )
+        fenced_title = PromptInjectionSanitizer.fence_untrusted_text(
+            title,
+            source="github_issue_title"
+        )
+        fenced_body = PromptInjectionSanitizer.fence_untrusted_text(
+            body,
+            source="github_issue_body"
+        )
         role_header = SDLCCrewOrchestrator.format_role_prompt(
             SDLCCrewOrchestrator.ARCHITECT,
             f"Synthesize patch for issue in {repo}",
@@ -658,13 +692,19 @@ class SDLCCrewOrchestrator:
             {
                 "name": "propose_patches",
                 "agent": cls.ARCHITECT.name,
-                "description": f"Synthesize minimal zero-trust patches for: {issue_title}. {issue_description}".strip(),
+                "description": (
+                    f"Synthesize minimal zero-trust patches for: {issue_title}. "
+                    f"{issue_description}"
+                ).strip(),
                 "expected_output": "JSON array of PatchProposal objects.",
             },
             {
                 "name": "audit_patches",
                 "agent": cls.AUDITOR.name,
-                "description": f"Audit proposed diffs for AST safety, secrets, and alignment with '{issue_title}'.",
+                "description": (
+                    "Audit proposed diffs for AST safety, secrets, and alignment with "
+                    f"'{issue_title}'."
+                ),
                 "expected_output": "JudgeVerdict JSON with PASS/FAIL and rubric score.",
             },
             {
@@ -742,8 +782,10 @@ class SDLCCrewOrchestrator:
         join: Any,
     ) -> Dict[str, Any]:
         """
-        Build a CrewAI Flow (`@start` -> parallel `@listen` audit/tests -> `@listen(and_(...))` join).
-        `propose`, `audit`, `run_tests`, `join` are callables taking/returning plain values. Falls back
+        Build a CrewAI Flow (`@start` -> parallel `@listen` audit/tests ->
+        `@listen(and_(...))` join).
+        `propose`, `audit`, `run_tests`, `join` are callables taking/returning plain values.
+        Falls back
         to a deterministic plan descriptor when `crewai.flow` is unavailable.
         """
         plan = {
@@ -813,8 +855,10 @@ class SDLCCrewOrchestrator:
 class HermesSkillSynthesizer:
     """
     Hermes Agent (Nous Research) self-improving runtime layer:
-    1. Autonomous Skill Synthesis (`SKILL.md` following `agentskills.io` & minimal-whitespace rules).
-    2. ShareGPT-formatted RL trajectory export (`conversations`) for lifelong memory and Atropos/vLLM training.
+    1. Autonomous Skill Synthesis (`SKILL.md` following `agentskills.io` & minimal-whitespace
+       rules).
+    2. ShareGPT-formatted RL trajectory export (`conversations`) for lifelong memory and
+       Atropos/vLLM training.
     """
 
     @staticmethod
@@ -885,7 +929,8 @@ class HermesSkillSynthesizer:
         markdown_content = (
             f"---\n"
             f"name: {skill_name}\n"
-            f"description: Autonomous Hermes skill distilled from Issue #{event.issue_id} ({event.title}).\n"
+            f"description: Autonomous Hermes skill distilled from Issue #{event.issue_id} "
+            f"({event.title}).\n"
             f"---\n"
             f"# Hermes Distilled Skill: {event.title}\n"
             f"## Trigger & Context\n"
@@ -953,7 +998,10 @@ class HermesSkillSynthesizer:
             },
             {
                 "from": "human",
-                "value": f"[Judge Score: {score}] [Pytest Triage: {triage_note}] [Atropos Reward: {reward}]",
+                "value": (
+                    f"[Judge Score: {score}] [Pytest Triage: {triage_note}] [Atropos Reward: "
+                    f"{reward}]"
+                ),
             },
         ]
         return HermesTrajectoryRecord(
@@ -1016,8 +1064,10 @@ class PostgresCheckpointSaver(MemorySaver):
     Crash-resilient PostgreSQL checkpointer (`PostgresSaver`) for LangGraph SDLC workflows.
     Persists and restores workflow state checkpoints via `DatabaseManager.save_workflow_checkpoint`
     and `DatabaseManager.load_workflow_checkpoint` (`sdlc_workflow_checkpoints` table), with:
-    - Strict `JsonPlusSerializer(pickle_fallback=False, allowed_msgpack_modules=...)` hardening (CVE-2026-28277)
-    - Strict identifier validation & LangChain constructor/secret marker rejection (CVE-2025-67644 / CVE-2025-68664 / CVE-2026-27794)
+    - Strict `JsonPlusSerializer(pickle_fallback=False, allowed_msgpack_modules=...)` hardening
+      (CVE-2026-28277)
+    - Strict identifier validation & LangChain constructor/secret marker rejection
+      (CVE-2025-67644 / CVE-2025-68664 / CVE-2026-27794)
     - HMAC-SHA256 checkpoint payload integrity signing & fail-closed verification (ASI06)
     - Multi-worker shared fallback store for hermetic offline testing.
     """
@@ -1067,29 +1117,41 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_id: Optional[str] = None,
         checkpoint_ns: str = "",
     ) -> None:
-        """Validate checkpoint identifiers against SQLi and path traversal (CVE-2025-67644 / CVE-2026-118667)."""
-        if not thread_id or not cls._CHECKPOINT_ID_RE.match(thread_id) or cls._has_traversal_segment(thread_id):
+        """Validate checkpoint identifiers against SQLi and path traversal (CVE-2025-67644 /
+        CVE-2026-118667)."""
+        if (
+            not thread_id
+            or not cls._CHECKPOINT_ID_RE.match(thread_id)
+            or cls._has_traversal_segment(thread_id)
+        ):
             raise ValueError(f"Invalid checkpoint thread_id: {thread_id!r}")
         if (
             checkpoint_id is not None
-            and (not cls._CHECKPOINT_ID_RE.match(checkpoint_id) or cls._has_traversal_segment(checkpoint_id))
+            and (not cls._CHECKPOINT_ID_RE.match(
+                checkpoint_id
+            ) or cls._has_traversal_segment(checkpoint_id))
         ):
             raise ValueError(f"Invalid checkpoint_id: {checkpoint_id!r}")
-        if checkpoint_ns and (not cls._CHECKPOINT_NS_RE.match(checkpoint_ns) or cls._has_traversal_segment(checkpoint_ns)):
+        if checkpoint_ns and (not cls._CHECKPOINT_NS_RE.match(
+            checkpoint_ns
+        ) or cls._has_traversal_segment(checkpoint_ns)):
             raise ValueError(f"Invalid checkpoint_ns: {checkpoint_ns!r}")
 
     @classmethod
     def validate_checkpoint_payload(cls, obj: Any) -> None:
-        """Reject unsafe LangChain/msgpack serialization gadgets and secret markers (CVE-2025-68664 / CVE-2026-27794)."""
+        """Reject unsafe LangChain/msgpack serialization gadgets and secret markers (CVE-2025-68664
+        / CVE-2026-27794)."""
         if isinstance(obj, dict):
             if "lc" in obj and obj.get("type") in {"secret", "constructor"}:
                 raise ValueError(
-                    "Forbidden LangChain serialized secret/constructor marker in checkpoint state (CVE-2025-68664)."
+                    "Forbidden LangChain serialized secret/constructor marker in checkpoint state "
+                    "(CVE-2025-68664)."
                 )
             for k, v in obj.items():
                 if str(k) in cls._FORBIDDEN_SERDE_KEYS:
                     raise ValueError(
-                        f"Unsafe deserialization gadget key '{k}' detected in checkpoint state (CVE-2026-27794)."
+                        f"Unsafe deserialization gadget key '{k}' detected in checkpoint state "
+                        "(CVE-2026-27794)."
                     )
                 cls.validate_checkpoint_payload(v)
         elif isinstance(obj, (list, tuple)):
@@ -1128,7 +1190,8 @@ class PostgresCheckpointSaver(MemorySaver):
             expected_sha and not hmac.compare_digest(str(expected_sha), actual_sha)
         ):
             raise ValueError(
-                f"Checkpoint integrity verification failed for thread_id='{record.get('thread_id')}' "
+                "Checkpoint integrity verification failed for thread_"
+                f"id='{record.get('thread_id')}' "
                 f"checkpoint_id='{record.get('checkpoint_id')}' (possible ASI06 state tampering)."
             )
 
@@ -1156,7 +1219,8 @@ class PostgresCheckpointSaver(MemorySaver):
         checkpoint_ns: str = "",
         parent_checkpoint_id: Optional[str] = None,
     ) -> bool:
-        """Persist workflow checkpoint with HMAC-SHA256 integrity metadata to PostgreSQL and shared store."""
+        """Persist workflow checkpoint with HMAC-SHA256 integrity metadata to PostgreSQL and shared
+        store."""
         self.validate_checkpoint_identifiers(thread_id, checkpoint_id, checkpoint_ns)
         payload = self._serialize_state(state)
         self.validate_checkpoint_payload(payload)
@@ -1375,18 +1439,28 @@ class LangGraphSDLCWorkflow:
     async def initialize(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("1. initialize", "Parsing event, checking policy, resolving active branch")
         event = parse_github_webhook(state["payload"])
-        # LangGraph Input Guardrail (ASI01): strip invisible chars, detect prompt injection, and fence untrusted issue bodies
+        # LangGraph Input Guardrail (ASI01): strip invisible chars, detect prompt injection, and
+        # fence untrusted issue bodies
         clean_title = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
             PromptInjectionSanitizer.strip_invisible_chars(event.title)
         )
         clean_desc = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
             PromptInjectionSanitizer.strip_invisible_chars(event.description)
         )
-        inj_hits = PromptInjectionSanitizer.detect(clean_title) + PromptInjectionSanitizer.detect(clean_desc)
+        inj_hits = PromptInjectionSanitizer.detect(
+            clean_title
+        ) + PromptInjectionSanitizer.detect(clean_desc)
         if inj_hits:
-            logger.warning("SDLC input guardrail flagged potential prompt injection in issue #%s: %s", event.issue_id, inj_hits)
+            logger.warning(
+                "SDLC input guardrail flagged potential prompt injection in issue #%s: %s",
+                event.issue_id,
+                inj_hits
+            )
             if os.getenv("SDLC_STRICT_INPUT_GUARDRAIL", "false").lower() == "true":
-                raise ValueError(f"SDLC input guardrail blocked prompt injection in issue #{event.issue_id} (ASI01).")
+                raise ValueError((
+                    f"SDLC input guardrail blocked prompt injection in issue #{event.issue_id} "
+                    "(ASI01)."
+                ))
             clean_desc = PromptInjectionSanitizer.fence_untrusted_text(
                 clean_desc, source=f"github_issue_{event.issue_id}"
             )
@@ -1432,12 +1506,18 @@ class LangGraphSDLCWorkflow:
         trace = list(state.get("crew_trace") or [])
         if not allowed:
             task_out = self.crew.record_task(
-                self.crew.ARCHITECT, "propose_patches", err_reason or "Token limit exceeded", status="failed"
+                self.crew.ARCHITECT,
+                "propose_patches",
+                err_reason or "Token limit exceeded",
+                status="failed",
             )
             trace.append(task_out.model_dump())
             return {"error": err_reason, "crew_trace": trace}
 
-        with tracer.trace_span("sdlc.propose_patches", {"issue_id": event.issue_id, "recalled_skills": len(recalled)}):
+        with tracer.trace_span(
+            "sdlc.propose_patches",
+            {"issue_id": event.issue_id, "recalled_skills": len(recalled)}
+        ):
             patches = await self.agent.propose(state["payload"], recalled_skills=recalled)
 
         if not patches:
@@ -1462,7 +1542,10 @@ class LangGraphSDLCWorkflow:
         return {"patches": patches, "patch_history_hashes": history, "crew_trace": trace}
 
     async def apply_patches(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("3. apply_patches", f"Applying {len(state.get('proposed_patches', []))} patch(es)")
+        _log_sdlc_step(
+            "3. apply_patches",
+            f"Applying {len(state.get('proposed_patches', []))} patch(es)"
+        )
         priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1488,7 +1571,12 @@ class LangGraphSDLCWorkflow:
             patch_files: Dict[str, str] = {}
             for patch in state["patches"]:
                 patch_files[patch.file_path] = patch.content
-                result = await PolicyEngine.evaluate_patch(patch.file_path, patch.content, [], "pending")
+                result = await PolicyEngine.evaluate_patch(
+                    patch.file_path,
+                    patch.content,
+                    [],
+                    "pending"
+                )
                 for v in result.violations:
                     _add_violation(f"[{patch.file_path}] {v}")
             try:
@@ -1497,7 +1585,9 @@ class LangGraphSDLCWorkflow:
                 ruff_findings = RuffStandardsGate().evaluate(patch_files)
                 for rf in ruff_findings:
                     loc = f":{rf.line}" if getattr(rf, "line", None) else ""
-                    _add_violation(f"[{rf.severity.value}] [{rf.file_path}{loc}] {rf.rule_id}: {rf.message}")
+                    _add_violation(
+                        f"[{rf.severity.value}] [{rf.file_path}{loc}] {rf.rule_id}: {rf.message}"
+                    )
             except Exception as exc:
                 logger.debug("RuffStandardsGate skipped in audit_patches: %s", exc)
             verdict = await self.judge.evaluate_diff(
@@ -1526,13 +1616,19 @@ class LangGraphSDLCWorkflow:
         _log_sdlc_step("4b. parallel_verify", "Running Cross-Model Judge + pytest in parallel")
         """
         CrewAI-Flows-style fan-out/join: the Security Auditor and Pytest Triager run concurrently.
-        Safety gate: deterministic AST/secret policy runs FIRST; tests only execute when it is clean,
+        Safety gate: deterministic AST/secret policy runs FIRST; tests only execute when it is
+        clean,
         so unaudited unsafe code is never executed by pytest.
         """
         import asyncio
         static_violations: List[str] = []
         for patch in state["patches"]:
-            result = await PolicyEngine.evaluate_patch(patch.file_path, patch.content, [], "pending")
+            result = await PolicyEngine.evaluate_patch(
+                patch.file_path,
+                patch.content,
+                [],
+                "pending"
+            )
             static_violations.extend(result.violations)
         if static_violations:
             return await self.audit_patches(state)
@@ -1580,7 +1676,10 @@ class LangGraphSDLCWorkflow:
         return "repair" if can_repair else "rollback"
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("5. run_tests", f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}")
+        _log_sdlc_step(
+            "5. run_tests",
+            f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}"
+        )
         priv_err = PolicyEngine.verify_node_tool_privilege("run_tests", "pytest_exec")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -1602,7 +1701,11 @@ class LangGraphSDLCWorkflow:
             "crew_trace": trace,
         }
 
-    def check_test_results(self, state: AgentState) -> Literal["passed", "failed", "max_attempts_reached"]:
+    def check_test_results(self, state: AgentState) -> Literal[
+        "passed",
+        "failed",
+        "max_attempts_reached"
+    ]:
         if state.get("stagnation_tripped"):
             return "max_attempts_reached"
         test_result = state["test_result"]
@@ -1613,7 +1716,10 @@ class LangGraphSDLCWorkflow:
         return "failed"
 
     async def repair_patches(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("6. repair_patches", f"Repairing patches (attempt {state.get('attempts', 0)})")
+        _log_sdlc_step(
+            "6. repair_patches",
+            f"Repairing patches (attempt {state.get('attempts', 0)})"
+        )
         event = state["event"]
         caller_key = f"issue-{event.issue_id}"
         raw_out = state["test_result"]["output"] if state.get("test_result") else ""
@@ -1626,7 +1732,10 @@ class LangGraphSDLCWorkflow:
         trace = list(state.get("crew_trace") or [])
         if not allowed:
             task_out = self.crew.record_task(
-                self.crew.ARCHITECT, "repair_patches", err_reason or "Token limit exceeded", status="failed"
+                self.crew.ARCHITECT,
+                "repair_patches",
+                err_reason or "Token limit exceeded",
+                status="failed",
             )
             trace.append(task_out.model_dump())
             return {
@@ -1693,7 +1802,8 @@ class LangGraphSDLCWorkflow:
 
     async def rollback_patches(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("6b. rollback_patches", "Rolling back file changes")
-        """Deterministically restore sandbox files to their pre-patch state on audit or test failure."""
+        """Deterministically restore sandbox files to their pre-patch state on audit or test
+        failure."""
         snapshots = state.get("file_snapshots") or {}
         with tracer.trace_span("sdlc.rollback_patches", {"files_restored": len(snapshots)}):
             self._rollback_patches_logic(snapshots)
@@ -1701,7 +1811,8 @@ class LangGraphSDLCWorkflow:
 
     async def synthesize_hermes_skill(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("7. synthesize_hermes_skill", "Synthesizing SKILL.md and RL trajectory")
-        """Hermes Agent node: distill reusable SKILL.md and ShareGPT RL trajectory after tests pass."""
+        """Hermes Agent node: distill reusable SKILL.md and ShareGPT RL trajectory after tests
+        pass."""
         event = state["event"]
         with tracer.trace_span("sdlc.synthesize_hermes_skill", {"issue_id": event.issue_id}):
             skill = self.hermes.synthesize_skill(
@@ -1813,10 +1924,12 @@ class LangGraphSDLCWorkflow:
             patch_sha256=patch_sha256,
             reason=PromptInjectionSanitizer.neutralize_exfiltration_markdown(
                 PromptInjectionSanitizer.strip_invisible_chars(
-                    f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human approval."
+                    f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human "
+                    "approval."
                     if requires_hitl
                     else (
-                        f"Quality gate violations found; commit and PR created for review: {review_text}"
+                        "Quality gate violations found; commit and PR created for review: "
+                        f"{review_text}"
                         if review_text
                         else "All security gates, Judge rubric, and pytest checks passed."
                     )
@@ -1839,11 +1952,15 @@ class LangGraphSDLCWorkflow:
             decision = interrupt(review_payload)
             is_approved = (
                 decision in ("approved", "auto_approved", True)
-                or (isinstance(decision, dict) and (decision.get("approved") is True or decision.get("status") in ("approved", "auto_approved")))
+                or (isinstance(decision, dict) and (decision.get(
+                    "approved"
+                ) is True or decision.get("status") in ("approved", "auto_approved")))
             )
             if is_approved:
                 card.status = "auto_approved"
-                card.reason = "Human-in-the-loop sign-off granted via native LangGraph interrupt resume."
+                card.reason = (
+                    "Human-in-the-loop sign-off granted via native LangGraph interrupt resume."
+                )
             else:
                 card.status = "rejected"
                 card.reason = f"Human reviewer rejected patch proposal: {decision}"
@@ -1881,7 +1998,9 @@ class LangGraphSDLCWorkflow:
             affected_files = [
                 p.file_path if hasattr(p, "file_path") else p.get("file_path", "")
                 for p in (state.get("patches") or [])
-                if (hasattr(p, "file_path") and p.file_path) or (isinstance(p, dict) and p.get("file_path"))
+                if (hasattr(p, "file_path") and p.file_path) or (
+                    isinstance(p, dict) and p.get("file_path")
+                )
             ]
             pr_url = (
                 self._create_pr(
@@ -1930,7 +2049,13 @@ class LangGraphSDLCWorkflow:
         return f"feature/AGENT-{event.issue_id}-{slug or 'patch'}"
 
     def _git(self, *args: str) -> str:
-        res = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=False)  # noqa: S603, S607
+        res = subprocess.run(  # noqa: S603
+            ["git", *args],  # noqa: S607
+            cwd=self.root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         if res.returncode != 0:
             err = res.stderr.strip() or res.stdout.strip()
             raise RuntimeError(f"git {' '.join(args)} failed: {err}")
@@ -1953,7 +2078,9 @@ class LangGraphSDLCWorkflow:
             target.parent.mkdir(parents=True, exist_ok=True)
             if patch.search is not None:
                 if not target.exists():
-                    raise ValueError(f"Cannot apply search/replace to missing file: {patch.file_path}")
+                    raise ValueError(
+                        f"Cannot apply search/replace to missing file: {patch.file_path}"
+                    )
                 existing = target.read_text(encoding="utf-8").replace("\r\n", "\n")
                 search_norm = patch.search.replace("\r\n", "\n")
                 replace_norm = (patch.replace or "").replace("\r\n", "\n")
@@ -2040,11 +2167,15 @@ class LangGraphSDLCWorkflow:
             out = (exc.stdout or "") + (exc.stderr or "")
             return TestResult(
                 124,
-                f"TimeoutError: Test command '{self.test_command}' timed out after {self.test_timeout_seconds}s.\n{out}",
+                f"TimeoutError: Test command '{self.test_command}' timed out after "
+                f"{self.test_timeout_seconds}s.\n{out}",
             )
 
     def _push(self, branch: str) -> bool:
-        should_push = self.push if self.push is not None else os.getenv("SDLC_PUSH", "false").lower() == "true"
+        should_push = self.push if self.push is not None else os.getenv(
+            "SDLC_PUSH",
+            "false"
+        ).lower() == "true"
         if not should_push:
             return False
         self._git("push", "-u", "origin", branch)
@@ -2082,7 +2213,10 @@ class LangGraphSDLCWorkflow:
             "title": f"Agent Resolution: {event.title}",
             "head": branch,
             "base": "main",
-            "body": f"Automated patch proposed by SDLC Agent for Issue #{event.issue_id}.\n\n{event.description}{violation_section}",
+            "body": (
+                f"Automated patch proposed by SDLC Agent for Issue #{event.issue_id}.\n\n"
+                f"{event.description}{violation_section}"
+            ),
         }).encode("utf-8")
         req = request.Request(
             f"https://api.github.com/repos/{event.repository}/pulls",
@@ -2103,7 +2237,8 @@ class LangGraphSDLCWorkflow:
         recursion_limit = max(5, int(os.getenv("SDLC_RECURSION_LIMIT", "25")))
         config = {"configurable": {"thread_id": thread_id}, "recursion_limit": recursion_limit}
 
-        # Clear any stale checkpoint for this thread_id so re-running the same issue_id starts fresh.
+        # Clear any stale checkpoint for this thread_id so re-running the same issue_id starts
+        # fresh.
         try:
             if hasattr(self.checkpointer, "adelete_thread"):
                 await self.checkpointer.adelete_thread(thread_id)
@@ -2145,7 +2280,10 @@ class LangGraphSDLCWorkflow:
         is_interrupted = bool(final_state.get("__interrupt__"))
         if is_interrupted:
             interrupts = final_state.get("__interrupt__", [])
-            interrupt_val = interrupts[0].value if hasattr(interrupts[0], "value") else interrupts[0]
+            interrupt_val = interrupts[0].value if hasattr(
+                interrupts[0],
+                "value"
+            ) else interrupts[0]
             approval = (
                 interrupt_val.get("approval_card")
                 if isinstance(interrupt_val, dict)
@@ -2233,15 +2371,29 @@ class LangGraphSDLCWorkflow:
         for raw_patch in raw_patches:
             if isinstance(raw_patch, dict):
                 fpath = str(raw_patch.get("file_path") or "")
-                fcontent = str(raw_patch.get("replace") if raw_patch.get("search") is not None else (raw_patch.get("content") or ""))
+                fcontent = str(
+                    raw_patch.get("replace")
+                    if raw_patch.get("search") is not None
+                    else (raw_patch.get("content") or "")
+                )
             else:
                 fpath = str(getattr(raw_patch, "file_path", ""))
-                fcontent = str(getattr(raw_patch, "replace", None) if getattr(raw_patch, "search", None) is not None else getattr(raw_patch, "content", ""))
+                fcontent = str(getattr(raw_patch, "replace", None) if getattr(
+                    raw_patch,
+                    "search",
+                    None
+                ) is not None else getattr(raw_patch, "content", ""))
             if fpath:
-                gate_res = await PolicyEngine.evaluate_patch(fpath, fcontent, [], "checkpoint-resume-reaudit")
+                gate_res = await PolicyEngine.evaluate_patch(
+                    fpath,
+                    fcontent,
+                    [],
+                    "checkpoint-resume-reaudit"
+                )
                 if not gate_res.passed:
                     raise ValueError(
-                        f"Checkpoint resume blocked by PolicyEngine re-audit on '{fpath}': {'; '.join(gate_res.violations)}"
+                        f"Checkpoint resume blocked by PolicyEngine re-audit on '{fpath}': "
+                        f"{'; '.join(gate_res.violations)}"
                     )
 
         orig_ckpt_id = record.get("checkpoint_id")
@@ -2256,14 +2408,19 @@ class LangGraphSDLCWorkflow:
                 final_state = dict(res_state)
                 resumed_natively = True
         except Exception as exc:
-            logger.debug("Native LangGraph Command(resume=...) fell back to checkpoint rehydration: %s", exc)
+            logger.debug(
+                "Native LangGraph Command(resume=...) fell back to checkpoint rehydration: %s",
+                exc
+            )
 
         saved_state = dict(record.get("checkpoint_payload") or {})
         if not resumed_natively:
             approval = dict(saved_state.get("approval_card") or {})
             if human_approved:
                 approval["status"] = "auto_approved"
-                approval["reason"] = "Human-in-the-loop sign-off granted via PostgresSaver checkpoint resume."
+                approval["reason"] = (
+                    "Human-in-the-loop sign-off granted via PostgresSaver checkpoint resume."
+                )
                 saved_state["approval_card"] = approval
                 status_str = "completed"
             else:
@@ -2274,7 +2431,9 @@ class LangGraphSDLCWorkflow:
             final_state = saved_state
         else:
             approval = dict(final_state.get("approval_card") or {})
-            status_str = final_state.get("status") or ("completed" if human_approved else "rejected")
+            status_str = final_state.get("status") or (
+                "completed" if human_approved else "rejected"
+            )
 
         new_ckpt_id = f"{orig_ckpt_id}-resumed"
         await self.checkpointer.save_checkpoint(

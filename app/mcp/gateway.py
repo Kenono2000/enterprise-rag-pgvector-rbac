@@ -49,41 +49,162 @@ mcp_token_breaker = TokenCircuitBreaker(
 
 # Tool-level Role-Based Access Control (ACL) mapping to prevent confused deputy exploits (RFC 8707)
 TOOL_REQUIRED_ROLES: Dict[str, List[str]] = {
-    "search_sdlc_context": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
+    "search_sdlc_context": [
+        "engineer",
+        "compliance_auditor",
+        "finance_executive",
+        "admin",
+        "executive"
+    ],
     "list_documents": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
     "propose_patch": ["engineer", "admin"],
     "run_sdlc_crew": ["engineer", "admin"],
-    "recall_hermes_skills": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-    "get_gateway_metadata": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
+    "recall_hermes_skills": [
+        "engineer",
+        "compliance_auditor",
+        "finance_executive",
+        "admin",
+        "executive"
+    ],
+    "get_gateway_metadata": [
+        "engineer",
+        "compliance_auditor",
+        "finance_executive",
+        "admin",
+        "executive"
+    ],
     "memory_chat": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
     "memory_recall": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
     "memory_store_fact": ["engineer", "admin"],
-    "memory_list_threads": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
+    "memory_list_threads": [
+        "engineer",
+        "compliance_auditor",
+        "finance_executive",
+        "admin",
+        "executive"
+    ],
     "memory_cleanup": ["engineer", "admin"],
-    "memory_store_summary": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
+    "memory_store_summary": [
+        "engineer",
+        "compliance_auditor",
+        "finance_executive",
+        "admin",
+        "executive"
+    ],
     "incident_investigate": ["engineer", "admin"],
     "incident_webhook": ["engineer", "admin"],
     "incident_eval": ["engineer", "compliance_auditor", "admin", "executive"],
 }
 
 # Standardized MCP ToolAnnotations (MCP 2025-03-26 / 2026 spec)
-# Note: Hints help MCP hosts render consent UIs; server-side RBAC + pre_mcp_call_guard remain authoritative.
+# Note: Hints help MCP hosts render consent UIs; server-side RBAC + pre_mcp_call_guard remain
+# authoritative.
 TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
-    "search_sdlc_context": {"title": "Search SDLC Context", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "list_documents": {"title": "List Authorized Documents", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "propose_patch": {"title": "Propose Code Patch", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
-    "run_sdlc_crew": {"title": "Run SDLC Agent Crew", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
-    "recall_hermes_skills": {"title": "Recall Hermes Skills", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "get_gateway_metadata": {"title": "Get Gateway Metadata", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "memory_chat": {"title": "Append Shared Chat Memory", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
-    "memory_recall": {"title": "Recall Shared Memory", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "memory_store_fact": {"title": "Store Agent Fact", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "memory_list_threads": {"title": "List Shared Threads", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "memory_cleanup": {"title": "Purge Expired Chat Memory", "readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
-    "memory_store_summary": {"title": "Store Thread Summary", "readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "incident_investigate": {"title": "Investigate Production Incident", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
-    "incident_webhook": {"title": "Handle Alert Webhook", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
-    "incident_eval": {"title": "Evaluate Incident Replay Suite", "readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "search_sdlc_context": {
+        "title": "Search SDLC Context",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "list_documents": {
+        "title": "List Authorized Documents",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "propose_patch": {
+        "title": "Propose Code Patch",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False
+    },
+    "run_sdlc_crew": {
+        "title": "Run SDLC Agent Crew",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": True
+    },
+    "recall_hermes_skills": {
+        "title": "Recall Hermes Skills",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "get_gateway_metadata": {
+        "title": "Get Gateway Metadata",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "memory_chat": {
+        "title": "Append Shared Chat Memory",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False
+    },
+    "memory_recall": {
+        "title": "Recall Shared Memory",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "memory_store_fact": {
+        "title": "Store Agent Fact",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "memory_list_threads": {
+        "title": "List Shared Threads",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "memory_cleanup": {
+        "title": "Purge Expired Chat Memory",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "memory_store_summary": {
+        "title": "Store Thread Summary",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "incident_investigate": {
+        "title": "Investigate Production Incident",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "incident_webhook": {
+        "title": "Handle Alert Webhook",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False
+    },
+    "incident_eval": {
+        "title": "Evaluate Incident Replay Suite",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
 }
 
 
@@ -96,7 +217,10 @@ class MCPSearchRequest(BaseModel):
 
     question: str = Field(..., min_length=1, description="Natural language search query.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPPatchRequest(BaseModel):
@@ -105,44 +229,93 @@ class MCPPatchRequest(BaseModel):
     branch_name: str = Field(..., min_length=1, description="Target git branch name.")
     patch_content: str = Field(..., min_length=1, description="Unified diff or file patch content.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPSDLCCrewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    issue_title: str = Field(..., min_length=1, description="GitHub issue title for the CrewAI SDLC crew.")
-    issue_description: str = Field(default="", description="Detailed issue body or reproduction steps.")
+    issue_title: str = Field(
+        ...,
+        min_length=1,
+        description="GitHub issue title for the CrewAI SDLC crew."
+    )
+    issue_description: str = Field(
+        default="",
+        description="Detailed issue body or reproduction steps."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPHermesSkillRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(..., min_length=1, description="Search query to recall matching Hermes SKILL.md playbooks.")
-    max_skills: int = Field(default=2, ge=1, le=10, description="Maximum number of skills to recall.")
+    query: str = Field(
+        ...,
+        min_length=1,
+        description="Search query to recall matching Hermes SKILL.md playbooks."
+    )
+    max_skills: int = Field(
+        default=2,
+        ge=1,
+        le=10,
+        description="Maximum number of skills to recall."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPListDocumentsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    limit: int = Field(default=20, ge=1, le=100, description="Maximum number of documents to return.")
+    limit: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+        description="Maximum number of documents to return."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPMemoryChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: Optional[str] = Field(default=None, description="Existing shared thread ID to continue; omit to create a new thread.")
-    title: Optional[str] = Field(default=None, description="Title for a new thread (used when thread_id is omitted).")
-    message: str = Field(..., min_length=1, description="Chat message to append to the shared thread.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read a new thread (defaults to caller roles).")
+    thread_id: Optional[str] = Field(
+        default=None,
+        description="Existing shared thread ID to continue; omit to create a new thread."
+    )
+    title: Optional[str] = Field(
+        default=None,
+        description="Title for a new thread (used when thread_id is omitted)."
+    )
+    message: str = Field(
+        ...,
+        min_length=1,
+        description="Chat message to append to the shared thread."
+    )
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read a new thread (defaults to caller roles)."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
     @field_validator("thread_id")
     @classmethod
@@ -157,11 +330,18 @@ class MCPMemoryChatRequest(BaseModel):
 class MCPMemoryRecallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    query: str = Field(..., min_length=1, description="Natural-language recall query over shared chat + agent facts.")
+    query: str = Field(
+        ...,
+        min_length=1,
+        description="Natural-language recall query over shared chat + agent facts."
+    )
     top_k: int = Field(default=5, ge=1, le=50, description="Maximum memories/messages to return.")
     scope: str = Field(default="all", description="'chat', 'facts', or 'all'.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPMemoryFactRequest(BaseModel):
@@ -169,29 +349,60 @@ class MCPMemoryFactRequest(BaseModel):
 
     key: str = Field(..., min_length=1, description="Stable fact key (e.g. 'prefers_dark_mode').")
     value: str = Field(..., min_length=1, description="Fact text/value to remember.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read this fact (defaults to caller roles).")
-    source: str = Field(default="agent", description="Provenance label (agent name, tool, or 'chat').")
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read this fact (defaults to caller roles)."
+    )
+    source: str = Field(
+        default="agent",
+        description="Provenance label (agent name, tool, or 'chat')."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPMemoryCleanupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    older_than_days: int = Field(default=30, ge=1, le=3650, description="Retention threshold in days (1..3650).")
+    older_than_days: int = Field(
+        default=30,
+        ge=1,
+        le=3650,
+        description="Retention threshold in days (1..3650)."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
 
 class MCPMemorySummaryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    thread_id: str = Field(..., min_length=1, description="Thread ID whose conversation is being summarized.")
+    thread_id: str = Field(
+        ...,
+        min_length=1,
+        description="Thread ID whose conversation is being summarized."
+    )
     summary: str = Field(..., min_length=1, description="Rolling summary text.")
-    allowed_roles: Optional[List[str]] = Field(default=None, description="Roles authorized to read the summary.")
-    message_count: Optional[int] = Field(default=None, ge=0, description="Number of raw messages covered.")
+    allowed_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Roles authorized to read the summary."
+    )
+    message_count: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Number of raw messages covered."
+    )
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(default=None, description="Fallback roles when REQUIRE_GOOGLE_AUTH=false.")
+    user_roles: Optional[List[str]] = Field(
+        default=None,
+        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
+    )
 
     @field_validator("thread_id")
     @classmethod
@@ -238,7 +449,11 @@ def validate_mcp_origin(
             req_hostname = _extract_host_without_port(req_host)
             allowed_host_set = set(configured_hosts)
             if req_host not in allowed_host_set and req_hostname not in allowed_host_set:
-                return False, f"Blocked untrusted Host header '{host}' on /mcp request (DNS rebinding guard)."
+                return (
+                    False,
+                    f"Blocked untrusted Host header '{host}' on /mcp request "
+                    "(DNS rebinding guard).",
+                )
 
     norm_method = (method or "POST").strip().upper()
     if norm_method in {"POST", "PUT", "PATCH", "DELETE"} and content_type:
@@ -258,7 +473,10 @@ def validate_mcp_origin(
     if norm_fetch_site == "cross-site":
         norm_origin_check = (origin or "").strip().rstrip("/")
         if not norm_origin_check or norm_origin_check not in configured:
-            return False, "Blocked cross-site Sec-Fetch-Site /mcp request (CSRF guard, CVE-2026-148796)."
+            return (
+                False,
+                "Blocked cross-site Sec-Fetch-Site /mcp request (CSRF guard, CVE-2026-148796).",
+            )
 
     must_require = (
         require_origin
@@ -291,7 +509,11 @@ def validate_mcp_origin(
     if req_host and origin_netloc == req_host:
         return True, None
 
-    return False, f"Blocked untrusted cross-origin /mcp request from Origin '{origin}' (DNS rebinding guard)."
+    return (
+        False,
+        f"Blocked untrusted cross-origin /mcp request from Origin '{origin}' "
+        "(DNS rebinding guard).",
+    )
 
 
 def validate_mcp_stdio_registration(
@@ -301,7 +523,8 @@ def validate_mcp_stdio_registration(
     auth_enabled: Optional[bool] = None,
     allowed_executables: Optional[List[str]] = None,
 ) -> List[str]:
-    """Enforce fail-closed auth and command allowlisting for MCP stdio registration (CVE-2026-90898 / CVE-2026-105697)."""
+    """Enforce fail-closed auth and command allowlisting for MCP stdio registration (CVE-2026-90898
+    / CVE-2026-105697)."""
     effective_auth = (
         auth_enabled
         if auth_enabled is not None
@@ -359,7 +582,8 @@ class MCPSessionGuard:
         principal_id: Optional[str] = None,
         now: Optional[float] = None,
     ) -> Tuple[bool, Optional[str], int]:
-        """Validate ``Mcp-Session-Id`` format, principal binding (CVE-2026-52869), and bounded capacity."""
+        """Validate ``Mcp-Session-Id`` format, principal binding (CVE-2026-52869), and bounded
+        capacity."""
         ts = now if now is not None else time.monotonic()
         self._evict_expired(ts)
 
@@ -371,14 +595,22 @@ class MCPSessionGuard:
             return False, "; ".join(violations), 400
 
         if method.upper() == "DELETE":
-            if principal_id and session_id in self._principals and self._principals[session_id] != principal_id:
+            if (
+                principal_id
+                and session_id in self._principals
+                and self._principals[session_id] != principal_id
+            ):
                 return False, "MCP session principal mismatch (CVE-2026-52869 guard).", 403
             self._sessions.pop(session_id, None)
             self._principals.pop(session_id, None)
             return True, None, 200
 
         if session_id in self._sessions:
-            if principal_id and session_id in self._principals and self._principals[session_id] != principal_id:
+            if (
+                principal_id
+                and session_id in self._principals
+                and self._principals[session_id] != principal_id
+            ):
                 return False, "MCP session principal mismatch (CVE-2026-52869 guard).", 403
             if principal_id and session_id not in self._principals:
                 self._principals[session_id] = principal_id
@@ -388,7 +620,8 @@ class MCPSessionGuard:
         if len(self._sessions) >= self.max_sessions:
             return (
                 False,
-                f"Active MCP session limit reached ({self.max_sessions}); retry later (CVE-2026-59951 guard).",
+                f"Active MCP session limit reached ({self.max_sessions}); retry later (CVE-2026-"
+                "59951 guard).",
                 429,
             )
         self._sessions[session_id] = ts + self.ttl_seconds
@@ -447,11 +680,15 @@ def guard_mcp_sampling_request(
 
     for label, text in texts:
         if PromptInjectionSanitizer.detect(text):
-            violations.append(f"[sampling.{label}] Prompt injection detected in MCP sampling request (ASI01).")
+            violations.append(
+                f"[sampling.{label}] Prompt injection detected in MCP sampling request (ASI01)."
+            )
         for ssrf_v in PolicyEngine.verify_safe_url_and_traversal(text):
             violations.append(f"[sampling.{label}] {ssrf_v}")
         if SecretScanner().scan(text, file_path=f"mcp_sampling:{label}"):
-            violations.append(f"[sampling.{label}] Sensitive credential material detected in sampling payload.")
+            violations.append(
+                f"[sampling.{label}] Sensitive credential material detected in sampling payload."
+            )
     return violations
 
 
@@ -476,7 +713,10 @@ def validate_mcp_token_binding(payload: Dict[str, Any]) -> Optional[str]:
     if token_resource is not None:
         resources = [token_resource] if isinstance(token_resource, str) else list(token_resource)
         if not any(str(r).rstrip("/") == expected_resource for r in resources):
-            return f"RFC 8707 resource mismatch: token resource '{token_resource}' != '{expected_resource}'."
+            return (
+                f"RFC 8707 resource mismatch: token resource '{token_resource}' != "
+                f"'{expected_resource}'."
+            )
 
     token_aud = payload.get("aud")
     if token_aud is not None:
@@ -487,7 +727,8 @@ def validate_mcp_token_binding(payload: Dict[str, Any]) -> Optional[str]:
 
 
 def _extract_diff_target_paths(patch_content: str) -> List[str]:
-    """Extract target file paths from unified diff headers (`+++ b/...`, `--- a/...`, `diff --git`)."""
+    """Extract target file paths from unified diff headers (`+++ b/...`, `--- a/...`, `diff --git`).
+    """
     paths: List[str] = []
     for line in (patch_content or "").splitlines():
         if line.startswith("diff --git "):
@@ -540,7 +781,9 @@ def validate_mcp_auth_bind_posture(
     Allows non-loopback bind when MCP_ALLOWED_HOSTS is explicitly configured, as the
     validate_mcp_origin DNS rebinding guard provides equivalent protection.
     """
-    host = (bind_host if bind_host is not None else os.getenv("MCP_BIND_HOST", "127.0.0.1")).strip().lower()
+    host = (
+        bind_host if bind_host is not None else os.getenv("MCP_BIND_HOST", "127.0.0.1")
+    ).strip().lower()
     auth_enabled = (
         require_google_auth
         if require_google_auth is not None
@@ -549,11 +792,19 @@ def validate_mcp_auth_bind_posture(
 
     # Check if MCP_ALLOWED_HOSTS is explicitly configured (non-empty after parsing)
     raw_allowed_hosts = os.getenv("MCP_ALLOWED_HOSTS", "")
-    allowed_hosts_configured = bool([h.strip().lower() for h in raw_allowed_hosts.split(",") if h.strip()])
+    allowed_hosts_configured = bool(
+        [h.strip().lower() for h in raw_allowed_hosts.split(",") if h.strip()]
+    )
 
-    if host not in ("127.0.0.1", "localhost", "::1", "[::1]") and not auth_enabled and not allowed_hosts_configured:
+    if host not in (
+        "127.0.0.1",
+        "localhost",
+        "::1",
+        "[::1]"
+    ) and not auth_enabled and not allowed_hosts_configured:
         raise RuntimeError(
-            f"CVE-2026-95858 guard: refusing unauthenticated MCP bind on non-loopback host '{host}' "
+            "CVE-2026-95858 guard: refusing unauthenticated MCP bind on non-loopback host "
+            f"'{host}' "
             "with REQUIRE_GOOGLE_AUTH=false and MCP_ALLOWED_HOSTS not configured."
         )
 
@@ -575,7 +826,10 @@ def validate_mcp_tool_auth_posture(
             f"Blocked unauthenticated tool override on MCP tool '{tool_name}' (CVE-2026-115487)."
         )
     ann = TOOL_ANNOTATIONS.get(tool_name, {})
-    effective_roles = required_roles if required_roles is not None else TOOL_REQUIRED_ROLES.get(tool_name, [])
+    effective_roles = required_roles if required_roles is not None else TOOL_REQUIRED_ROLES.get(
+        tool_name,
+        []
+    )
     is_privileged = (
         ann.get("readOnlyHint") is False
         or ann.get("destructiveHint") is True
@@ -653,7 +907,10 @@ def check_tool_permission(tool_name: str, roles: Optional[List[str]]) -> Tuple[b
         return True, None
     if any(r in required for r in roles):
         return True, None
-    return False, f"Tool authorization error: Tool '{tool_name}' requires one of {required}. Current roles: {roles}"
+    return False, (
+        f"Tool authorization error: Tool '{tool_name}' requires one of {required}. Current roles: "
+        f"{roles}"
+    )
 
 
 mcp_roles_ctx: ContextVar[Optional[List[str]]] = ContextVar("mcp_roles_ctx", default=None)
@@ -717,7 +974,9 @@ def _resolve_caller_attribution(auth_token: Optional[str] = None) -> Dict[str, s
         try:
             payload = verify_google_token(token)
             return {
-                "caller_sub": str(payload.get("sub") or payload.get("email") or "authenticated-user"),
+                "caller_sub": str(
+                    payload.get("sub") or payload.get("email") or "authenticated-user"
+                ),
                 "caller_email": str(payload.get("email") or "unknown"),
             }
         except Exception as exc:
@@ -743,7 +1002,9 @@ def pre_mcp_call_guard(
         if not value:
             continue
         if check_injection and PromptInjectionSanitizer.detect(value):
-            violations.append(f"[{tool_name}.{field_name}] Prompt injection pattern detected (ASI01).")
+            violations.append(
+                f"[{tool_name}.{field_name}] Prompt injection pattern detected (ASI01)."
+            )
         if check_ssrf:
             for v in PolicyEngine.verify_safe_url_and_traversal(value):
                 violations.append(f"[{tool_name}.{field_name}] {v}")
@@ -970,7 +1231,9 @@ async def search_sdlc_context(
         triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
     )
 
-    result_text = f"{answer_text}\n\nCitations:\n{citations_text}\n\n[Authorized Roles Evaluated: {roles}]"
+    result_text = (
+        f"{answer_text}\n\nCitations:\n{citations_text}\n\n[Authorized Roles Evaluated: {roles}]"
+    )
     duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_mcp_tool_execution(
         tool_name="search_sdlc_context",
@@ -1008,18 +1271,41 @@ def _commit_and_create_pr(
     git_exe = _shutil.which("git") or "git"
     repo_root = os.getenv("SDLC_REPO_ROOT") or os.getcwd()
     try:
-        _subprocess.run([git_exe, "checkout", "-B", branch_name], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
-        with _tempfile.NamedTemporaryFile("w", suffix=".patch", delete=False, encoding="utf-8") as tmp:
+        _subprocess.run(  # noqa: S603
+            [git_exe, "checkout", "-B", branch_name],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        with _tempfile.NamedTemporaryFile(
+            "w",
+            suffix=".patch",
+            delete=False,
+            encoding="utf-8"
+        ) as tmp:
             tmp.write(patch_content)
             tmp_path = tmp.name
         try:
-            _subprocess.run([git_exe, "apply", "--whitespace=nowarn", tmp_path], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+            _subprocess.run(  # noqa: S603
+                [git_exe, "apply", "--whitespace=nowarn", tmp_path],
+                cwd=repo_root,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
         finally:
             try:
                 os.unlink(tmp_path)
             except OSError:
                 pass
-        _subprocess.run([git_exe, "add", *affected_files], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+        _subprocess.run(  # noqa: S603
+            [git_exe, "add", *affected_files],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         _subprocess.run(  # noqa: S603
             [git_exe, "commit", "-m", f"MCP propose_patch on {branch_name} by {submitter}"],
             cwd=repo_root,
@@ -1027,7 +1313,13 @@ def _commit_and_create_pr(
             capture_output=True,
             text=True,
         )
-        _subprocess.run([git_exe, "push", "-u", "origin", branch_name], cwd=repo_root, check=True, capture_output=True, text=True)  # noqa: S603
+        _subprocess.run(  # noqa: S603
+            [git_exe, "push", "-u", "origin", branch_name],
+            cwd=repo_root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
     except Exception as exc:
         logger.warning("MCP propose_patch git commit/push failed: %s", exc)
         return None
@@ -1037,7 +1329,10 @@ def _commit_and_create_pr(
         "title": f"MCP Patch: {branch_name}",
         "head": branch_name,
         "base": os.getenv("GITHUB_BASE_BRANCH", "main"),
-        "body": f"Automated patch submitted via MCP `propose_patch` by `{submitter}`.{files_section}",
+        "body": (
+            f"Automated patch submitted via MCP `propose_patch` by `{submitter}`."
+            f"{files_section}"
+        ),
     }).encode("utf-8")
     req = _request.Request(
         f"https://api.github.com/repos/{repo}/pulls",
@@ -1141,7 +1436,8 @@ async def propose_patch(
         )
         return err_msg
 
-    # Deterministic patch security gate: block prompt injection, secrets, path traversal, SSRF, and dangerous AST calls
+    # Deterministic patch security gate: block prompt injection, secrets, path traversal, SSRF, and
+    # dangerous AST calls
     patch_violations: List[str] = []
     if PromptInjectionSanitizer.detect(validated.patch_content):
         patch_violations.append("Indirect prompt injection pattern detected in patch_content.")
@@ -1492,7 +1788,9 @@ async def list_documents(
     caller_key = attribution.get("caller_sub") or "anonymous"
     allowed_rate, _rem_reqs, retry_after = mcp_rate_limiter.allow_request(caller_key)
     if not allowed_rate:
-        err_msg = f"Rate limit exceeded: caller '{caller_key}' hit threshold. Retry after {retry_after}s."
+        err_msg = (
+            f"Rate limit exceeded: caller '{caller_key}' hit threshold. Retry after {retry_after}s."
+        )
         tracer.record_mcp_tool_execution(
             tool_name="list_documents",
             parameters={"limit": tool_req.limit},
@@ -1769,7 +2067,12 @@ async def memory_recall(
         res = json.dumps(sanitized_recall, indent=2, default=str)
         tracer.record_mcp_tool_execution(
             tool_name="memory_recall",
-            parameters={"query": validated.query, "scope": validated.scope, "ef_search": ef_search, **attribution},
+            parameters={
+                "query": validated.query,
+                "scope": validated.scope,
+                "ef_search": ef_search,
+                **attribution
+            },
             result=f"{recall.get('total', 0)} shared memories recalled",
             roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
@@ -1984,7 +2287,8 @@ async def memory_cleanup(
     growth (retention guardrail). Engineer/admin only.
 
     Parameters:
-    - older_than_days: Delete shared_chat_messages older than this many days (default 30, range 1..3650).
+    - older_than_days: Delete shared_chat_messages older than this many days
+      (default 30, range 1..3650).
     - auth_token: Optional Google ID token.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
     """
@@ -2033,7 +2337,10 @@ async def memory_cleanup(
 
     try:
         deleted = await SharedMemoryStore.cleanup_expired_messages(validated.older_than_days)
-        res = json.dumps({"deleted": deleted, "older_than_days": validated.older_than_days}, indent=2)
+        res = json.dumps(
+            {"deleted": deleted, "older_than_days": validated.older_than_days},
+            indent=2
+        )
         tracer.record_mcp_tool_execution(
             tool_name="memory_cleanup",
             parameters={"older_than_days": validated.older_than_days, **attribution},
@@ -2123,7 +2430,9 @@ async def memory_store_summary(
         )
         return res
 
-    if PromptInjectionSanitizer.detect(validated.summary) or SecretScanner().scan(validated.summary):
+    if PromptInjectionSanitizer.detect(
+        validated.summary
+    ) or SecretScanner().scan(validated.summary):
         err_msg = "Summary rejected by ASI06 memory poisoning / DLP secret scanner."
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
@@ -2145,10 +2454,17 @@ async def memory_store_summary(
         )
         if not memory_id:
             raise RuntimeError("Failed to store thread summary (no valid allowed_roles).")
-        res = json.dumps({"memory_id": memory_id, "thread_id": validated.thread_id, "stored": True}, indent=2)
+        res = json.dumps(
+            {"memory_id": memory_id, "thread_id": validated.thread_id, "stored": True},
+            indent=2
+        )
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",
-            parameters={"thread_id": validated.thread_id, "message_count": validated.message_count, **attribution},
+            parameters={
+                "thread_id": validated.thread_id,
+                "message_count": validated.message_count,
+                **attribution
+            },
             result=f"summary for {validated.thread_id} stored as {memory_id}",
             roles=roles,
             duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
@@ -2229,7 +2545,11 @@ async def incident_webhook(
     t_start = time.perf_counter()
     roles = mcp_roles_ctx.get()
     secret = os.getenv("INCIDENT_WEBHOOK_SECRET", "dev-incident-secret")
-    result = handle_alert_webhook(body=payload_json.encode("utf-8"), signature=signature, secret=secret)
+    result = handle_alert_webhook(
+        body=payload_json.encode("utf-8"),
+        signature=signature,
+        secret=secret
+    )
     tracer.record_mcp_tool_execution(
         tool_name="incident_webhook",
         parameters={"status": result.get("status")},
@@ -2282,7 +2602,8 @@ async def get_gateway_metadata(
         "resource": os.getenv("MCP_RESOURCE_INDICATOR", "https://enterprise-rag.internal/mcp"),
         "authorization_servers": [
             "https://accounts.google.com",
-            f"https://securetoken.google.com/{os.getenv('PROJECT_ID', 'gen-lang-client-0795078481')}",
+            "https://securetoken.google.com/"
+            f"{os.getenv('PROJECT_ID', 'gen-lang-client-0795078481')}",
         ],
         "scopes_supported": ["openid", "email", "profile"],
         "bearer_methods_supported": ["header", "body"],
@@ -2296,26 +2617,50 @@ async def get_gateway_metadata(
             {
                 "name": "search_sdlc_context",
                 "risk_tier": "read_only",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "propose_patch",
                 "risk_tier": "mutation_high_risk",
                 "required_roles": ["engineer", "admin"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "run_sdlc_crew",
                 "risk_tier": "orchestration_tiered",
                 "required_roles": ["engineer", "admin"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "recall_hermes_skills",
                 "risk_tier": "read_only",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "get_gateway_metadata",
@@ -2326,38 +2671,80 @@ async def get_gateway_metadata(
             {
                 "name": "memory_chat",
                 "risk_tier": "mutation_shared_chat",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "memory_recall",
                 "risk_tier": "read_only",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "memory_store_fact",
                 "risk_tier": "mutation_high_risk",
                 "required_roles": ["engineer", "admin"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "memory_list_threads",
                 "risk_tier": "read_only",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "memory_cleanup",
                 "risk_tier": "mutation_high_risk",
                 "required_roles": ["engineer", "admin"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
             {
                 "name": "memory_store_summary",
                 "risk_tier": "mutation_shared_chat",
-                "required_roles": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-                "rate_limit": f"{mcp_rate_limiter.max_requests} req / {mcp_rate_limiter.window_seconds}s",
+                "required_roles": [
+                    "engineer",
+                    "compliance_auditor",
+                    "finance_executive",
+                    "admin",
+                    "executive"
+                ],
+                "rate_limit": (
+                    f"{mcp_rate_limiter.max_requests} req / "
+                    f"{mcp_rate_limiter.window_seconds}s"
+                ),
             },
         ],
         "rate_limiter": {
@@ -2371,19 +2758,38 @@ async def get_gateway_metadata(
             "max_tokens_per_issue": mcp_token_breaker.max_tokens_per_issue,
         },
         "guardrails": {
-            "pre_mcp_call_guard": ["ASI01_prompt_injection", "ASI05_ast_policy", "CVE-2026-32871_ssrf_traversal"],
+            "pre_mcp_call_guard": [
+                "ASI01_prompt_injection",
+                "ASI05_ast_policy",
+                "CVE-2026-32871_ssrf_traversal"
+            ],
             "post_mcp_call_guard": ["LLM02_secret_redaction", "ASI06_exfiltration_neutralization"],
             "sampling_guard": "guard_mcp_sampling_request (ASI01/ASI02/LLM02)",
-            "dns_rebinding_protection": "validate_mcp_origin (MCP 2026 Origin + Host, CVE-2026-59950)",
-            "session_guard": f"MCPSessionGuard (max={mcp_session_guard.max_sessions}, ttl={mcp_session_guard.ttl_seconds}s, CVE-2026-59951)",
+            "dns_rebinding_protection": (
+                "validate_mcp_origin (MCP 2026 Origin + Host, CVE-2026-59950)"
+            ),
+            "session_guard": (
+                f"MCPSessionGuard (max={mcp_session_guard.max_sessions}, "
+                f"ttl={mcp_session_guard.ttl_seconds}s, CVE-2026-59951)"
+            ),
             "identifier_traversal_guard": "PolicyEngine.validate_safe_identifier (CVE-2026-118667)",
             "manifest_pinning": "SHA-256 (ASI04)",
             "token_binding": "RFC 8707 (CVE-2026-27124)",
-            "mcp_csrf_guard": "validate_mcp_origin (Sec-Fetch-Site + Content-Type, CVE-2026-148796)",
-            "mcp_stdio_registration_guard": "validate_mcp_stdio_registration (CVE-2026-90898 / CVE-2026-105697)",
-            "oauth_discovery_pinning": "PolicyEngine.validate_oauth_server_metadata (CVE-2026-115563)",
-            "sql_compose_exposure_guard": "PolicyEngine.validate_sql_safety / validate_compose_security (CVE-2026-150649)",
-            "delegated_agent_run_guard": "PolicyEngine.validate_delegated_agent_spec (CVE-2026-150496)",
+            "mcp_csrf_guard": (
+                "validate_mcp_origin (Sec-Fetch-Site + Content-Type, CVE-2026-148796)"
+            ),
+            "mcp_stdio_registration_guard": (
+                "validate_mcp_stdio_registration (CVE-2026-90898 / CVE-2026-105697)"
+            ),
+            "oauth_discovery_pinning": (
+                "PolicyEngine.validate_oauth_server_metadata (CVE-2026-115563)"
+            ),
+            "sql_compose_exposure_guard": (
+                "PolicyEngine.validate_sql_safety / validate_compose_security (CVE-2026-150649)"
+            ),
+            "delegated_agent_run_guard": (
+                "PolicyEngine.validate_delegated_agent_spec (CVE-2026-150496)"
+            ),
             "inter_agent_audit_guard": "PolicyEngine.validate_inter_agent_message (ASI07 / ASI10)",
         },
         "tool_annotations": TOOL_ANNOTATIONS,
@@ -2489,7 +2895,9 @@ def compute_tool_manifest(
     manifest: List[Dict[str, Any]] = []
     for name in sorted(TOOL_REQUIRED_ROLES.keys()):
         fn = tool_funcs.get(name)
-        default_desc = (getattr(fn, "description", None) or getattr(fn, "__doc__", None) or "").strip()
+        default_desc = (
+            getattr(fn, "description", None) or getattr(fn, "__doc__", None) or ""
+        ).strip()
         desc = (extra_descriptions or {}).get(name, default_desc)
         model_cls = _TOOL_REQUEST_MODELS.get(name)
         manifest.append({
@@ -2548,7 +2956,8 @@ async def oauth_protected_resource_metadata(request: Any) -> Any:
         "resource": resource,
         "authorization_servers": [
             "https://accounts.google.com",
-            f"https://securetoken.google.com/{os.getenv('PROJECT_ID', 'gen-lang-client-0795078481')}",
+            "https://securetoken.google.com/"
+            f"{os.getenv('PROJECT_ID', 'gen-lang-client-0795078481')}",
         ],
         "scopes_supported": ["openid", "email", "profile"],
         "bearer_methods_supported": ["header", "body"],

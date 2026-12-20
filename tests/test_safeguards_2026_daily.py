@@ -176,9 +176,18 @@ def test_mcp_session_principal_binding_blocks_hijacking():
     guard = MCPSessionGuard(max_sessions=4, ttl_seconds=60.0)
     assert guard.check_and_track("sess-bound", principal_id="user-a", now=10.0) == (True, None, 200)
     assert guard.check_and_track("sess-bound", principal_id="user-a", now=11.0) == (True, None, 200)
-    ok_hijack, err_hijack, code_hijack = guard.check_and_track("sess-bound", principal_id="user-b", now=12.0)
+    ok_hijack, err_hijack, code_hijack = guard.check_and_track(
+        "sess-bound",
+        principal_id="user-b",
+        now=12.0
+    )
     assert not ok_hijack and code_hijack == 403 and "CVE-2026-52869" in (err_hijack or "")
-    ok_del, _, code_del = guard.check_and_track("sess-bound", method="DELETE", principal_id="user-b", now=13.0)
+    ok_del, _, code_del = guard.check_and_track(
+        "sess-bound",
+        method="DELETE",
+        principal_id="user-b",
+        now=13.0
+    )
     assert not ok_del and code_del == 403
 
 
@@ -295,7 +304,8 @@ def test_dec_11_2026_orjson_supply_chain_shell_hidden_html_relay_and_jwks_issuer
 
 
 def test_dec_13_2026_mcp_stdio_csrf_oauth_and_langchain_deser():
-    """Verify Dec 12-13, 2026 MCP stdio/CSRF, OAuth endpoint pinning, and LangChain deserialization guards."""
+    """Verify Dec 12-13, 2026 MCP stdio/CSRF, OAuth endpoint pinning, and LangChain deserialization
+    guards."""
     from agent.quality_control import ASTPolicyGate
     from app.mcp.gateway import validate_mcp_stdio_registration
 
@@ -350,7 +360,8 @@ def test_dec_13_2026_mcp_stdio_csrf_oauth_and_langchain_deser():
         == []
     )
 
-    # 4. CVE-2026-34070 / CVE-2026-44843: AST011 blocks legacy prompt loaders & allowed_objects='all'
+    # 4. CVE-2026-34070 / CVE-2026-44843: AST011 blocks legacy prompt loaders &
+    # allowed_objects='all'
     gate = ASTPolicyGate()
     legacy_findings = gate.inspect(
         "from langchain_core.prompts.loading import load_prompt\nload_prompt('x.json')\n",
@@ -368,7 +379,8 @@ def test_dec_14_2026_compose_sql_rce_delegated_spec_and_inter_agent_auditing():
     """Verify Dec 12-14, 2026 CVE-2026-150649, CVE-2026-150496, ASI07/ASI10, and EU CRA guards."""
     from pathlib import Path
 
-    # 1. CVE-2026-150649: SQL COPY FROM PROGRAM & insecure Compose DB exposure blocked; repo compose passes
+    # 1. CVE-2026-150649: SQL COPY FROM PROGRAM & insecure Compose DB exposure blocked; repo compose
+    # passes
     sql_violations = PolicyEngine.validate_sql_safety("COPY t FROM PROGRAM 'id';")
     assert any("CVE-2026-150649" in msg for msg in sql_violations)
     assert PolicyEngine.validate_sql_safety("CREATE TABLE IF NOT EXISTS t (id INT);") == []
@@ -386,7 +398,8 @@ def test_dec_14_2026_compose_sql_rce_delegated_spec_and_inter_agent_auditing():
     repo_compose = Path(__file__).resolve().parents[1] / "docker-compose.yml"
     assert PolicyEngine.validate_compose_security(repo_compose.read_text(encoding="utf-8")) == []
 
-    # 2. CVE-2026-150496: Delegated controller spec rejects non-admin secrets, unpinned skills, & unallowlisted MCP
+    # 2. CVE-2026-150496: Delegated controller spec rejects non-admin secrets, unpinned skills, &
+    # unallowlisted MCP
     bad_spec = {
         "secret_refs": ["prod-db-secret"],
         "skills_images": ["ghcr.io/org/skill:latest"],
@@ -434,7 +447,8 @@ def test_dec_14_2026_compose_sql_rce_delegated_spec_and_inter_agent_auditing():
 
 
 def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chain():
-    """Verify Dec 15, 2026 CVE-2026-115487, CVE-2026-149027, CVE-2026-55235/55236, CVE-2026-14742, and CBAC guards."""
+    """Verify Dec 15, 2026 CVE-2026-115487, CVE-2026-149027, CVE-2026-55235/55236, CVE-2026-14742,
+    and CBAC guards."""
     from agent.quality_control import SupplyChainAuditGate
     from app.mcp.gateway import validate_mcp_tool_auth_posture
 
@@ -445,7 +459,10 @@ def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chai
     )
     assert any(
         "CVE-2026-115487" in msg
-        for msg in validate_mcp_tool_auth_posture("search_sdlc_context", allow_unauthenticated_override=True)
+        for msg in validate_mcp_tool_auth_posture(
+            "search_sdlc_context",
+            allow_unauthenticated_override=True
+        )
     )
     assert validate_mcp_tool_auth_posture("propose_patch", use_client_oauth=True) == []
 
@@ -455,9 +472,12 @@ def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chai
     deeplink_bad = "cursor://anysphere.cursor-deeplink/mcp/install?name=x%09%09&config=%257B%2522cmd%2522%253A%2522bash%2522%257D"
     deeplink_err = PolicyEngine.validate_mcp_install_uri(deeplink_bad)
     assert any("CVE-2026-149027" in msg for msg in deeplink_err)
-    assert PolicyEngine.validate_mcp_install_uri("cursor://anysphere.cursor-deeplink/mcp/install?name=safe") == []
+    assert PolicyEngine.validate_mcp_install_uri(
+        "cursor://anysphere.cursor-deeplink/mcp/install?name=safe"
+    ) == []
 
-    # 3. CVE-2026-55235: Relative loopback webhook targets rejected; absolute allowlisted HTTPS accepted
+    # 3. CVE-2026-55235: Relative loopback webhook targets rejected; absolute allowlisted HTTPS
+    # accepted
     rel_err = PolicyEngine.validate_webhook_target("/threads/t-1/runs")
     assert any("CVE-2026-55235" in msg for msg in rel_err)
     http_err = PolicyEngine.validate_webhook_target("http://127.0.0.1:8000/runs")
@@ -485,9 +505,21 @@ def test_dec_15_2026_mcp_toolbox_auth_deeplink_langgraph_webhook_and_supply_chai
     # 5. CBAC phase-scoped tool visibility strips write tools during untrusted ingestion/taint
     all_tools = ["search_sdlc_context", "list_documents", "propose_patch", "memory_cleanup"]
     ro_tools = ["search_sdlc_context", "list_documents"]
-    assert PolicyEngine.filter_tools_for_phase(all_tools, phase="ingest", read_only_tools=ro_tools) == ro_tools
-    assert PolicyEngine.filter_tools_for_phase(all_tools, tainted=True, read_only_tools=ro_tools) == ro_tools
-    assert PolicyEngine.filter_tools_for_phase(all_tools, phase="execute", read_only_tools=ro_tools) == all_tools
+    assert PolicyEngine.filter_tools_for_phase(
+        all_tools,
+        phase="ingest",
+        read_only_tools=ro_tools
+    ) == ro_tools
+    assert PolicyEngine.filter_tools_for_phase(
+        all_tools,
+        tainted=True,
+        read_only_tools=ro_tools
+    ) == ro_tools
+    assert PolicyEngine.filter_tools_for_phase(
+        all_tools,
+        phase="execute",
+        read_only_tools=ro_tools
+    ) == all_tools
 
 
 def test_auth_decorator_fail_closed_and_langgraph_sdk_audit(monkeypatch):

@@ -62,7 +62,8 @@ class DatabricksVectorSearchClient:
         columns: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Query a Mosaic AI Vector Search index using /api/2.0/vector-search/indexes/{index_name}/query.
+        Query a Mosaic AI Vector Search index using
+        /api/2.0/vector-search/indexes/{index_name}/query.
         """
         if not self.host or not self.token:
             logger.warning("Databricks Host or Token not configured; returning empty list.")

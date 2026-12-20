@@ -16,7 +16,8 @@ from app.db.manager import DatabaseManager
 
 
 def test_schema_sql_contains_normalized_tables_and_indexes():
-    """Verify schema.sql specifies normalized tables, HNSW vector index, GIN role index, and outbox queue."""
+    """Verify schema.sql specifies normalized tables, HNSW vector index, GIN role index, and outbox
+    queue."""
     schema_path = Path(__file__).resolve().parent.parent / "migration" / "schema.sql"
     assert schema_path.exists(), "schema.sql must exist"
 
@@ -88,7 +89,8 @@ def test_consolidated_schema_migration_integrity():
 
 @pytest.mark.asyncio
 async def test_database_manager_ingest_normalized_document():
-    """Verify DatabaseManager.ingest_normalized_document executes atomic transaction across tables."""
+    """Verify DatabaseManager.ingest_normalized_document executes atomic transaction across tables.
+    """
     mock_conn = AsyncMock()
     mock_conn.fetchrow.return_value = {"id": "11111111-2222-3333-4444-555555555555"}
 
@@ -270,7 +272,8 @@ async def test_filtered_similarity_benchmark_simulation():
 
 @pytest.mark.asyncio
 async def test_pgvector_08_iterative_scan_configuration():
-    """Verify DatabaseManager.configure_iterative_scan sets pgvector 0.8+ HNSW iterative scan GUCs and handles fallback."""
+    """Verify DatabaseManager.configure_iterative_scan sets pgvector 0.8+ HNSW iterative scan GUCs
+    and handles fallback."""
     mock_conn = AsyncMock()
     ok = await DatabaseManager.configure_iterative_scan(
         mock_conn, mode="relaxed_order", max_scan_tuples=20000
@@ -362,7 +365,9 @@ def test_scaled_ef_search_by_role_cardinality():
     base = DatabaseManager.HNSW_EF_SEARCH
     assert DatabaseManager.scaled_ef_search(["engineer"]) == base * 2
     assert DatabaseManager.scaled_ef_search(["engineer", "finance_executive"]) == base
-    assert DatabaseManager.scaled_ef_search(["engineer", "finance_executive", "compliance_auditor"]) == max(20, base // 2)
+    assert DatabaseManager.scaled_ef_search(
+        ["engineer", "finance_executive", "compliance_auditor"]
+    ) == max(20, base // 2)
 
 
 @pytest.mark.asyncio

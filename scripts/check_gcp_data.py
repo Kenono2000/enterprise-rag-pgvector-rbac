@@ -65,8 +65,16 @@ async def check_index_metadata():
                 print(f"  - Update Method:   {data.get('indexUpdateMethod')}")
                 print(f"  - Vectors Count:   {stats.get('vectorsCount', 'N/A')}")
                 print(f"  - Shards Count:    {stats.get('shardsCount', 'N/A')}")
-                print(f"  - Dimensions:      {data.get('metadata', {}).get('config', {}).get('dimensions', 1536)}")
-                print(f"  - Distance Metric: {data.get('metadata', {}).get('config', {}).get('distanceMeasureType', 'COSINE_DISTANCE')}")
+                print((
+                    "  - Dimensions:      "
+                    f"{data.get('metadata', {}).get('config', {}).get('dimensions', 1536)}"
+                ))
+                dist_metric = (
+                    data.get("metadata", {})
+                    .get("config", {})
+                    .get("distanceMeasureType", "COSINE_DISTANCE")
+                )
+                print(f"  - Distance Metric: {dist_metric}")
             else:
                 print(f"[WARN] Index details status {resp.status_code}: {resp.text[:200]}")
     except Exception as exc:
@@ -95,7 +103,10 @@ async def check_live_search():
     print(f"\n[OK] Successfully retrieved {len(results)} authorized chunks from Vertex AI:\n")
     for idx, row in enumerate(results, 1):
         print(f"  [{idx}] {row.get('title', 'Document')}")
-        print(f"      - Chunk ID:    {row.get('document_id', 'N/A')} (Chunk #{row.get('chunk_index', 0)})")
+        print((
+            f"      - Chunk ID:    {row.get('document_id', 'N/A')} (Chunk "
+            f"#{row.get('chunk_index', 0)})"
+        ))
         print(f"      - Confidence:  {float(row.get('similarity', 0.0)):.4f}")
         print(f"      - RBAC Roles:  {row.get('allowed_roles', [])}")
         snippet = row.get('content', '').replace('\n', ' ')[:160]
@@ -121,7 +132,9 @@ def check_cached_data():
         with open(cache_path, "r", encoding="utf-8") as f:
             cache_data = json.load(f)
         size_kb = cache_path.stat().st_size / 1024
-        print(f"  - app/db/gcp_chunks_cache.json:  {len(cache_data)} chunk records ({size_kb:.1f} KB)")
+        print(
+            f"  - app/db/gcp_chunks_cache.json:  {len(cache_data)} chunk records ({size_kb:.1f} KB)"
+        )
     else:
         print("  - app/db/gcp_chunks_cache.json:  Not found")
     print("=" * 65)

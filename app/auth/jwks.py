@@ -65,7 +65,9 @@ def _get_jwks_client(issuer: str) -> PyJWKClient:
     """Return a cached PyJWKClient for the given issuer, creating one if needed."""
     if issuer not in _jwks_clients:
         custom_jwks = os.getenv("OIDC_JWKS_URI") or os.getenv("ENTERPRISE_JWKS_URI")
-        custom_issuer = (os.getenv("OIDC_ISSUER") or os.getenv("ENTERPRISE_OIDC_ISSUER") or "").rstrip("/")
+        custom_issuer = (
+            os.getenv("OIDC_ISSUER") or os.getenv("ENTERPRISE_OIDC_ISSUER") or ""
+        ).rstrip("/")
 
         if custom_jwks and (not custom_issuer or issuer.rstrip("/") == custom_issuer):
             jwks_uri = custom_jwks

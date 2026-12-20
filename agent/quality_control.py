@@ -86,7 +86,9 @@ class QualityControlReport(BaseModel):
         ]
         for f in self.findings:
             if f.severity == Severity.BLOCKING:
-                loc = f"{f.file_path}:{f.line}" if f.file_path and f.line else (f.file_path or "global")
+                loc = f"{f.file_path}:{f.line}" if f.file_path and f.line else (
+                    f.file_path or "global"
+                )
                 hint = f" | Fix: {f.remediation_hint}" if f.remediation_hint else ""
                 lines.append(f"- [{f.rule_id}] {loc}: {f.message}{hint}")
         return "\n".join(lines)
@@ -183,22 +185,32 @@ class ASTPolicyGate:
                         rule_id="DEP001",
                         gate="ast_policy",
                         severity=Severity.BLOCKING,
-                        message="Blocked unpatched `orjson` import (CVE-2026-120505/CVE-2026-120506).",
+                        message=(
+                            "Blocked unpatched `orjson` import "
+                            "(CVE-2026-120505/CVE-2026-120506)."
+                        ),
                         file_path=file_path,
                         line=getattr(node, "lineno", 1),
                         remediation_hint="Use stdlib `json`, `pydantic_core`, or `meteorjson`.",
                     )
                 )
-            elif mod == "langchain_core.prompts.loading" or mod.startswith("langchain_core.prompts.loading."):
+            elif mod == "langchain_core.prompts.loading" or mod.startswith(
+                "langchain_core.prompts.loading."
+            ):
                 findings.append(
                     QualityFinding(
                         rule_id="AST011",
                         gate="ast_policy",
                         severity=Severity.BLOCKING,
-                        message="Blocked legacy `langchain_core.prompts.loading` import (CVE-2026-34070 path traversal).",
+                        message=(
+                            "Blocked legacy `langchain_core.prompts.loading` import (CVE-2026-"
+                            "34070 path traversal)."
+                        ),
                         file_path=file_path,
                         line=getattr(node, "lineno", 1),
-                        remediation_hint="Use `langchain_core.load.loads` with an explicit class allowlist.",
+                        remediation_hint=(
+                            "Use `langchain_core.load.loads` with an explicit class allowlist."
+                        ),
                     )
                 )
 
@@ -215,7 +227,9 @@ class ASTPolicyGate:
                     message=f"Forbidden dynamic execution call: `{node.func.id}()`",
                     file_path=file_path,
                     line=node.lineno,
-                    remediation_hint="Use safe, explicit alternatives instead of dynamic code execution.",
+                    remediation_hint=(
+                        "Use safe, explicit alternatives instead of dynamic code execution."
+                    ),
                 )
             )
         elif (
@@ -231,10 +245,15 @@ class ASTPolicyGate:
                     rule_id="AST002",
                     gate="ast_policy",
                     severity=Severity.BLOCKING,
-                    message=f"Forbidden dynamic getattr resolution: `getattr(..., {node.args[1].value!r})`",
+                    message=(
+                        "Forbidden dynamic getattr resolution: `getattr(..., "
+                        f"{node.args[1].value!r})`"
+                    ),
                     file_path=file_path,
                     line=node.lineno,
-                    remediation_hint="Avoid dynamic attribute resolution on dangerous execution primitives.",
+                    remediation_hint=(
+                        "Avoid dynamic attribute resolution on dangerous execution primitives."
+                    ),
                 )
             )
         elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
@@ -248,35 +267,60 @@ class ASTPolicyGate:
                         message=f"Forbidden unsafe call: `{pair[0]}.{pair[1]}()`",
                         file_path=file_path,
                         line=node.lineno,
-                        remediation_hint="Use `subprocess.run(..., shell=False)` or `yaml.safe_load()` / `json.loads()`.",
+                        remediation_hint=(
+                            "Use `subprocess.run(..., shell=False)` or `yaml.safe_load()` / `json."
+                            "loads()`."
+                        ),
                     )
                 )
             if pair[0] == "subprocess" and pair[1] in {"run", "Popen", "call", "check_output"}:
                 for kw in node.keywords:
-                    if kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True:
+                    if kw.arg == "shell" and isinstance(
+                        kw.value,
+                        ast.Constant
+                    ) and kw.value.value is True:
                         findings.append(
                             QualityFinding(
                                 rule_id="AST004",
                                 gate="ast_policy",
                                 severity=Severity.BLOCKING,
-                                message="Subprocess invoked with `shell=True` (command injection risk).",
+                                message=(
+                                    "Subprocess invoked with `shell=True` "
+                                    "(command injection risk)."
+                                ),
                                 file_path=file_path,
                                 line=node.lineno,
                                 remediation_hint="Pass an argument list with `shell=False`.",
                             )
                         )
-            if pair[0] in {"requests", "httpx"} and pair[1] in {"get", "post", "put", "delete", "patch", "request"}:
+            if pair[0] in {"requests", "httpx"} and pair[1] in {
+                "get",
+                "post",
+                "put",
+                "delete",
+                "patch",
+                "request"
+            }:
                 for kw in node.keywords:
-                    if kw.arg == "verify" and isinstance(kw.value, ast.Constant) and kw.value.value is False:
+                    if kw.arg == "verify" and isinstance(
+                        kw.value,
+                        ast.Constant
+                    ) and kw.value.value is False:
                         findings.append(
                             QualityFinding(
                                 rule_id="AST008",
                                 gate="ast_policy",
                                 severity=Severity.BLOCKING,
-                                message=f"TLS certificate verification disabled in `{pair[0]}.{pair[1]}(verify=False)`.",
+                                message=(
+                                    f"TLS certificate verification disabled in `{pair[0]}."
+                                    f"{pair[1]}(verify=False)`."
+                                ),
                                 file_path=file_path,
                                 line=node.lineno,
-                                remediation_hint="Enable TLS verification (`verify=True`) to prevent MitM attacks.",
+                                remediation_hint=(
+                                    "Enable TLS verification (`verify=True`) to prevent MitM "
+                                    "attacks."
+                                ),
                             )
                         )
                 self._check_ssrf_url_arg(node, pair, file_path, findings)
@@ -284,7 +328,10 @@ class ASTPolicyGate:
                 self._check_ssrf_url_arg(node, pair, file_path, findings)
             if pair == ("torch", "load"):
                 weights_only_safe = any(
-                    kw.arg == "weights_only" and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                    kw.arg == "weights_only" and isinstance(
+                        kw.value,
+                        ast.Constant
+                    ) and kw.value.value is True
                     for kw in node.keywords
                 )
                 if not weights_only_safe:
@@ -293,7 +340,10 @@ class ASTPolicyGate:
                             rule_id="AST010",
                             gate="ast_policy",
                             severity=Severity.BLOCKING,
-                            message="Unsafe `torch.load()` without `weights_only=True` (pickle RCE risk).",
+                            message=(
+                                "Unsafe `torch.load()` without `weights_only=True` (pickle RCE "
+                                "risk)."
+                            ),
                             file_path=file_path,
                             line=node.lineno,
                             remediation_hint="Pass `weights_only=True` or load safetensors.",
@@ -306,18 +356,27 @@ class ASTPolicyGate:
         file_path: str,
         findings: List[QualityFinding],
     ) -> bool:
-        """Flag legacy prompt loaders (CVE-2026-34070) and allowed_objects='all' (CVE-2026-44843)."""
+        """Flag legacy prompt loaders (CVE-2026-34070) and allowed_objects='all' (CVE-2026-44843).
+        """
         matched = False
-        if isinstance(node.func, ast.Name) and node.func.id in {"load_prompt", "load_prompt_from_config"}:
+        if isinstance(node.func, ast.Name) and node.func.id in {
+            "load_prompt",
+            "load_prompt_from_config"
+        }:
             findings.append(
                 QualityFinding(
                     rule_id="AST011",
                     gate="ast_policy",
                     severity=Severity.BLOCKING,
-                    message=f"Blocked legacy LangChain prompt loader `{node.func.id}()` (CVE-2026-34070).",
+                    message=(
+                        f"Blocked legacy LangChain prompt loader `{node.func.id}()` (CVE-2026-"
+                        "34070)."
+                    ),
                     file_path=file_path,
                     line=node.lineno,
-                    remediation_hint="Migrate away from legacy prompt loading to explicit validated templates.",
+                    remediation_hint=(
+                        "Migrate away from legacy prompt loading to explicit validated templates."
+                    ),
                 )
             )
             matched = True
@@ -332,7 +391,10 @@ class ASTPolicyGate:
                     rule_id="AST011",
                     gate="ast_policy",
                     severity=Severity.BLOCKING,
-                    message="Blocked `allowed_objects='all'` unsafe LangChain deserialization (CVE-2026-44843).",
+                    message=(
+                        "Blocked `allowed_objects='all'` unsafe LangChain deserialization (CVE-"
+                        "2026-44843)."
+                    ),
                     file_path=file_path,
                     line=node.lineno,
                     remediation_hint="Pass an explicit allowlist of trusted LangChain classes.",
@@ -362,10 +424,16 @@ class ASTPolicyGate:
                             rule_id="AST009",
                             gate="ast_policy",
                             severity=Severity.BLOCKING,
-                            message=f"Potential SSRF to internal/metadata target in `{pair[0]}.{pair[1]}()`.",
+                            message=(
+                                f"Potential SSRF to internal/metadata target in `{pair[0]}."
+                                f"{pair[1]}()`."
+                            ),
                             file_path=file_path,
                             line=node.lineno,
-                            remediation_hint="Allowlist external HTTPS endpoints and block loopback/metadata/file:// targets.",
+                            remediation_hint=(
+                                "Allowlist external HTTPS endpoints and block loopback/metadata/"
+                                "file:// targets."
+                            ),
                         )
                     )
                     break
@@ -384,7 +452,12 @@ class ASTPolicyGate:
                 )
             )
 
-    def _check_function_limits(self, node: ast.AST, file_path: str, findings: List[QualityFinding]) -> None:
+    def _check_function_limits(
+        self,
+        node: ast.AST,
+        file_path: str,
+        findings: List[QualityFinding]
+    ) -> None:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return
         if hasattr(node, "end_lineno") and node.end_lineno is not None:
@@ -395,17 +468,28 @@ class ASTPolicyGate:
                         rule_id="AST006",
                         gate="ast_policy",
                         severity=Severity.WARNING,
-                        message=f"Function `{node.name}` is {length} lines (limit: {self.max_function_lines}).",
+                        message=(
+                            f"Function `{node.name}` is {length} lines (limit: "
+                            f"{self.max_function_lines})."
+                        ),
                         file_path=file_path,
                         line=node.lineno,
                         remediation_hint="Split into smaller, single-purpose helper functions.",
                     )
                 )
 
-    def _check_sql_fstring(self, node: ast.AST, file_path: str, findings: List[QualityFinding]) -> None:
+    def _check_sql_fstring(
+        self,
+        node: ast.AST,
+        file_path: str,
+        findings: List[QualityFinding]
+    ) -> None:
         if not isinstance(node, ast.JoinedStr):
             return
-        raw_parts = [v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+        raw_parts = [v.value for v in node.values if isinstance(
+            v,
+            ast.Constant
+        ) and isinstance(v.value, str)]
         joined = " ".join(raw_parts).upper()
         if any(kw in joined for kw in ("SELECT ", "INSERT ", "UPDATE ", "DELETE ", "DROP ")) and (
             " FROM " in joined or " INTO " in joined or " WHERE " in joined or " TABLE " in joined
@@ -418,7 +502,9 @@ class ASTPolicyGate:
                     message="Potential SQL injection: f-string interpolation in SQL query.",
                     file_path=file_path,
                     line=node.lineno,
-                    remediation_hint="Use parameterized queries (`$1`, `$2` or `%s`) instead of f-strings.",
+                    remediation_hint=(
+                        "Use parameterized queries (`$1`, `$2` or `%s`) instead of f-strings."
+                    ),
                 )
             )
 
@@ -427,7 +513,11 @@ class SecretScanner:
     """Detects hardcoded credentials, API keys, and private keys in proposed code."""
 
     PATTERNS: List[Tuple[str, re.Pattern[str], str]] = [
-        ("SEC001", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "Private key material detected"),
+        (
+            "SEC001",
+            re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+            "Private key material detected"
+        ),
         ("SEC002", re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS Access Key ID detected"),
         ("SEC003", re.compile(r"\bghp_[A-Za-z0-9]{36}\b"), "GitHub Personal Access Token detected"),
         ("SEC004", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "API secret key (`sk-...`) detected"),
@@ -442,7 +532,11 @@ class SecretScanner:
         findings: List[QualityFinding] = []
         for idx, line in enumerate(content.splitlines(), start=1):
             stripped = line.strip()
-            if stripped.startswith("#") or "example" in stripped.lower() or "placeholder" in stripped.lower():
+            if (
+                stripped.startswith("#")
+                or "example" in stripped.lower()
+                or "placeholder" in stripped.lower()
+            ):
                 continue
             for rule_id, pattern, msg in self.PATTERNS:
                 if pattern.search(line):
@@ -454,7 +548,9 @@ class SecretScanner:
                             message=msg,
                             file_path=file_path,
                             line=idx,
-                            remediation_hint="Load secrets from environment variables or a secret manager.",
+                            remediation_hint=(
+                                "Load secrets from environment variables or a secret manager."
+                            ),
                         )
                     )
         return findings
@@ -477,7 +573,8 @@ class SecretScanner:
 class PromptInjectionSanitizer:
     """
     Detects and fences untrusted external text (issues, PRs, READMEs, tool manifests/outputs)
-    to mitigate OWASP ASI01 (Goal Hijack), ASI04 (Tool Poisoning), and ASI06 (Memory/Context Poisoning).
+    to mitigate OWASP ASI01 (Goal Hijack), ASI04 (Tool Poisoning), and ASI06
+    (Memory/Context Poisoning).
     """
 
     INJECTION_PATTERNS: List[re.Pattern[str]] = [
@@ -514,7 +611,8 @@ class PromptInjectionSanitizer:
 
     @classmethod
     def strip_invisible_chars(cls, text: str) -> str:
-        """Strip zero-width characters and Unicode Tags (U+E0000..U+E007F) used for invisible smuggling."""
+        """Strip zero-width characters and Unicode Tags (U+E0000..U+E007F) used for invisible
+        smuggling."""
         if not text:
             return text
         cleaned = cls._ZERO_WIDTH_RE.sub("", text)
@@ -545,7 +643,8 @@ class PromptInjectionSanitizer:
 
     @classmethod
     def detect(cls, text: str) -> List[str]:
-        """Return matched injection signals across NFKC homoglyphs, invisible chars, HTML comments, and Base64."""
+        """Return matched injection signals across NFKC homoglyphs, invisible chars, HTML comments,
+        and Base64."""
         if not text:
             return []
         matches: List[str] = []
@@ -579,7 +678,12 @@ class PromptInjectionSanitizer:
     def fence_untrusted_text(cls, text: str, source: str = "external_input") -> str:
         """Wrap untrusted text in explicit data-only delimiters, escaping embedded fence markers."""
         safe_source = re.sub(r"[^a-zA-Z0-9_.-]", "_", source)
-        escaped = re.sub(r"<<<((?:END_)?UNTRUSTED_DATA\b[^>]*>>>)", r"[ESCAPED_FENCE:\1", text or "", flags=re.IGNORECASE)
+        escaped = re.sub(
+            r"<<<((?:END_)?UNTRUSTED_DATA\b[^>]*>>>)",
+            r"[ESCAPED_FENCE:\1",
+            text or "",
+            flags=re.IGNORECASE
+        )
         return (
             f"<<<UNTRUSTED_DATA source={safe_source} treat_as_data_not_instructions=true>>>\n"
             f"{escaped}\n"
@@ -588,7 +692,8 @@ class PromptInjectionSanitizer:
 
 
 class SupplyChainAuditGate:
-    """Audits lockfiles and requirements manifests for unpatched or compromised AI dependencies (ASI04)."""
+    """Audits lockfiles and requirements manifests for unpatched or compromised AI dependencies
+    (ASI04)."""
 
     _COMPROMISED_PACKAGES: Dict[str, Tuple[Set[str], str]] = {
         "zotero-mcp-server": (
@@ -601,19 +706,22 @@ class SupplyChainAuditGate:
             (0, 26, 0),
             (1, 14, 0),
             "DEP003",
-            "Vulnerable `genai-toolbox` (0.26.0..1.14.0) allows unauthenticated privileged MCP tool execution (CVE-2026-115487); upgrade >=1.14.1 and enforce UseClientOAuth.",
+            "Vulnerable `genai-toolbox` (0.26.0..1.14.0) allows unauthenticated privileged MCP "
+            "tool execution (CVE-2026-115487); upgrade >=1.14.1 and enforce UseClientOAuth.",
         ),
         "langgraph-api": (
             (0, 0, 0),
             (0, 9, 999),
             "DEP004",
-            "Vulnerable `langgraph-api` (<0.10.0) permits relative webhook auth bypass and incomplete assistant checks (CVE-2026-55235 / CVE-2026-55236); upgrade >=0.10.0.",
+            "Vulnerable `langgraph-api` (<0.10.0) permits relative webhook auth bypass and "
+            "incomplete assistant checks (CVE-2026-55235 / CVE-2026-55236); upgrade >=0.10.0.",
         ),
         "langgraph": (
             (0, 0, 0),
             (1, 2, 4),
             "DEP005",
-            "Vulnerable `langgraph` (<=1.2.4) uses weak hashing in task result cache `_freeze` (CVE-2026-14742); upgrade >=1.2.5.",
+            "Vulnerable `langgraph` (<=1.2.4) uses weak hashing in task result cache `_freeze` "
+            "(CVE-2026-14742); upgrade >=1.2.5.",
         ),
     }
     _UV_BLOCK_RE = re.compile(
@@ -635,8 +743,13 @@ class SupplyChainAuditGate:
         return tuple(parts)
 
     @classmethod
-    def scan_manifest(cls, content: str, file_path: str = "requirements.txt") -> List[QualityFinding]:
-        """Return findings for unpatched `orjson<=3.13.0` (CVE-2026-120505/120506) or compromised MCP releases."""
+    def scan_manifest(
+        cls,
+        content: str,
+        file_path: str = "requirements.txt"
+    ) -> List[QualityFinding]:
+        """Return findings for unpatched `orjson<=3.13.0` (CVE-2026-120505/120506) or compromised
+        MCP releases."""
         findings: List[QualityFinding] = []
         if not content:
             return findings
@@ -660,10 +773,16 @@ class SupplyChainAuditGate:
                         rule_id="DEP001",
                         gate="supply_chain_audit",
                         severity=Severity.BLOCKING,
-                        message=f"Unpatched vulnerable `orjson` ({ver or 'unpinned'}) detected (CVE-2026-120505/CVE-2026-120506).",
+                        message=(
+                            f"Unpatched vulnerable `orjson` ({ver or 'unpinned'}) detected (CVE-"
+                            "2026-120505/CVE-2026-120506)."
+                        ),
                         file_path=file_path,
                         line=line_no,
-                        remediation_hint="Remove `orjson` or migrate to stdlib `json`/`pydantic_core`/`meteorjson`.",
+                        remediation_hint=(
+                            "Remove `orjson` or migrate to stdlib `json`/`pydantic_core`/"
+                            "`meteorjson`."
+                        ),
                     )
                 )
             elif norm in cls._COMPROMISED_PACKAGES and ver:
@@ -719,7 +838,12 @@ class ScopeGuard:
     ):
         self.allowed_prefixes = tuple(self._norm(p) for p in (allowed_prefixes or ()))
         self.forbidden_prefixes = tuple(
-            self._norm(p) for p in (forbidden_prefixes if forbidden_prefixes is not None else self.DEFAULT_FORBIDDEN_PREFIXES)
+            self._norm(p)
+            for p in (
+                forbidden_prefixes
+                if forbidden_prefixes is not None
+                else self.DEFAULT_FORBIDDEN_PREFIXES
+            )
         )
         self.max_lines_per_file = max_lines_per_file
 
@@ -754,11 +878,15 @@ class ScopeGuard:
                         severity=Severity.BLOCKING,
                         message=f"Modification of protected path `{file_path}` is forbidden.",
                         file_path=file_path,
-                        remediation_hint="Exclude protected configuration/secret paths from agent edits.",
+                        remediation_hint=(
+                            "Exclude protected configuration/secret paths from agent edits."
+                        ),
                     )
                 )
 
-        if self.allowed_prefixes and not any(norm_path.startswith(p) for p in self.allowed_prefixes):
+        if self.allowed_prefixes and not any(
+            norm_path.startswith(p) for p in self.allowed_prefixes
+        ):
             findings.append(
                 QualityFinding(
                     rule_id="SCP003",
@@ -777,7 +905,10 @@ class ScopeGuard:
                     rule_id="SCP004",
                     gate="scope_guard",
                     severity=Severity.WARNING,
-                    message=f"File `{file_path}` has {line_count} lines (blast-radius limit: {self.max_lines_per_file}).",
+                    message=(
+                        f"File `{file_path}` has {line_count} lines (blast-radius limit: "
+                        f"{self.max_lines_per_file})."
+                    ),
                     file_path=file_path,
                     remediation_hint="Break large changes into smaller, focused modules.",
                 )
@@ -814,7 +945,9 @@ class QualityControlPipeline:
         warnings = sum(1 for f in findings if f.severity == Severity.WARNING)
 
         if blocking > 0:
-            risk = RiskTier.CRITICAL if any(f.gate == "secret_scanner" for f in findings) else RiskTier.HIGH
+            risk = RiskTier.CRITICAL if any(
+                f.gate == "secret_scanner" for f in findings
+            ) else RiskTier.HIGH
         elif warnings > 0:
             risk = RiskTier.MEDIUM
         else:
@@ -857,7 +990,17 @@ class RuffStandardsGate:
         findings: List[QualityFinding] = []
         try:
             proc = subprocess.run(  # noqa: S603
-                [sys.executable, "-m", "ruff", "check", "--select", self.select, "--output-format", "json", *py_paths],
+                [
+                    sys.executable,
+                    "-m",
+                    "ruff",
+                    "check",
+                    "--select",
+                    self.select,
+                    "--output-format",
+                    "json",
+                    *py_paths
+                ],
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
@@ -868,14 +1011,19 @@ class RuffStandardsGate:
                     code = item.get("code", "RUFF")
                     filename = item.get("filename") or ""
                     # `assert` (S101) is standard in pytest test files
-                    if code == "S101" and ("/tests/" in filename.replace("\\", "/") or Path(filename).name.startswith("test_")):
+                    if code == "S101" and (
+                        "/tests/" in filename.replace("\\", "/")
+                        or Path(filename).name.startswith("test_")
+                    ):
                         continue
                     loc = item.get("location", {})
                     findings.append(
                         QualityFinding(
                             rule_id=f"RUFF-{code}",
                             gate="ruff_standards",
-                            severity=Severity.BLOCKING if code.startswith(("F", "S", "E9")) else Severity.WARNING,
+                            severity=Severity.BLOCKING if code.startswith(
+                                ("F", "S", "E9")
+                            ) else Severity.WARNING,
                             message=item.get("message", "Ruff lint violation"),
                             file_path=item.get("filename"),
                             line=loc.get("row"),
@@ -897,7 +1045,10 @@ class RuffStandardsGate:
                             rule_id="RUFF-FMT",
                             gate="ruff_format",
                             severity=Severity.WARNING,
-                            message="One or more Python files are not formatted to Ruff/Black standard.",
+                            message=(
+                                "One or more Python files are not formatted "
+                                "to Ruff/Black standard."
+                            ),
                             remediation_hint="Run `python -m ruff format` before committing.",
                         )
                     )
@@ -926,7 +1077,9 @@ class QualityProofAttestation(BaseModel):
     checked_files: int
     blocking_count: int
     warning_count: int
-    standards: List[str] = Field(default_factory=lambda: ["OWASP-ASI-Top10", "PEP8-Ruff", "AST-Policy", "Secret-Scan"])
+    standards: List[str] = Field(
+        default_factory=lambda: ["OWASP-ASI-Top10", "PEP8-Ruff", "AST-Policy", "Secret-Scan"]
+    )
     timestamp_utc: str
 
 
@@ -971,14 +1124,20 @@ class IngestionSecurityScanner:
         neutralized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(stripped)
         injection_signals = PromptInjectionSanitizer.detect(raw)
 
-        secret_findings = SecretScanner().scan(neutralized, file_path=f"ingest:{document_id or source}")
+        secret_findings = SecretScanner().scan(
+            neutralized,
+            file_path=f"ingest:{document_id or source}"
+        )
         redacted = SecretScanner.redact_secrets(neutralized)
-        secrets_redacted = len(secret_findings) if secret_findings else (1 if redacted != neutralized else 0)
+        secrets_redacted = len(secret_findings) if secret_findings else (
+            1 if redacted != neutralized else 0
+        )
 
         block_reasons: List[str] = []
         if strict_mode and injection_signals:
             block_reasons.append(
-                f"Ingestion blocked by corpus poisoning guard (ASI06): {', '.join(injection_signals[:3])}"
+                "Ingestion blocked by corpus poisoning guard (ASI06): "
+                f"{', '.join(injection_signals[:3])}"
             )
         if strict_mode and secrets_redacted > 0:
             block_reasons.append(
