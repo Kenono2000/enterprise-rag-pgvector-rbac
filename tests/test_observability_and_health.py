@@ -138,3 +138,66 @@ def test_record_chat_interaction():
     assert "PostgreSQL" in interaction_events[0]["answer_preview"]
 
 
+def test_otel_span_nesting_post_yield_attrs_and_chat_attributes():
+    """Verify OTel spans use start_as_current_span, flush post-yield attributes,
+    and attach rag.question and rag.answer as span attributes for Honeycomb/Jaeger."""
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+
+    created_spans: list[tuple[str, MagicMock]] = []
+
+    class FakeOtelTracer:
+        @contextmanager
+        def start_as_current_span(self, name: str):
+            span = MagicMock()
+            created_spans.append((name, span))
+            yield span
+
+        def start_span(self, name: str):
+            raise AssertionError(f"Expected start_as_current_span instead of start_span for {name}")
+
+    obs = ObservabilityTracer(service_name="test-otel-parity")
+    obs._otel_tracer = FakeOtelTracer()
+
+    with obs.trace_span("HTTP POST /api/v1/query", {"http.method": "POST"}) as span_data:
+        obs.record_generation("gpt-5.4-mini", 10, 20, 50.0)
+        obs.record_chat_interaction(
+            question="What is wisdom?",
+            answer="Wisdom is rooted in humility.",
+            roles=["engineer"],
+            duration_ms=123.4,
+            model="gpt-5.4-mini",
+        )
+        obs.record_rag_triad("What is wisdom?", "Wisdom is rooted in humility.", {"status": "PASS"})
+        obs.record_retrieval_audit("user@example.com", ["engineer"], "abc", ["doc-1"], [0])
+        span_data["attributes"]["http.status_code"] = 200
+        span_data["attributes"]["http.duration_ms"] = 123.4
+
+    span_map = dict(created_spans)
+    assert set(span_map) == {
+        "HTTP POST /api/v1/query",
+        "gen_ai.chat",
+        "rag_chat_completion",
+        "rag_triad_evaluation",
+        "rag_access_audit",
+    }
+
+    http_attrs = dict(
+        call.args for call in span_map["HTTP POST /api/v1/query"].set_attribute.call_args_list
+    )
+    assert http_attrs["http.method"] == "POST"
+    assert http_attrs["http.status_code"] == 200
+    assert http_attrs["http.duration_ms"] == 123.4
+
+    chat_attrs = dict(
+        call.args for call in span_map["rag_chat_completion"].set_attribute.call_args_list
+    )
+    assert chat_attrs["rag.question"] == "What is wisdom?"
+    assert chat_attrs["rag.answer"] == "Wisdom is rooted in humility."
+    event_names = [
+        call.args[0] for call in span_map["rag_chat_completion"].add_event.call_args_list
+    ]
+    assert "user_question" in event_names
+    assert "ai_response" in event_names
+
+

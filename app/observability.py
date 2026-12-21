@@ -142,29 +142,47 @@ class ObservabilityTracer:
             "attributes": attrs,
             "status": "ok",
         }
+        otel_cm = None
         otel_span = None
         if self._otel_tracer:
             try:
-                otel_span = self._otel_tracer.start_span(operation)
+                otel_cm = self._otel_tracer.start_as_current_span(operation)
+                otel_span = otel_cm.__enter__()
                 for k, v in attrs.items():
-                    otel_span.set_attribute(str(k), str(v))
+                    otel_span.set_attribute(
+                        str(k), v if isinstance(v, (bool, int, float, str)) else str(v)
+                    )
             except Exception:
+                otel_cm = None
                 otel_span = None
 
+        exc_info: tuple[Any, Any, Any] = (None, None, None)
         try:
             yield span_data
         except Exception as exc:
             span_data["status"] = "error"
             span_data["error"] = str(exc)
+            exc_info = (type(exc), exc, exc.__traceback__)
             if otel_span:
                 otel_span.record_exception(exc)
             logger.error("Span error in operation '%s': %s", operation, exc)
             raise
         finally:
-            if otel_span:
-                otel_span.end()
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             span_data["duration_ms"] = elapsed_ms
+            if otel_span:
+                try:
+                    for k, v in span_data["attributes"].items():
+                        otel_span.set_attribute(
+                            str(k), v if isinstance(v, (bool, int, float, str)) else str(v)
+                        )
+                except Exception:  # noqa: S110
+                    pass
+            if otel_cm is not None:
+                try:
+                    otel_cm.__exit__(*exc_info)
+                except Exception:  # noqa: S110
+                    pass
             logger.info(
                 "TRACE span='%s' duration=%.2fms status='%s' attrs=%s",
                 operation,
@@ -231,7 +249,7 @@ class ObservabilityTracer:
 
         if self._otel_tracer:
             try:
-                with self._otel_tracer.start_span("gen_ai.chat") as span:
+                with self._otel_tracer.start_as_current_span("gen_ai.chat") as span:
                     span.set_attribute("gen_ai.operation.name", "chat")
                     span.set_attribute("gen_ai.request.model", model)
                     span.set_attribute("gen_ai.usage.input_tokens", prompt_tokens)
@@ -266,12 +284,14 @@ class ObservabilityTracer:
 
         if self._otel_tracer:
             try:
-                with self._otel_tracer.start_span("rag_chat_completion") as span:
+                with self._otel_tracer.start_as_current_span("rag_chat_completion") as span:
                     span.set_attribute("gen_ai.operation.name", "chat")
                     span.set_attribute("gen_ai.request.model", model)
                     span.set_attribute("rag.roles", ",".join(roles))
                     span.set_attribute("rag.model", model)
                     span.set_attribute("rag.duration_ms", duration_ms)
+                    span.set_attribute("rag.question", question)
+                    span.set_attribute("rag.answer", answer)
                     span.add_event("user_question", {"content": question})
                     span.add_event("ai_response", {"content": answer})
             except Exception as exc:
@@ -313,7 +333,7 @@ class ObservabilityTracer:
                     or os.getenv("OTEL_GENAI_CAPTURE_CONTENT", "false")
                 ).lower() == "true"
                 span_name = f"mcp_tool.{tool_name}"
-                with self._otel_tracer.start_span(span_name) as span:
+                with self._otel_tracer.start_as_current_span(span_name) as span:
                     span.set_attribute("gen_ai.operation.name", "execute_tool")
                     span.set_attribute("gen_ai.tool.name", tool_name)
                     span.set_attribute("mcp.method.name", "tools/call")
@@ -385,7 +405,7 @@ class ObservabilityTracer:
 
         if self._otel_tracer:
             try:
-                with self._otel_tracer.start_span("rag_triad_evaluation") as span:
+                with self._otel_tracer.start_as_current_span("rag_triad_evaluation") as span:
                     span.set_attribute("rag.triad.status", data["status"])
                     span.set_attribute("rag.triad.composite", data["composite_score"])
                     span.set_attribute("rag.triad.context_relevance", data["context_relevance"])
@@ -439,7 +459,7 @@ class ObservabilityTracer:
         )
         if self._otel_tracer:
             try:
-                with self._otel_tracer.start_span("rag_access_audit") as span:
+                with self._otel_tracer.start_as_current_span("rag_access_audit") as span:
                     span.set_attribute("audit.caller_id", caller_id)
                     span.set_attribute("audit.roles", ",".join(roles))
                     span.set_attribute("audit.query_sha256", query_sha256[:64])
