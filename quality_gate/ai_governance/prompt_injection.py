@@ -10,8 +10,8 @@ module provides the canonical engine and default safe patterns.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import List, Optional, Sequence, Tuple
 
 _DEFAULT_BLOCKED_MESSAGE = (
     "Your request or response was blocked by the active quality gate policy. "
@@ -109,7 +109,7 @@ class PromptInjectionGuard:
         moderation_patterns: Sequence[Tuple[str, str]] = DEFAULT_MODERATION_PATTERNS,
         pii_patterns: Optional[Sequence[Tuple[str, Tuple[re.Pattern[str], str]]]] = None,
         blocked_message: str = _DEFAULT_BLOCKED_MESSAGE,
-        quarantine_token: str = "[QUARANTINED_INSTRUCTION]",
+        quarantine_token: str = "[QUARANTINED_INSTRUCTION]",  # noqa: S107 - placeholder token, not a credential
     ) -> None:
         self._injection_rx = [
             (name, re.compile(pattern)) for name, pattern in injection_patterns
@@ -211,7 +211,7 @@ def scan_text(
 def sanitize_untrusted_chunk(
     text: str,
     injection_patterns: Sequence[Tuple[str, str]] = DEFAULT_INJECTION_PATTERNS,
-    quarantine_token: str = "[QUARANTINED_INSTRUCTION]",
+    quarantine_token: str = "[QUARANTINED_INSTRUCTION]",  # noqa: S107 - placeholder token, not a credential
 ) -> str:
     """One-shot quarantine of injection instructions inside a chunk."""
     guard = PromptInjectionGuard(

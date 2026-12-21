@@ -1010,7 +1010,7 @@ def pre_mcp_call_guard(
                 violations.append(f"[{tool_name}.{field_name}] {v}")
         if check_ast:
             for v in PolicyEngine.verify_ast(value):
-                if not v.startswith("Syntax error in code:"):
+                if not v.startswith("Syntax error in"):
                     violations.append(f"[{tool_name}.{field_name}] {v}")
     return violations
 
@@ -1105,7 +1105,7 @@ async def search_sdlc_context(
 
     ast_violations = [
         v for v in PolicyEngine.verify_ast(validated.question)
-        if not v.startswith("Syntax error in code:")
+        if not v.startswith("Syntax error in")
     ]
     if ast_violations:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
@@ -1449,7 +1449,7 @@ async def propose_patch(
     patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
     patch_violations.extend(
         v for v in PolicyEngine.verify_ast(validated.patch_content)
-        if not v.startswith("Syntax error in code:")
+        if not v.startswith("Syntax error in")
     )
     if patch_violations:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)

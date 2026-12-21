@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from quality_gate.ai_governance.contracts import VectorSearchProvider
-from quality_gate.ai_governance.rules import evaluate_all, RULE_REGISTRY
+from quality_gate.ai_governance.rules import evaluate_all
 from quality_gate.ai_governance.validators import scan_directory
 
 

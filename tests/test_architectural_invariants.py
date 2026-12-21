@@ -36,9 +36,9 @@ from app.db.adapters import (
     PgvectorSearchAdapter,
 )
 from app.db.manager import DatabaseManager
-from quality_gate.ai_governance.contracts import VectorSearchProvider
-from quality_gate.ai_governance.validators import BANNED_ATTR_CALLS, BANNED_CALLS, scan_directory
 from app.main import app
+from quality_gate.ai_governance.contracts import VectorSearchProvider
+from quality_gate.ai_governance.validators import scan_directory
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PRODUCTION_SOURCE_DIRS = (
@@ -611,7 +611,8 @@ def test_no_forbidden_attribute_calls_in_production_source():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     pair = (node.func.value.id, node.func.attr)
-                    if pair in {("os", "system"), ("pickle", "loads")} | RAG_FORBIDDEN_ATTRIBUTE_CALLS:
+                    forbidden = {("os", "system"), ("pickle", "loads")} | RAG_FORBIDDEN_ATTRIBUTE_CALLS
+                    if pair in forbidden:
                         violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
     assert not violations, f"Forbidden attribute calls found: {violations}"
 

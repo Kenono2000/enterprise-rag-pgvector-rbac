@@ -17,13 +17,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Optional
 
+from quality_gate.ai_governance.prompt_injection import PromptInjectionGuard
 from quality_gate.ai_governance.prompt_injection import (
-    PromptInjectionGuard,
     sanitize_untrusted_chunk as _qg_sanitize_chunk,
-    scan_text as _qg_scan_text,
 )
+from quality_gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
 
 _PII_PATTERNS = None  # use quality-gate defaults
 _MODERATION_RX = None  # handled by quality-gate guard

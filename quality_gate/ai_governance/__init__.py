@@ -21,19 +21,19 @@ from quality_gate.ai_governance.ast_policy import (
     EXTENDED_BANNED_ATTR_CALLS,
     EXTENDED_BANNED_CALLS,
     LEGITIMATE_COMPILE_CONTEXTS,
-    PolicyResult,
     SUBPROCESS_FUNCS,
-    scan_directory as ast_scan_directory,
-    scan_file as ast_scan_file,
+    PolicyResult,
     scan_source,
 )
+from quality_gate.ai_governance.ast_policy import scan_directory as ast_scan_directory
+from quality_gate.ai_governance.ast_policy import scan_file as ast_scan_file
 from quality_gate.ai_governance.contracts import VectorSearchProvider
 from quality_gate.ai_governance.human_in_the_loop import (
-    ApprovalCard,
     DEFAULT_APPROVED_CALLERS,
     DEFAULT_STEP_CAP,
     DEFAULT_TIME_BUDGET_SECONDS,
     DEFAULT_TOKEN_BUDGET,
+    ApprovalCard,
     InvestigationGuardrails,
     RemediationDecision,
     RemediationRequest,
@@ -76,11 +76,11 @@ from quality_gate.ai_governance.schemas import (
     UserClaims,
 )
 from quality_gate.ai_governance.validators import (
-    BANNED_CALLS,
     BANNED_ATTR_CALLS,
+    BANNED_CALLS,
+    SKIP_DIRS,
     scan_directory,
     scan_file,
-    SKIP_DIRS,
 )
 
 __all__ = [

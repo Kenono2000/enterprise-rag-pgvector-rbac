@@ -14,11 +14,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Sequence, Set
 
-from quality_gate.ai_governance.validators import (
-    BANNED_ATTR_CALLS as BASE_BANNED_ATTR_CALLS,
-    BANNED_CALLS as BASE_BANNED_CALLS,
-    SKIP_DIRS,
-)
+from quality_gate.ai_governance.validators import BANNED_ATTR_CALLS as BASE_BANNED_ATTR_CALLS
+from quality_gate.ai_governance.validators import BANNED_CALLS as BASE_BANNED_CALLS
+from quality_gate.ai_governance.validators import SKIP_DIRS
 
 # ---------------------------------------------------------------------------
 # Extended banned attribute calls (agent/grade security policy)

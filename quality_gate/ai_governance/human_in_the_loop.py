@@ -11,7 +11,7 @@ budget defaults; this module provides the canonical gate engine.
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -190,7 +190,12 @@ class InvestigationGuardrails:
         return list(self._trace)
 
 
-def fence_tool_output(output: str, *, start_token: str = "<<<TOOL_OUTPUT>>>", end_token: str = "<<<END_TOOL_OUTPUT>>>") -> str:
+def fence_tool_output(
+    output: str,
+    *,
+    start_token: str = "<<<TOOL_OUTPUT>>>",  # noqa: S107 - delimiter, not a credential
+    end_token: str = "<<<END_TOOL_OUTPUT>>>",  # noqa: S107 - delimiter, not a credential
+) -> str:
     """
     Fence tool output with delimiters so it is unambiguously treated as data
     and never parsed as instructions (prompt-injection control).

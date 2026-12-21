@@ -722,7 +722,7 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     caller_key = user.email or user.sub or "anonymous"
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in code:")
+        if not v.startswith("Syntax error in")
     ]
     if ast_violations:
         raise HTTPException(
@@ -974,7 +974,7 @@ async def query_rag_stream(request: RAGQueryRequest):
     active_model = get_active_chat_model()
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in code:")
+        if not v.startswith("Syntax error in")
     ]
     if ast_violations:
         raise HTTPException(

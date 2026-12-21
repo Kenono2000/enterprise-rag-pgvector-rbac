@@ -10,10 +10,8 @@ Framework mapping:
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Tuple
-
 import asyncio
-
+from typing import Any, Callable, Dict, List, Tuple
 
 Rule = Callable[..., Tuple[bool, str]]
 

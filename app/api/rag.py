@@ -156,7 +156,7 @@ async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) ->
     caller_key = user.email or user.sub or "anonymous"
     ast_violations = [
         v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in code:")
+        if not v.startswith("Syntax error in")
     ]
     if ast_violations:
         raise HTTPException(
