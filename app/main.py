@@ -220,7 +220,9 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
                         "text": stripped
                     }
                     all_errors.append(entry)
-                    logger.error("  %s:%d  [%s]  %s", rel_path, line_no, category, stripped)
+                    logger.info(
+                        "  [SCAN ERROR] %s:%d  [%s]  %s", rel_path, line_no, category, stripped
+                    )
                     break
 
     logger.info("  Total events: %d", len(all_events))
