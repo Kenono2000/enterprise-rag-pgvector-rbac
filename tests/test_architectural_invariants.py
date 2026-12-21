@@ -36,7 +36,8 @@ from app.db.adapters import (
     PgvectorSearchAdapter,
 )
 from app.db.manager import DatabaseManager
-from app.db.protocols import VectorSearchProvider
+from quality_gate.ai_governance.contracts import VectorSearchProvider
+from quality_gate.ai_governance.validators import BANNED_ATTR_CALLS, BANNED_CALLS, scan_directory
 from app.main import app
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -550,12 +551,10 @@ def test_api_schemas_forbid_extra_fields():
 # Invariant 6: Zero AST dynamic execution violations
 # ---------------------------------------------------------------------------
 
-
-FORBIDDEN_DYNAMIC_CALLS = {"eval", "exec", "compile", "__import__"}
-FORBIDDEN_ATTRIBUTE_CALLS = {
-    ("os", "system"),
+# RAG-specific extensions beyond quality-gate's baseline BANNED_CALLS /
+# BANNED_ATTR_CALLS (e.g. re.compile / workflow.compile are legitimate).
+RAG_FORBIDDEN_ATTRIBUTE_CALLS = {
     ("os", "popen"),
-    ("pickle", "loads"),
     ("pickle", "load"),
     ("marshal", "loads"),
     ("marshal", "load"),
@@ -575,22 +574,36 @@ def _iter_python_sources():
 def test_no_dynamic_execution_call_sites_in_production_source():
     """No eval()/exec()/__import__() or builtin compile() calls in production code.
 
+    Delegates to quality-gate's ``scan_directory`` for the baseline check, then
+    re-scans with the RAG-specific attribute-call extensions.
     Attribute calls such as ``re.compile(...)`` (regex compilation) and
     ``workflow.compile(...)`` (LangGraph graph compilation) are legitimate and
     excluded; only builtin dynamic execution is forbidden.
     """
-    violations = []
+    # Baseline: quality-gate scanner.
+    findings = scan_directory(REPO_ROOT)
+    violations = [f"{p}:{ln} {c}" for p, ln, c, _ in findings]
+    assert not violations, f"Dynamic execution call sites found: {violations}"
+
+    # RAG-specific attribute-call extensions.
+    extra_violations = []
     for path in _iter_python_sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                if node.func.id in FORBIDDEN_DYNAMIC_CALLS:
-                    violations.append(f"{path}:{node.lineno} {node.func.id}()")
-    assert not violations, f"Dynamic execution call sites found: {violations}"
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if isinstance(node.func.value, ast.Name):
+                    pair = (node.func.value.id, node.func.attr)
+                    if pair in RAG_FORBIDDEN_ATTRIBUTE_CALLS:
+                        extra_violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
+    assert not extra_violations, f"Forbidden attribute calls found: {extra_violations}"
 
 
 def test_no_forbidden_attribute_calls_in_production_source():
-    """No os.system/os.popen/pickle.loads/marshal.loads attribute calls."""
+    """No os.system/os.popen/pickle.loads/marshal.loads attribute calls.
+
+    Covered by quality-gate's BANNED_ATTR_CALLS plus RAG extensions above.
+    Kept as a regression alias for CI clarity.
+    """
     violations = []
     for path in _iter_python_sources():
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -598,7 +611,7 @@ def test_no_forbidden_attribute_calls_in_production_source():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     pair = (node.func.value.id, node.func.attr)
-                    if pair in FORBIDDEN_ATTRIBUTE_CALLS:
+                    if pair in {("os", "system"), ("pickle", "loads")} | RAG_FORBIDDEN_ATTRIBUTE_CALLS:
                         violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
     assert not violations, f"Forbidden attribute calls found: {violations}"
 

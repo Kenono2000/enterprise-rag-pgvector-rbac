@@ -33,6 +33,7 @@ from agent.policy_governance import (
     TokenCircuitBreaker,
     _PolicyGovernanceMixin,
 )
+from quality_gate.ai_governance.ast_policy import scan_source as _qg_scan_source
 
 try:
     from quality_gate import SlidingWindowRateLimiter
@@ -643,68 +644,23 @@ class PolicyEngine(_PolicyGovernanceMixin):
 
     @classmethod
     def verify_ast(cls, content: str) -> List[str]:
-        violations = []
+        """Delegates to quality-gate's AST policy scanner plus RAG-specific
+        attribute-call extensions (obj.eval(), obj.exec(), etc.)."""
+        violations = list(_qg_scan_source(content))
+
+        # RAG-specific extension: flag attribute-named dynamic execution
+        # (obj.eval(), obj.exec(), obj.__import__(), obj.compile()) which
+        # quality-gate's baseline does not cover as attribute calls.
         try:
             tree = ast.parse(content)
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Call):
-                    if isinstance(node.func, ast.Name):
-                        if node.func.id in ("exec", "eval", "__import__", "compile"):
-                            violations.append(f"Forbidden dynamic execution: {node.func.id}()")
-                        elif node.func.id == "getattr":
-                            if (
-                                len(node.args) >= 2
-                                and isinstance(node.args[1], ast.Constant)
-                                and isinstance(node.args[1].value, str)
-                                and node.args[1].value in (
-                                    "system",
-                                    "popen",
-                                    "loads",
-                                    "load",
-                                    "eval",
-                                    "exec",
-                                    "__import__"
-                                )
-                            ):
-                                violations.append((
-                                    "Forbidden dynamic getattr resolution: getattr(..., "
-                                    f"'{node.args[1].value}')"
-                                ))
-                        elif node.func.id == "open":
-                            if node.args and isinstance(
-                                node.args[0],
-                                ast.Constant
-                            ) and isinstance(node.args[0].value, str):
-                                path_val = node.args[0].value.replace("\\", "/")
-                                if (
-                                    ".." in path_val.split("/")
-                                    or path_val.startswith("../")
-                                    or "/../" in path_val
-                                ):
-                                    violations.append((
-                                        "Forbidden path traversal in open(): "
-                                        f"'{node.args[0].value}'"
-                                    ))
-                    elif isinstance(node.func, ast.Attribute):
-                        if node.func.attr in ("exec", "eval", "__import__", "compile"):
-                            violations.append(f"Forbidden dynamic execution: {node.func.attr}()")
-                        elif isinstance(node.func.value, ast.Name):
-                            pair = (node.func.value.id, node.func.attr)
-                            if pair in cls.FORBIDDEN_ATTR_CALLS:
-                                violations.append(f"Forbidden unsafe call: {pair[0]}.{pair[1]}()")
-                            elif pair[0] == "subprocess" and pair[1] in cls.SUBPROCESS_FUNCS:
-                                for kw in node.keywords:
-                                    if (
-                                        kw.arg == "shell"
-                                        and isinstance(kw.value, ast.Constant)
-                                        and kw.value.value is True
-                                    ):
-                                        violations.append(
-                                            "Forbidden shell=True execution: subprocess."
-                                            f"{pair[1]}(shell=True)"
-                                        )
-        except SyntaxError as e:
-            violations.append(f"Syntax error in code: {str(e)}")
+        except SyntaxError:
+            return violations
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr in ("exec", "eval", "__import__", "compile"):
+                    violations.append(
+                        f"Forbidden dynamic execution: {node.func.attr}()"
+                    )
         return violations
 
     @classmethod

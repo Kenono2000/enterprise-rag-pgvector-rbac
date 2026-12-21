@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from app.db import azure_search, databricks_search, gcp_search
 from app.db.manager import DatabaseManager
-from app.db.protocols import VectorSearchProvider
+from quality_gate.ai_governance.contracts import VectorSearchProvider
 
 
 class PgvectorSearchAdapter:

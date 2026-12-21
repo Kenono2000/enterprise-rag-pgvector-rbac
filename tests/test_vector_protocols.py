@@ -18,7 +18,7 @@ from app.db.adapters import (
     PgvectorSearchAdapter,
     get_vector_search_adapter,
 )
-from app.db.protocols import VectorSearchProvider
+from quality_gate.ai_governance.contracts import VectorSearchProvider
 
 
 def test_adapters_satisfy_protocol():

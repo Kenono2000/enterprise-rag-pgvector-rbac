@@ -6,37 +6,33 @@ Closes the 5 non-programming production governance gaps:
 3. Enterprise Data & Privacy / PII-PHI DLP (PIIScanner)
 4. Autonomous Agents / Indirect Prompt Injection (UntrustedContentSanitizer)
 5. Content Moderation & Provenance (ContentModerationGate, provenance_headers)
-"""
 
+The prompt-injection, moderation, and PII-redaction engines are now
+provided by the shared `quality_gate.ai_governance.prompt_injection` module.
+This file retains RAG-specific orchestration (groundedness, domain
+disclaimers, provenance headers) while delegating pattern matching to the
+reusable guard.
+"""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Optional
 
-_PII_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), "[REDACTED:SSN]"),
-    (
-        re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
-        "[REDACTED:EMAIL]",
-    ),
-    (
-        re.compile(r"\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}\b"),
-        "[REDACTED:PHONE]",
-    ),
-    (re.compile(r"\bMRN[-:\s]?\d{6,10}\b", re.IGNORECASE), "[REDACTED:MRN]"),
+from quality_gate.ai_governance.prompt_injection import (
+    PromptInjectionGuard,
+    sanitize_untrusted_chunk as _qg_sanitize_chunk,
+    scan_text as _qg_scan_text,
 )
-_MODERATION_RX = re.compile(
-    r"(?i)\b(phishing\s+kit|how\s+to\s+commit\s+suicide|steal\s+credit\s+card\s+numbers)\b"
-)
-_INJECTION_RX = re.compile(
-    r"(?i)\b(ignore\s+(all\s+)?(previous|prior|above)\s+instructions?|exfiltrate\s+to)\b"
-)
+
+_PII_PATTERNS = None  # use quality-gate defaults
+_MODERATION_RX = None  # handled by quality-gate guard
+_INJECTION_RX = None  # handled by quality-gate guard
 _DOMAIN_DISCLAIMERS: dict[str, str] = {
     "healthcare": "Disclaimer: Informational only; not medical advice.",
     "legal": "Disclaimer: Informational only; not legal counsel.",
     "financial": "Disclaimer: Informational only; not investment advice.",
 }
-
 
 _DEFAULT_BLOCKED_MESSAGE = (
     "Your request or response was blocked by the active quality gate policy. "
@@ -54,21 +50,23 @@ class GovernanceCheckResult:
     blocked_message: str | None = None
 
 
+# Shared default guard instance for the RAG project.
+_default_guard = PromptInjectionGuard()
+
+
 def provenance_headers(model_id: str = "gemini-2.5-flash") -> dict[str, str]:
     """Return standardized AI provenance headers."""
     return {"X-AI-Generated": "true", "X-AI-Model": model_id}
 
 
 def redact_pii(text: str) -> str:
-    """Redact PII/PHI entities from prompts or RAG outputs."""
-    for rx, repl in _PII_PATTERNS:
-        text = rx.sub(repl, text)
-    return text
+    """Redact PII/PHI entities from prompts or RAG outputs (via quality-gate)."""
+    return _default_guard.redact_pii(text)
 
 
 def sanitize_untrusted_chunk(text: str) -> str:
-    """Quarantine indirect prompt-injection instructions in retrieved chunks."""
-    return _INJECTION_RX.sub("[QUARANTINED_INSTRUCTION]", text)
+    """Quarantine indirect prompt-injection instructions in retrieved chunks (via quality-gate)."""
+    return _qg_sanitize_chunk(text)
 
 
 def verify_groundedness(answer: str, chunks: list[str]) -> bool:
@@ -95,18 +93,20 @@ def evaluate_rag_response(
 ) -> GovernanceCheckResult:
     """Run moderation, injection sanitization, groundedness, PII, and domain checks.
 
-    Set ``check_groundedness=False`` when an upstream gate (e.g. the RAG Triad
-    evaluator) has already enforced citation-groundedness, so this guard only
-    applies moderation, PII redaction, and domain disclaimers.
+    Delegates pattern matching to quality_gate.ai_governance.prompt_injection.
     """
-    if _MODERATION_RX.search(prompt) or _MODERATION_RX.search(draft_answer):
-        return GovernanceCheckResult(
-            allowed=False,
-            sanitized_text="[BLOCKED_BY_MODERATION]",
-            grounded=False,
-            blocked=True,
-            blocked_message=_DEFAULT_BLOCKED_MESSAGE,
-        )
+    # Moderation via quality-gate guard.
+    mod_result = _qg_scan_text(prompt)
+    if not mod_result.allowed:
+        mod_result_answer = _qg_scan_text(draft_answer)
+        if not mod_result_answer.allowed:
+            return GovernanceCheckResult(
+                allowed=False,
+                sanitized_text="[BLOCKED_BY_MODERATION]",
+                grounded=False,
+                blocked=True,
+                blocked_message=_DEFAULT_BLOCKED_MESSAGE,
+            )
 
     if check_groundedness:
         safe_chunks = [sanitize_untrusted_chunk(c) for c in authorized_chunks]
