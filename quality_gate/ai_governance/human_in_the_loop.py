@@ -111,12 +111,14 @@ class InvestigationGuardrails:
         )
         self._run_started_at: Optional[float] = None
         self._trace: List[Dict[str, Any]] = []
+        self._tokens_used: Dict[str, int] = {}
 
     # -- budgets ------------------------------------------------------------
 
     def start_run(self) -> None:
         self._run_started_at = time.monotonic()
         self._trace = []
+        self._tokens_used = {}
 
     def time_remaining_seconds(self) -> float:
         if self._run_started_at is None:
@@ -131,12 +133,17 @@ class InvestigationGuardrails:
         return steps_used >= self.budgets.max_steps
 
     def consume_tokens(self, caller_key: str, estimated_tokens: int) -> bool:
-        if self.token_breaker is None:
-            return True
-        allowed, _remaining, _reason = self.token_breaker.check_and_consume(
-            caller_key, estimated_tokens
-        )
-        return allowed
+        if self.token_breaker is not None:
+            allowed, _remaining, _reason = self.token_breaker.check_and_consume(
+                caller_key, estimated_tokens
+            )
+            return allowed
+        used = self._tokens_used.get(caller_key, 0)
+        requested = max(0, estimated_tokens)
+        if used + requested > self.budgets.token_budget:
+            return False
+        self._tokens_used[caller_key] = used + requested
+        return True
 
     # -- least privilege ----------------------------------------------------
 

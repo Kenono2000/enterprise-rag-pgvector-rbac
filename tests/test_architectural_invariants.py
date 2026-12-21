@@ -611,7 +611,10 @@ def test_no_forbidden_attribute_calls_in_production_source():
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     pair = (node.func.value.id, node.func.attr)
-                    forbidden = {("os", "system"), ("pickle", "loads")} | RAG_FORBIDDEN_ATTRIBUTE_CALLS
+                    forbidden = (
+                        {("os", "system"), ("pickle", "loads")}
+                        | RAG_FORBIDDEN_ATTRIBUTE_CALLS
+                    )
                     if pair in forbidden:
                         violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
     assert not violations, f"Forbidden attribute calls found: {violations}"

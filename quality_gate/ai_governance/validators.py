@@ -13,7 +13,19 @@ from typing import List, Tuple
 BANNED_CALLS = {"eval", "exec", "compile", "__import__"}
 BANNED_ATTR_CALLS = {("os", "system"), ("pickle", "loads")}
 
-SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".dart_tool", "dist", "build"}
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".dart_tool",
+    "dist",
+    "build",
+    ".pytest_tmp",
+    ".pytest_cache",
+    ".ruff_cache",
+}
 
 
 def _should_skip(path: Path) -> bool:
