@@ -201,3 +201,45 @@ def test_otel_span_nesting_post_yield_attrs_and_chat_attributes():
     assert "ai_response" in event_names
 
 
+def test_otel_exporter_parses_headers_and_service_name(monkeypatch):
+    """Verify ObservabilityTracer respects OTEL_SERVICE_NAME and passes parsed
+    OTEL_EXPORTER_OTLP_HEADERS to OTLPSpanExporter."""
+    from unittest.mock import MagicMock
+
+    captured: dict = {}
+
+    class FakeExporter:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def export(self, spans):
+            return None
+
+        def shutdown(self):
+            return None
+
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    monkeypatch.setenv("OTEL_ENABLED", "true")
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "custom-rag-service")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://api.honeycomb.io:443")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_INSECURE", "false")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "x-honeycomb-team=test-key,x-extra=val")
+
+    with (
+        patch(
+            "opentelemetry.exporter.otlp.proto.grpc.trace_exporter.OTLPSpanExporter",
+            side_effect=FakeExporter,
+        ),
+        patch("opentelemetry.trace.set_tracer_provider"),
+        patch("opentelemetry.trace.get_tracer", return_value=MagicMock()),
+        patch("app.observability._attach_jaeger_error_handler"),
+    ):
+        obs = ObservabilityTracer()
+
+    assert obs.service_name == "custom-rag-service"
+    assert obs._otel_tracer is not None
+    assert captured["endpoint"] == "https://api.honeycomb.io:443"
+    assert captured["insecure"] is False
+    assert captured["headers"] == {"x-honeycomb-team": "test-key", "x-extra": "val"}
+
+

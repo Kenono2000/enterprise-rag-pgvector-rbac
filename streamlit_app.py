@@ -49,6 +49,17 @@ import importlib
 
 import streamlit as st
 
+# Sync Streamlit secrets into os.environ BEFORE importing app.observability (which
+# initializes its global OTel tracer at module import time).
+try:
+    for _k, _v in st.secrets.items():
+        if isinstance(_v, bool):
+            os.environ.setdefault(str(_k), "true" if _v else "false")
+        elif isinstance(_v, (str, int, float)):
+            os.environ.setdefault(str(_k), str(_v))
+except Exception:  # noqa: S110
+    pass
+
 import app.db.llm as _llm_module
 from app.auth import (
     KNOWN_ROLES,

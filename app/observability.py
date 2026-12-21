@@ -74,12 +74,16 @@ class ObservabilityTracer:
     """
 
     def __init__(self, service_name: str = "enterprise-rag-pgvector-rbac"):
-        self.service_name = service_name
+        env_service = os.getenv("OTEL_SERVICE_NAME", "").strip()
+        self.service_name = (
+            env_service
+            if (service_name == "enterprise-rag-pgvector-rbac" and env_service)
+            else service_name
+        )
         self._metrics: List[Dict[str, Any]] = []
         self._otel_tracer = None
 
         # Check if Azure Application Insights or OpenTelemetry is configured
-        import os
         appinsights_connection = os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING")
         if appinsights_connection:
             try:
@@ -113,7 +117,22 @@ class ObservabilityTracer:
 
                 endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4317")
                 insecure = os.getenv("OTEL_EXPORTER_OTLP_INSECURE", "true").lower() == "true"
-                otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=insecure)
+                headers_raw = os.getenv("OTEL_EXPORTER_OTLP_HEADERS", "").strip()
+                headers: Dict[str, str] = {}
+                if headers_raw:
+                    for item in headers_raw.split(","):
+                        if "=" in item:
+                            hk, hv = item.split("=", 1)
+                            hk = hk.strip()
+                            if hk:
+                                headers[hk] = hv.strip()
+                exporter_kwargs: Dict[str, Any] = {
+                    "endpoint": endpoint,
+                    "insecure": insecure,
+                }
+                if headers:
+                    exporter_kwargs["headers"] = headers
+                otlp_exporter = OTLPSpanExporter(**exporter_kwargs)
 
                 provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
                 trace.set_tracer_provider(provider)
