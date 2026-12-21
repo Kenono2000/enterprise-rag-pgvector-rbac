@@ -2970,6 +2970,16 @@ async def oauth_protected_resource_metadata(request: Any) -> Any:
     )
 
 
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request: Any) -> Any:
+    """Render/platform health-check endpoint. Returns 200 once the gateway is up."""
+    from starlette.responses import JSONResponse
+
+    return JSONResponse(
+        content={"status": "healthy", "service": "enterprise-rag-gateway"},
+    )
+
+
 def run_server(
     transport: Optional[str] = None,
     host: Optional[str] = None,
