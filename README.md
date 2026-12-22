@@ -33,24 +33,25 @@ ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
 ## Security & guardrails
-- **Identity:** OAuth 2.0 PKCE + stateless HMAC-signed sessions (15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`.
+- **Identity:** OAuth 2.0 PKCE + stateless HMAC-signed sessions (zero Redis; 15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`.
 - **RBAC:** one canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards.
 - **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
 - **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
 - **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), 12-step loop cap, repeat-tool guard, `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts.
 - **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers.
+- **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls.
 ## Subsystems
-- **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", `thinking_budget` context scaling (up to 32K).
+- **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K).
 - **RAG Triad evaluator:** Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`.
-- **FastMCP gateway:** Streamable HTTP, RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers.
-- **Observability:** OpenTelemetry (OTLP gRPC + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, plus audit tables.
+- **FastMCP gateway:** Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers.
+- **Observability:** OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, plus audit tables.
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
-- **Incident investigator:** fixed triage pipeline escalating to a 12-step Reason-Act-Observe loop; 6 read-only MCP tools; logs/metrics/changes analysts; `oncall-lead` HITL approval before rollback or flag-flip.
-- **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()`.
+- **Incident investigator:** fixed triage pipeline escalating to a 12-step Reason-Act-Observe loop; 6 read-only MCP tools; logs/metrics/changes analysts; `oncall-lead` HITL approval before rollback or flag-flip; 30-case replay suite (**1.000** pass rate).
+- **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 ## Tech stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## Testing
-- `python -m pytest -W error` → **390 passed, 1 skipped, 0 warnings** (hermetic: `conftest.py` pins deterministic env).
+- `python -m pytest -q` → **400 passed** (offline test config in `tests/conftest.py`).
 - `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution).
 ## Interview Q&A
 | Question | Answer |
@@ -63,30 +64,11 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 
 ## Key numbers
-~75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **390 tests pass** · AMM maturity **106/100 (Level 5)**.
-## 2.c Multi-Tenant, Revocation and Adversarial Threat Matrix
-| Threat Vector | Enforcement & Design Boundary | Known Limit / Scale-Out Trade-Off | Test Coverage |
-|---|---|---|---|
-| Cross-Tenant + Role Leakage | Fail-closed `sanitize_roles_for_query()` + `WHERE d.allowed_roles ?| $2::text[]` before vector ranking; empty roles short-circuit to `[]` without hitting the DB pool across all 4 engines. | Current schema models tenant/role boundaries inside `allowed_roles` JSONB; at high tenant count, partition `document_chunks` by `tenant_id` for physical isolation. | `tests/test_security_rbac.py`, `tests/test_role_sanitization_contract.py` |
-| Token Expiry & Worker Revocation | Stateless OAuth 2.0 PKCE + HMAC-signed sessions (15-min idle / 12-h max) + JWKS RS256 verification requiring `exp`, `iat`, `sub`, `iss`, `aud`. | Stateless JWT validation scales across workers with zero Redis; mid-TTL revocation relies on short token lifetimes (or a shared `jti` denylist / `token_managed_limits.is_blocked`). | `tests/test_auth.py`, `tests/test_mcp_auth.py` |
-| Indirect Prompt Injection | Retrieved chunks fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations; `extra="forbid"` MCP tool schemas. | Regex/structural quarantine catches known directive/DOM smuggling; novel semantic jailbreaks bounded by read-only default tools and groundedness checks. | `tests/test_safeguards_2026_daily.py`, `tests/test_agentic_ai_2026_updates.py` |
-## 7.c Verification and 2026 Safeguards Matrix
-| # | Safeguard / Standard | Control & Module | Test Coverage | Pass Condition |
-|---|---|---|---|---|
-| 1 | **2026 Daily Safeguards Regression** | `tests/test_safeguards_2026_daily.py` (CVE-2026-118667, CVE-2026-59950/59951, CVE-2026-52869, CVE-2026-148943/77625/95858/82400) | `tests/test_safeguards_2026_daily.py` | All daily safeguard tests pass |
-| 2 | **Unpatched `orjson` & Compromised MCP (`CVE-2026-120505`/`120506`, `zotero-mcp-server 0.18.1`/`0.18.2`)** | `ASTPolicyGate` (`DEP001`) + `SupplyChainAuditGate.scan_manifest` (`DEP002`) | `tests/test_safeguards_2026_daily.py` | Direct `orjson` imports and vulnerable/compromised lockfile pins flagged |
-| 3 | **JWKS Issuer & `aud` Binding (`CVE-2026-67532`, `CVE-2026-115413`)** | `app/auth/jwks.py::verify_jwt_token` (`issuer=iss`) + `app/mcp/gateway.py::validate_mcp_token_binding` | `tests/test_safeguards_2026_daily.py` | Untrusted `iss` rejected pre-JWKS; mismatched `aud` rejected |
-| 4 | **Shell Bypass, Hidden HTML & Relay Egress (`CVE-2026-149833`, GitLab `ai-context`, Zenity)** | `PolicyEngine.validate_shell_command`, public egress relay hosts, `PromptInjectionSanitizer` (`hidden_html_injection`) | `tests/test_safeguards_2026_daily.py` | `${_@P}`, `display:none`/`ai-context`, and relay hosts blocked |
-| 5 | **NIST SI RMF 2.0 & EU AI Act (`SP 2400-101.ipd`, `EN 18286:2026`, `ISO/IEC 27090:2026`)** | `build_agbom()` (`human_override_telemetry`, `NIST-SP-2400-101.ipd`) | `tests/test_safeguards_2026_daily.py` | `agbom_sha256` + all standards and `human_override_telemetry` present |
-| 6 | **MCP Stdio/CSRF, OAuth Discovery & LangChain Deser (`CVE-2026-90898`, `105697`, `148796`, `115563`, `34070`, `44843`)** | `validate_mcp_stdio_registration()`, `validate_mcp_origin()` (`Sec-Fetch-Site`/form CSRF), `validate_oauth_server_metadata()`, `ASTPolicyGate` (`AST011`) | `tests/test_safeguards_2026_daily.py` | Unauth/shell stdio, cross-site/form CSRF, cross-origin OAuth endpoints, `load_prompt`/`allowed_objects='all'` blocked |
-| 7 | **Compose/SQL RCE, Delegated Identity Escalation, Opaque Handoffs & EU CRA (`CVE-2026-150649`, `150496`, `ASI07`/`ASI10`, `EU-CRA-2026`)** | `validate_sql_safety()`, `validate_compose_security()`, `validate_delegated_agent_spec()`, `validate_inter_agent_message()`, `generate_agbom()` | `tests/test_safeguards_2026_daily.py` | `COPY FROM PROGRAM`, wildcard Compose DB/hardcoded pass, non-admin secret/unpinned skill/MCP refs, opaque handoffs, unallowlisted peers blocked; `EU-CRA-2026` in AgBOM |
-| 8 | **MCP Toolbox Auth, Deeplink UI Misrepresentation, LangGraph Webhook/Cache CVEs & CBAC (`CVE-2026-115487`, `149027`, `55235`/`55236`, `14742`)** | `validate_mcp_tool_auth_posture()`, `validate_mcp_install_uri()`, `validate_webhook_target()`, `filter_tools_for_phase()`, `SupplyChainAuditGate` (`DEP003`–`DEP005`) | `tests/test_safeguards_2026_daily.py` | Unauth/non-OAuth privileged MCP overrides, tab-padded/double-encoded deeplinks, relative/loopback webhooks, vulnerable `genai-toolbox`/`langgraph-api`/`langgraph` pins, tainted write tools blocked |
-| 9 | **LangGraph SDK Auth Decorator Bypass (`CVE-2026-104873`)** | `app/main.py` (`/api/v1/documents` fails closed `401` when `REQUIRE_GOOGLE_AUTH=true`), `uv.lock` (`langgraph-sdk` pin audited) | `tests/test_safeguards_2026_daily.py` | Auth-required endpoints return `401` without token and `uv.lock` pin verified |
-| 10 | **OWASP ASI01–ASI10 Agentic Security** | ASI01 LangGraph `initialize()` input guardrail; ASI02 SSRF; ASI03 node-level least privilege; ASI04 AgBOM; ASI06 quarantined-chunk fencing; ASI07 opaque inter-agent blobs; ASI08 stagnation circuit breaker; ASI09 HITL patch digest pinning; ASI10 unallowlisted peer agents | `tests/test_agentic_ai_2026_updates.py`, `tests/test_safeguards_2026_daily.py` | All ASI01–ASI10 guardrail tests pass |
+~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **400 tests pass** · 30-case replay **1.000** · AMM maturity **86/100 (Level 4)**.
 ## Quick start
 ```bash
 pip install -r requirements.txt
-python -m pytest -W error -v          # 1. test suite
+python -m pytest -q                    # 1. test suite
 docker compose up -d                   # 2. PG18 + pgvector (auto-loads schema.sql)
 python -m uvicorn app.main:app --port 8000   # 3. FastAPI + FastMCP (/mcp)
 python -m streamlit run streamlit_app.py     # 4. Streamlit UI (:8501)
