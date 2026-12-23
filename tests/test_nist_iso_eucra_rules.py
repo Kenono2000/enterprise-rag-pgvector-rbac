@@ -1,11 +1,10 @@
-"""Tests for NIST AI RMF, ISO/IEC 42001, and EU CRA control rules in quality_gate.ai_governance.rules."""
+"""Tests for NIST AI RMF, ISO/IEC 42001, and EU CRA rules in quality_gate.ai_governance.rules."""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any, List, Protocol, runtime_checkable
 
-import pytest
+from pydantic import BaseModel, ConfigDict
 
 from quality_gate.ai_governance.contracts import VectorSearchProvider as RealVectorSearchProvider
 from quality_gate.ai_governance.rules import (
@@ -20,7 +19,6 @@ from quality_gate.ai_governance.rules import (
     rule_search_is_coroutine,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures / Helpers
 # ---------------------------------------------------------------------------
@@ -29,14 +27,18 @@ from quality_gate.ai_governance.rules import (
 class VectorSearchProvider(Protocol):
     """Test double of the runtime-checkable protocol."""
 
-    async def search(self, query: str, vector: List[float], user_roles: List[str], limit: int = 10) -> List[Any]:
+    async def search(
+        self, query: str, vector: List[float], user_roles: List[str], limit: int = 10
+    ) -> List[Any]:
         ...
 
 
 class ConformingAdapter:
     """Adapter that structurally satisfies VectorSearchProvider."""
 
-    async def search(self, query: str, vector: List[float], user_roles: List[str], limit: int = 10) -> List[Any]:
+    async def search(
+        self, query: str, vector: List[float], user_roles: List[str], limit: int = 10
+    ) -> List[Any]:
         return []
 
 
@@ -50,19 +52,22 @@ class NonConformingAdapter:
 class SyncSearchAdapter:
     """Adapter with synchronous (non-async) search method."""
 
-    def search(self, query: str, vector: List[float], user_roles: List[str], limit: int = 10) -> List[Any]:
+    def search(
+        self, query: str, vector: List[float], user_roles: List[str], limit: int = 10
+    ) -> List[Any]:
         return []
 
 
 class NonShortCircuitAdapter:
     """Adapter that returns data even for empty roles."""
 
-    async def search(self, query: str, vector: List[float], user_roles: List[str], limit: int = 10) -> List[Any]:
+    async def search(
+        self, query: str, vector: List[float], user_roles: List[str], limit: int = 10
+    ) -> List[Any]:
         return [{"chunk_id": "1"}]  # Returns data even for empty roles
 
 
 # Use real Pydantic v2 models with model_config
-from pydantic import BaseModel, ConfigDict
 
 
 class PydanticExtraForbidModel(BaseModel):
@@ -240,7 +245,9 @@ class TestEvaluateRule:
         assert passed is True
 
     def test_known_rule_protocol(self):
-        passed, detail = evaluate_rule("nist.protocol_runtime_checkable", protocol=RealVectorSearchProvider)
+        passed, detail = evaluate_rule(
+            "nist.protocol_runtime_checkable", protocol=RealVectorSearchProvider
+        )
         assert passed is True
 
     def test_unknown_rule(self):

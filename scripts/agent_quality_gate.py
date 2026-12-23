@@ -19,9 +19,11 @@ from typing import Any, Dict, List
 
 from agent.quality_control import (
     QualityControlPipeline,
+    QualityFinding,
     QualityProofAttestation,
     RuffStandardsGate,
     ScopeGuard,
+    Severity,
 )
 from quality_gate.ai_governance.pipeline import run_governance_gate
 

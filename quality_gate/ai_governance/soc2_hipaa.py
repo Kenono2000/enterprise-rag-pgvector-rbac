@@ -18,7 +18,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import re
-import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 Rule = Callable[..., Tuple[bool, str]]
@@ -102,7 +101,7 @@ def rule_tls_enforced_for_external_endpoints(
     """
     if not endpoint_urls:
         return True, "No external endpoints configured."
-    loopback_hosts = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+    loopback_hosts = {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # noqa: S104
     non_tls: List[str] = []
     for url in endpoint_urls:
         if not isinstance(url, str):
@@ -225,7 +224,7 @@ def rule_external_webhook_target_security(
     """
     if not webhook_urls:
         return True, "No webhook targets configured."
-    loopback = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254"}
+    loopback = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254"}  # noqa: S104
     blocked: List[str] = []
     for url in webhook_urls:
         if not isinstance(url, str):

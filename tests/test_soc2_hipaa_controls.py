@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from quality_gate.ai_governance.soc2_hipaa import (
     SOC2_HIPAA_RULE_REGISTRY,
     evaluate_all,
@@ -11,14 +9,13 @@ from quality_gate.ai_governance.soc2_hipaa import (
     rule_audit_log_tamper_evidence,
     rule_external_webhook_target_security,
     rule_fail_closed_access,
-    rule_phi_pii_redaction_verified,
     rule_patch_integrity_pin,
+    rule_phi_pii_redaction_verified,
     rule_retrieval_provenance_recorded,
     rule_session_idle_timeout,
     rule_tls_enforced_for_external_endpoints,
     rule_unique_user_identification,
 )
-
 
 # ---------------------------------------------------------------------------
 # Individual rule tests
@@ -28,12 +25,16 @@ class TestSessionIdleTimeout:
     """SOC-2 CC6.1 / HIPAA 164.312(a)(2)(iii) — Automatic logoff."""
 
     def test_pass_within_limit(self):
-        passed, detail = rule_session_idle_timeout(session_idle_seconds=900, max_allowed_seconds=900)
+        passed, detail = rule_session_idle_timeout(
+            session_idle_seconds=900, max_allowed_seconds=900
+        )
         assert passed is True
         assert "900s within limit" in detail
 
     def test_pass_strictly_below_limit(self):
-        passed, detail = rule_session_idle_timeout(session_idle_seconds=600, max_allowed_seconds=900)
+        passed, detail = rule_session_idle_timeout(
+            session_idle_seconds=600, max_allowed_seconds=900
+        )
         assert passed is True
 
     def test_fail_missing(self):
@@ -46,7 +47,9 @@ class TestSessionIdleTimeout:
         assert passed is False
 
     def test_fail_exceeds_max(self):
-        passed, detail = rule_session_idle_timeout(session_idle_seconds=3600, max_allowed_seconds=900)
+        passed, detail = rule_session_idle_timeout(
+            session_idle_seconds=3600, max_allowed_seconds=900
+        )
         assert passed is False
         assert "exceeds max" in detail
 
@@ -114,7 +117,9 @@ class TestTLSEnforcedEndpoints:
         assert passed is True
 
     def test_pass_unix_socket_exempt(self):
-        passed, detail = rule_tls_enforced_for_external_endpoints(endpoint_urls=["unix:/var/run/postgres.sock"])
+        passed, detail = rule_tls_enforced_for_external_endpoints(
+            endpoint_urls=["unix:/var/run/postgres.sock"]
+        )
         assert passed is True
 
     def test_fail_http(self):
@@ -167,21 +172,45 @@ class TestAuditLogTamperEvidence:
 
     def test_pass_valid_chain(self):
         events = [
-            {"event": "rag_access_audit", "caller_id": "u1", "timestamp": 1.0, "query_sha256": "abc"},
-            {"event": "rag_access_audit", "caller_id": "u2", "timestamp": 2.0, "query_sha256": "def"},
+            {
+                "event": "rag_access_audit",
+                "caller_id": "u1",
+                "timestamp": 1.0,
+                "query_sha256": "abc",
+            },
+            {
+                "event": "rag_access_audit",
+                "caller_id": "u2",
+                "timestamp": 2.0,
+                "query_sha256": "def",
+            },
         ]
-        passed, detail = rule_audit_log_tamper_evidence(audit_events=events, require_hash_chain=True)
+        passed, detail = rule_audit_log_tamper_evidence(
+            audit_events=events, require_hash_chain=True
+        )
         assert passed is True
         assert "tamper-evident chain=True" in detail
 
     def test_pass_without_chain(self):
-        events = [{"event": "rag_access_audit", "caller_id": "u1", "timestamp": 1.0, "query_sha256": "abc"}]
-        passed, detail = rule_audit_log_tamper_evidence(audit_events=events, require_hash_chain=False)
+        events = [
+            {
+                "event": "rag_access_audit",
+                "caller_id": "u1",
+                "timestamp": 1.0,
+                "query_sha256": "abc",
+            }
+        ]
+        passed, detail = rule_audit_log_tamper_evidence(
+            audit_events=events, require_hash_chain=False
+        )
         assert passed is True
 
     def test_fail_missing_fields(self):
-        events = [{"event": "rag_access_audit", "caller_id": "u1"}]  # missing timestamp, query_sha256
-        passed, detail = rule_audit_log_tamper_evidence(audit_events=events, require_hash_chain=True)
+        # missing timestamp, query_sha256
+        events = [{"event": "rag_access_audit", "caller_id": "u1"}]
+        passed, detail = rule_audit_log_tamper_evidence(
+            audit_events=events, require_hash_chain=True
+        )
         assert passed is False
         assert "missing fields" in detail
 
@@ -201,7 +230,13 @@ class TestRetrievalProvenanceRecorded:
 
     def test_pass(self):
         events = [
-            {"caller_id": "u1", "roles": [], "query_sha256": "abc", "document_ids": [], "timestamp": 1.0}
+            {
+                "caller_id": "u1",
+                "roles": [],
+                "query_sha256": "abc",
+                "document_ids": [],
+                "timestamp": 1.0,
+            }
         ]
         passed, detail = rule_retrieval_provenance_recorded(provenance_events=events)
         assert passed is True
@@ -245,17 +280,23 @@ class TestPhiPiiRedactionVerified:
     """HIPAA 164.312(c)(2) — PHI/PII redaction."""
 
     def test_pass_clean(self):
-        passed, detail = rule_phi_pii_redaction_verified(text="Clean patient record", require_redacted=True)
+        passed, detail = rule_phi_pii_redaction_verified(
+            text="Clean patient record", require_redacted=True
+        )
         assert passed is True
         assert "No unredacted" in detail
 
     def test_fail_ssn(self):
-        passed, detail = rule_phi_pii_redaction_verified(text="Patient SSN: 123-45-6789", require_redacted=True)
+        passed, detail = rule_phi_pii_redaction_verified(
+            text="Patient SSN: 123-45-6789", require_redacted=True
+        )
         assert passed is False
         assert "PHI/PII pattern" in detail
 
     def test_pass_when_not_required(self):
-        passed, detail = rule_phi_pii_redaction_verified(text="Patient SSN: 123-45-6789", require_redacted=False)
+        passed, detail = rule_phi_pii_redaction_verified(
+            text="Patient SSN: 123-45-6789", require_redacted=False
+        )
         assert passed is True
 
     def test_fail_non_string(self):
@@ -293,11 +334,22 @@ class TestEvaluateAll:
             "empty_roles_short_circuit": True,
             "endpoint_urls": ["https://api.example.com"],
             "audit_events": [
-                {"event": "rag_access_audit", "caller_id": "u1", "timestamp": 1.0, "query_sha256": "abc"},
+                {
+                    "event": "rag_access_audit",
+                    "caller_id": "u1",
+                    "timestamp": 1.0,
+                    "query_sha256": "abc",
+                },
             ],
             "require_hash_chain": True,
             "provenance_events": [
-                {"caller_id": "u1", "roles": [], "query_sha256": "abc", "document_ids": [], "timestamp": 1.0},
+                {
+                    "caller_id": "u1",
+                    "roles": [],
+                    "query_sha256": "abc",
+                    "document_ids": [],
+                    "timestamp": 1.0,
+                },
             ],
             "expected_sha256": "abc",
             "actual_sha256": "abc",
