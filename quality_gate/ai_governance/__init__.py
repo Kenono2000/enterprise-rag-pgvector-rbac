@@ -58,6 +58,20 @@ from quality_gate.ai_governance.rbac import (
     build_allowed_roles_sql,
     sanitize_roles_for_query,
 )
+from quality_gate.ai_governance.soc2_hipaa import (
+    SOC2_HIPAA_RULE_REGISTRY,
+    evaluate_rule as evaluate_soc2_hipaa_rule,
+    evaluate_all as evaluate_soc2_hipaa_all,
+    rule_external_webhook_target_security,
+    rule_fail_closed_access,
+    rule_phi_pii_redaction_verified,
+    rule_patch_integrity_pin,
+    rule_retrieval_provenance_recorded,
+    rule_session_idle_timeout,
+    rule_tls_enforced_for_external_endpoints,
+    rule_unique_user_identification,
+    rule_audit_log_tamper_evidence,
+)
 from quality_gate.ai_governance.rules import (
     RULE_REGISTRY,
     evaluate_all,
@@ -123,6 +137,19 @@ __all__ = [
     "RoleSanitizer",
     "build_allowed_roles_sql",
     "sanitize_roles_for_query",
+    # soc2_hipaa
+    "SOC2_HIPAA_RULE_REGISTRY",
+    "evaluate_soc2_hipaa_rule",
+    "evaluate_soc2_hipaa_all",
+    "rule_external_webhook_target_security",
+    "rule_fail_closed_access",
+    "rule_phi_pii_redaction_verified",
+    "rule_patch_integrity_pin",
+    "rule_retrieval_provenance_recorded",
+    "rule_session_idle_timeout",
+    "rule_tls_enforced_for_external_endpoints",
+    "rule_unique_user_identification",
+    "rule_audit_log_tamper_evidence",
     # rules
     "RULE_REGISTRY",
     "evaluate_all",

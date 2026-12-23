@@ -128,15 +128,32 @@ def evaluate_rule(rule_id: str, *args, **kwargs) -> Tuple[bool, str]:
 def evaluate_all(context: Dict[str, Any]) -> List[Tuple[str, bool, str]]:
     """Evaluate every rule that has its required inputs present in context.
 
-    Rules whose required keyword arguments are missing from ``context`` are
-    skipped silently so callers can pass a partial context.
+    Each rule receives only the keyword arguments it accepts (determined via
+    ``inspect.signature``), so rules with different parameter sets can all be
+    evaluated from a single combined context. Rules whose required keyword
+    arguments are missing from ``context`` are skipped silently so callers can
+    pass a partial context.
     """
+    import inspect
+
     results: List[Tuple[str, bool, str]] = []
     for rule_id, rule in RULE_REGISTRY.items():
+        sig = inspect.signature(rule)
+        accepted = set(sig.parameters.keys())
+        # Filter context to only the kwargs this rule accepts.
+        filtered_context = {k: v for k, v in context.items() if k in accepted}
+        # Check that all required (no-default) parameters are present.
+        required_missing = [
+            name
+            for name, param in sig.parameters.items()
+            if param.default is inspect.Parameter.empty
+            and name not in filtered_context
+        ]
+        if required_missing:
+            continue
         try:
-            passed, detail = rule(**context)
+            passed, detail = rule(**filtered_context)
         except TypeError:
-            # Missing required inputs for this rule; skip silently.
             continue
         results.append((rule_id, passed, detail))
     return results

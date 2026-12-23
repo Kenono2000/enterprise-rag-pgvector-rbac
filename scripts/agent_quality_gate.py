@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -22,6 +23,7 @@ from agent.quality_control import (
     RuffStandardsGate,
     ScopeGuard,
 )
+from quality_gate.ai_governance.pipeline import run_governance_gate
 
 
 def collect_files(paths: List[str]) -> Dict[str, str]:
@@ -219,7 +221,81 @@ def main(argv: List[str] | None = None) -> int:
         report.findings = [f for f in report.findings if f.rule_id not in disabled_rules]
         log(f"[EVENT] Filtered disabled rules: {', '.join(sorted(disabled_rules))}")
 
-    report.blocking_count = sum(1 for f in report.findings if f.severity.value == "blocking")
+    # ------------------------------------------------------------------
+    # SOC-2 / HIPAA control gate over changed code.
+    # Validates access control, transmission security, audit controls,
+    # integrity, and PHI/PII redaction against the changed files and policy.
+    # ------------------------------------------------------------------
+    log("[STEP] Running SOC-2 / HIPAA control gate over changed files")
+    # Concatenate all changed file text for PHI/PII scanning.
+    all_file_text = "\n".join(files.values()) if files else ""
+    # Build SOC-2/HIPAA context from policy defaults and environment.
+    soc2_hipaa_ctx: Dict[str, Any] = {}
+    if "session_idle_seconds" in policy:
+        soc2_hipaa_ctx["session_idle_seconds"] = int(policy["session_idle_seconds"])
+    soc2_hipaa_ctx["max_session_idle_seconds"] = int(
+        policy.get("max_session_idle_seconds", 900)
+    )
+    if policy.get("caller_id"):
+        soc2_hipaa_ctx["caller_id"] = str(policy["caller_id"])
+    if policy.get("user_roles"):
+        soc2_hipaa_ctx["user_roles"] = list(policy["user_roles"])
+        soc2_hipaa_ctx["empty_roles_short_circuit"] = True
+    if policy.get("endpoint_urls"):
+        soc2_hipaa_ctx["endpoint_urls"] = list(policy["endpoint_urls"])
+    if policy.get("webhook_urls"):
+        soc2_hipaa_ctx["webhook_urls"] = list(policy["webhook_urls"])
+    if policy.get("expected_patch_sha256") and policy.get("actual_patch_sha256"):
+        soc2_hipaa_ctx["expected_patch_sha256"] = str(policy["expected_patch_sha256"])
+        soc2_hipaa_ctx["actual_patch_sha256"] = str(policy["actual_patch_sha256"])
+    if all_file_text:
+        soc2_hipaa_ctx["text_for_phi_pii_check"] = all_file_text
+        soc2_hipaa_ctx["require_redacted"] = True
+    # Optional audit/provenance event files referenced by policy.
+    if policy.get("audit_events_file"):
+        try:
+            soc2_hipaa_ctx["audit_events"] = json.loads(
+                Path(policy["audit_events_file"]).read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            log(f"[WARN] Could not load audit_events_file: {exc}")
+    if policy.get("provenance_events_file"):
+        try:
+            soc2_hipaa_ctx["provenance_events"] = json.loads(
+                Path(policy["provenance_events_file"]).read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            log(f"[WARN] Could not load provenance_events_file: {exc}")
+
+    soc2_report = run_governance_gate(
+        target_root=Path.cwd(),
+        adapters=[],
+        models=[],
+        **soc2_hipaa_ctx,
+    )
+    soc2_blocking = 0
+    for r in soc2_report["results"]:
+        if not r["passed"]:
+            soc2_blocking += 1
+            report.findings.append(
+                QualityFinding(
+                    rule_id=r["rule"],
+                    gate="soc2_hipaa",
+                    severity=Severity.BLOCKING,
+                    message=r["detail"],
+                    file_path=None,
+                    line=None,
+                    remediation_hint="Review SOC-2 / HIPAA control: " + r["rule"],
+                )
+            )
+    log(
+        f"[EVENT] SOC-2 / HIPAA gate completed -> "
+        f"rules_evaluated={len(soc2_report['results'])}, blocking={soc2_blocking}"
+    )
+    report.blocking_count = (
+        sum(1 for f in report.findings if f.severity.value == "blocking")
+        + soc2_blocking
+    )
     report.warning_count = sum(1 for f in report.findings if f.severity.value == "warning")
     report.passed = report.blocking_count == 0
     log(
