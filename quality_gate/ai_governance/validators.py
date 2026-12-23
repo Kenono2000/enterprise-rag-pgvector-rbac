@@ -7,6 +7,8 @@ CI/CD gating.
 from __future__ import annotations
 
 import ast
+import fnmatch
+import os
 from pathlib import Path
 from typing import List, Tuple
 
@@ -68,11 +70,16 @@ def scan_directory(
     Skips virtual environments, build artifacts, and other dependency
     directories by default.
     """
+    if _should_skip(root):
+        return []
     all_findings: List[Tuple[Path, int, str, str]] = []
-    for pattern in patterns:
-        for path in root.rglob(pattern):
-            if not path.is_file() or _should_skip(path):
+    for dirpath, dirnames, filenames in os.walk(root):
+        # Prune skipped directories in place so os.walk never descends into .venv/.git.
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for filename in filenames:
+            if not any(fnmatch.fnmatch(filename, pattern) for pattern in patterns):
                 continue
+            path = Path(dirpath) / filename
             for lineno, construct, detail in scan_file(path):
                 all_findings.append((path, lineno, construct, detail))
     return all_findings

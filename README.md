@@ -133,8 +133,8 @@ LIMIT $8;                                           -- final fused top-k
 ## Tech stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## Testing
-- `python -m pytest -q` → **400 passed** (offline test config in `tests/conftest.py`).
-- `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution).
+- `python -m pytest -q` → **473 passed** (offline test config in `tests/conftest.py`; retry backoff sleep is mocked in `tests/test_utilities.py`).
+- `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution via `quality_gate/ai_governance/validators.py` `os.walk` pruning of `SKIP_DIRS`).
 ## Interview Q&A
 | Question | Answer |
 |---|---|
@@ -146,7 +146,7 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 
 ## Key numbers
-~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **400 tests pass** · 30-case replay **1.000** · AMM maturity **86/100 (Level 4)**.
+~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **473 tests pass** · 30-case replay **1.000** · AMM maturity **86/100 (Level 4)**.
 ## Quick start
 ```bash
 pip install -r requirements.txt

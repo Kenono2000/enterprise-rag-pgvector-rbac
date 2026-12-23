@@ -184,7 +184,7 @@ def test_quantize_to_halfvec_compaction():
 def test_embed_chunks_with_retry():
     import openai
 
-    from libs.utilities import embed_chunks_with_retry
+    from libs.utilities import _embed_batch_with_retry, embed_chunks_with_retry
 
     mock_model = MagicMock()
     call_count = 0
@@ -205,8 +205,11 @@ def test_embed_chunks_with_retry():
     mock_model.embed_documents.side_effect = mock_embed
 
     texts = ["Text chunk 1", "Text chunk 2", "Text chunk 3"]
-    # With exponential backoff, it should retry and succeed on attempt 2
-    embeddings = embed_chunks_with_retry(texts, mock_model, batch_size=2)
+    # With exponential backoff, it should retry and succeed on attempt 2 without real wall sleep
+    with patch.object(_embed_batch_with_retry.retry, "sleep") as mock_sleep:
+        embeddings = embed_chunks_with_retry(texts, mock_model, batch_size=2)
     assert len(embeddings) == 3
     assert all(len(emb) == 1536 for emb in embeddings)
     assert call_count >= 2
+    mock_sleep.assert_called_once()
+    assert mock_sleep.call_args.args[0] >= 2.0
