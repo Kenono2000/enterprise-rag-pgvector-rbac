@@ -1606,6 +1606,13 @@ class LangGraphSDLCWorkflow:
             status="completed" if not violations and verdict.passed else "failed",
         )
         trace.append(task_out.model_dump())
+        if violations:
+            logger.warning(
+                "Quality gate violations detected in audit_patches "
+                "(attempt=%d): %s",
+                state.get("attempt", 0),
+                "; ".join(violations),
+            )
         return {
             "violations": violations,
             "judge_verdict": verdict.model_dump(),
@@ -1673,7 +1680,16 @@ class LangGraphSDLCWorkflow:
             and state["attempt"] < state["max_attempts"]
             and ("repair_patches" in state["payload"] or "patches" not in state["payload"])
         )
-        return "repair" if can_repair else "rollback"
+        decision = "repair" if can_repair else "rollback"
+        logger.warning(
+            "Quality gate audit failed (attempt=%d): decision=%s, non_retryable=%s, "
+            "violations=%s",
+            state.get("attempt", 0),
+            decision,
+            non_retryable,
+            "; ".join(violations),
+        )
+        return decision
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step(
@@ -1695,6 +1711,14 @@ class LangGraphSDLCWorkflow:
             status="completed" if result.returncode == 0 else "failed",
         )
         trace.append(task_out.model_dump())
+        if result.returncode != 0:
+            logger.warning(
+                "Test failure detected in run_tests "
+                "(attempt=%d, returncode=%d): %s",
+                state.get("attempt", 0),
+                result.returncode,
+                triage.concise_summary,
+            )
         return {
             "test_result": {"returncode": result.returncode, "output": result.output},
             "triage_summary": triage.model_dump(),
@@ -1712,7 +1736,20 @@ class LangGraphSDLCWorkflow:
         if test_result and test_result["returncode"] == 0:
             return "passed"
         if state["attempt"] >= state["max_attempts"]:
+            logger.warning(
+                "Quality gate max attempts reached in check_test_results "
+                "(attempt=%d, max_attempts=%d): test failure not resolved",
+                state.get("attempt", 0),
+                state.get("max_attempts", 0),
+            )
             return "max_attempts_reached"
+        logger.warning(
+            "Test failure in check_test_results (attempt=%d, max_attempts=%d): "
+            "returncode=%d",
+            state.get("attempt", 0),
+            state.get("max_attempts", 0),
+            test_result["returncode"],
+        )
         return "failed"
 
     async def repair_patches(self, state: AgentState) -> Dict[str, Any]:
@@ -1912,6 +1949,13 @@ class LangGraphSDLCWorkflow:
         review_notes: List[str] = []
         if violations:
             review_notes.append("Quality gate violations: " + "; ".join(violations))
+            logger.warning(
+                "Quality gate violations recorded in ApprovalCard "
+                "(issue=%s, risk_tier=%s): %s",
+                str(event.issue_id),
+                risk_tier,
+                "; ".join(violations),
+            )
         if test_failed and test_summary:
             review_notes.append("Test failures: " + test_summary)
         review_text = " | ".join(review_notes) if review_notes else ""

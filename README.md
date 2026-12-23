@@ -32,12 +32,94 @@ WHERE d.allowed_roles ?| $2::text[]        -- RBAC enforced here, before ranking
 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
+
+### Single-pass SQL RRF — dense (`halfvec`) + sparse (`tsvector`) in one CTE
+
+Hybrid retrieval fuses semantic (dense) and keyword (sparse) signals without leaving the database:
+
+```sql
+-- Single-pass hybrid retrieval: dense halfvec cosine + sparse GIN tsvector,
+-- fused with Reciprocal Rank Fusion (k=60) in ONE CTE, ONE round-trip.
+--
+-- $1 = query vector            $2 = query text
+-- $3 = user roles              $4 = tenant_id
+-- $5 = dense_weight            $6 = sparse_weight
+-- $7 = rrf_k (default 60)      $8 = final limit
+-- $9 = per-leg pool (limit per leg)
+--
+-- Two score types live on incompatible scales:
+--   * cosine similarity ~ 0..1 (bounded, same range for every query)
+--   * ts_rank            ~ 0..N (unbounded, term-frequency dependent)
+-- A raw weighted sum would let the larger-magnitude signal dominate.
+-- RRF is scale-free: it fuses RANKS, not scores -- rank 1 -> 1/(60+1),
+-- rank 2 -> 1/(60+2), etc. -- so dense and sparse combine fairly.
+WITH dense AS (
+    -- Leg 1: semantic (dense) retrieval. 1 - distance = cosine similarity.
+    -- RBAC pre-filter (`allowed_roles ?|`) runs BEFORE ranking, so restricted
+    -- chunks never enter the ranking or leave PostgreSQL.
+    SELECT c.id::text AS chunk_id,
+           d.document_id, d.title, c.chunk_index, c.content,
+           1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity,
+           ROW_NUMBER() OVER (
+               ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+           ) AS rnk                                 -- dense rank (1 = best)
+    FROM document_chunks c
+    JOIN documents d ON c.document_id = d.id
+    WHERE d.allowed_roles ?| $3::text[]            -- in-DB RBAC pre-filter
+      AND d.tenant_id = $4                          -- multi-tenant isolation
+      AND c.embedding_model = 'text-embedding-3-small'
+    ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
+    LIMIT $9                                        -- cap dense candidate pool
+),
+sparse AS (
+    -- Leg 2: keyword (sparse) retrieval via PostgreSQL full-text search.
+    -- ts_rank scores term matches; we rank rows descending by that score.
+    -- Same RBAC + tenant pre-filter, applied before ranking.
+    SELECT c.id::text AS chunk_id,
+           d.document_id, d.title, c.chunk_index, c.content,
+           ts_rank(c.tsv, plainto_tsquery('english', $2)) AS text_rank,
+           ROW_NUMBER() OVER (
+               ORDER BY ts_rank(c.tsv, plainto_tsquery('english', $2)) DESC
+           ) AS rnk                                 -- sparse rank (1 = best)
+    FROM document_chunks c
+    JOIN documents d ON c.document_id = d.id
+    WHERE d.allowed_roles ?| $3::text[]            -- in-DB RBAC pre-filter
+      AND d.tenant_id = $4                          -- multi-tenant isolation
+      AND c.tsv @@ plainto_tsquery('english', $2)   -- keyword match (GIN index)
+    ORDER BY text_rank DESC
+    LIMIT $9                                        -- cap sparse candidate pool
+)
+-- Fuse the two ranked lists with a FULL OUTER JOIN on chunk_id.
+--   * chunk in both lists   -> both RRF terms added
+--   * chunk in only one list-> single RRF term (missing rank -> 0 via COALESCE)
+SELECT COALESCE(dn.chunk_id, sp.chunk_id) AS chunk_id,
+       COALESCE(dn.document_id, sp.document_id) AS document_id,
+       COALESCE(dn.title, sp.title) AS title,
+       COALESCE(dn.chunk_index, sp.chunk_index) AS chunk_index,
+       COALESCE(dn.content, sp.content) AS content,
+       COALESCE(dn.similarity, 0.0) AS similarity,
+       COALESCE(sp.text_rank, 0.0) AS text_rank,
+       dn.rnk AS dense_rank, sp.rnk AS sparse_rank,
+       -- RRF score = dense_weight/(k + dense_rank) + sparse_weight/(k + sparse_rank)
+       COALESCE($5::float8 / ($7::int + dn.rnk), 0.0)
+         + COALESCE($6::float8 / ($7::int + sp.rnk), 0.0) AS rrf_score   -- k=60
+FROM dense dn
+FULL OUTER JOIN sparse sp ON dn.chunk_id = sp.chunk_id
+ORDER BY rrf_score DESC
+LIMIT $8;                                           -- final fused top-k
+```
+
+**Why this way:**
+- **Incompatible scales.** Cosine similarity is bounded (≈0–1 for `halfvec`), while `ts_rank` is unbounded and term-frequency dependent. A weighted sum of raw scores would let the larger-magnitude signal dominate and require constant re-calibration. RRF is **scale-free**: it fuses *ranks*, not scores — rank 1 contributes `1/(60+1)`, rank 2 contributes `1/(60+2)`, etc. — so dense and sparse results combine fairly with no cross-model tuning.
+- **One round-trip.** Both legs run in a single CTE in one query; the RBAC pre-filter (`allowed_roles ?|`) and tenant filter are applied inside each leg *before* ranking, so restricted chunks never leave PostgreSQL and the app receives one fused, ranked result set per network round-trip.
+- **FULL OUTER JOIN.** A chunk in both lists gets both RRF terms; a chunk in only one list gets a single term (a missing rank contributes `0` via `COALESCE`). Default `k=60` dampens top-rank dominance and is tunable via `rrf_k`. If the `tsv` column is missing or Postgres is too old, the code falls back to dual-query Python RRF.
+
 ## Security & guardrails
 - **Identity:** OAuth 2.0 PKCE + stateless HMAC-signed sessions (zero Redis; 15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`.
 - **RBAC:** one canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards.
 - **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
 - **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
-- **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), 12-step loop cap, repeat-tool guard, `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts.
+- **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), 12-step loop cap, repeat-tool guard, `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The 12-step loop cap and repeat-tool guard apply to the incident investigator (`ReasonActLoop` in `incident_agent/loop.py`), not to the SDLC code-patch workflow — the SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
 - **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers.
 - **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls.
 ## Subsystems
