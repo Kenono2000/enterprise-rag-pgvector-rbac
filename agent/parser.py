@@ -23,15 +23,23 @@ class SDLCEvent(BaseModel):
 
 
 def parse_github_webhook(payload: dict) -> SDLCEvent:
-    """Transform GitHub webhook JSON payload to internal SDLCEvent."""
+    """Transform GitHub webhook JSON payload to internal SDLCEvent.
+
+    ``payload["repository"]`` may be either the raw ``full_name`` string
+    (as submitted via /api/v1/incidents) or a GitHub webhook dict containing
+    a ``full_name`` key.
+    """
     action = payload.get("action", "opened")
+    repository = payload["repository"]
+    if not isinstance(repository, str):
+        repository = repository["full_name"]
     return SDLCEvent(
         source="github",
         event_type=f"issue_{action}",
         issue_id=str(payload["issue"]["number"]),
         title=payload["issue"]["title"],
         description=payload["issue"]["body"] or "",
-        repository=payload["repository"]["full_name"],
+        repository=repository,
     )
 
 

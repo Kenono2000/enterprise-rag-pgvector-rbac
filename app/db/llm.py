@@ -113,22 +113,37 @@ def get_openai_client() -> AsyncOpenAI | AsyncAzureOpenAI | None:
 
 def _get_embedding_model_or_deployment() -> str:
     if is_azure_backend():
-        return os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT", "text-embedding-3-small")
-    if is_databricks_backend():
-        return os.getenv("DATABRICKS_EMBEDDING_ENDPOINT", "databricks-bge-large-en")
-    if is_gcp_backend():
-        return os.getenv("GCP_EMBEDDING_MODEL", "text-embedding-3-small")
-    return "text-embedding-3-small"
+        model = os.getenv("AZURE_OPENAI_EMBEDDING_DEPLOYMENT")
+    elif is_databricks_backend():
+        model = os.getenv("DATABRICKS_EMBEDDING_ENDPOINT")
+    elif is_gcp_backend():
+        model = os.getenv("GCP_EMBEDDING_MODEL")
+    else:
+        model = os.getenv("EMBEDDING_MODEL")
+    if not model:
+        raise RuntimeError(
+            "Embedding model not configured. Set EMBEDDING_MODEL (or backend-specific "
+            "env var) in .env (no hard-coded model defaults)."
+        )
+    return model
 
 
-def _get_chat_model_or_deployment(default_model: str = "gpt-5.4-mini") -> str:
+def _get_chat_model_or_deployment() -> str:
+    """Return the resolved chat model/deployment, always from environment variables."""
     if is_azure_backend():
-        return os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-5.4-mini")
-    if is_databricks_backend():
-        return os.getenv("DATABRICKS_CHAT_ENDPOINT", "databricks-meta-llama-3-1-8b-instruct")
-    if is_gcp_backend():
-        return os.getenv("GCP_CHAT_MODEL", "gemini-3.8-flash")
-    return default_model
+        model = os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT")
+    elif is_databricks_backend():
+        model = os.getenv("DATABRICKS_CHAT_ENDPOINT")
+    elif is_gcp_backend():
+        model = os.getenv("GCP_CHAT_MODEL")
+    else:
+        model = os.getenv("LLM_CHAT_MODEL")
+    if not model:
+        raise RuntimeError(
+            "Chat model/deployment not configured. Set LLM_CHAT_MODEL (or backend-specific "
+            "env var) in .env (no hard-coded model defaults)."
+        )
+    return model
 
 
 async def generate_embedding(text: str, dimensions: int = 1536) -> list[float]:
@@ -147,9 +162,9 @@ async def generate_embedding(text: str, dimensions: int = 1536) -> list[float]:
     return [0.01 * (i % 5) for i in range(dimensions)]
 
 
-def get_active_chat_model(default_model: str = "gpt-5.4-mini") -> str:
+def get_active_chat_model() -> str:
     """Return the resolved chat model or deployment name for the active backend."""
-    return _get_chat_model_or_deployment(default_model)
+    return _get_chat_model_or_deployment()
 
 
 def _supports_sampling_params(model: str) -> bool:
@@ -159,9 +174,11 @@ def _supports_sampling_params(model: str) -> bool:
 
 
 def _get_chat_client_and_model(
-    model: str = "gpt-5.4-mini",
+    model: str | None = None,
 ) -> tuple[AsyncOpenAI | AsyncAzureOpenAI | None, str]:
     """Resolve the async client and target model, routing Gemini/OpenAI models."""
+    if model is None:
+        model = _get_chat_model_or_deployment()
     if _is_gemini_model(model):
         gemini_key = _get_gemini_api_key()
         if gemini_key:
@@ -176,13 +193,15 @@ def _get_chat_client_and_model(
     if _is_openai_model(model) and is_gcp_backend() and openai_api_key:
         return AsyncOpenAI(api_key=openai_api_key), model
 
-    return get_openai_client(), _get_chat_model_or_deployment(model)
+    return get_openai_client(), model
 
 
 def _get_sync_chat_client_and_model(
-    model: str = "gpt-5.4-mini",
+    model: str | None = None,
 ) -> tuple[OpenAI | AzureOpenAI | None, str]:
     """Resolve the sync client and target model name for streaming responses."""
+    if model is None:
+        model = _get_chat_model_or_deployment()
     if _is_gemini_model(model):
         gemini_key = _get_gemini_api_key()
         if gemini_key:
@@ -203,14 +222,14 @@ def _get_sync_chat_client_and_model(
             api_key=azure_openai_api_key,
             api_version=azure_openai_api_version,
         )
-        return sync_client, _get_chat_model_or_deployment(model)
+        return sync_client, model
 
     if is_gcp_backend():
         sync_gcp = OpenAI(
             base_url=GEMINI_OPENAI_BASE_URL,
             api_key=_get_gemini_api_key(),
         )
-        return sync_gcp, _get_chat_model_or_deployment(model)
+        return sync_gcp, model
 
     if openai_api_key:
         return OpenAI(api_key=openai_api_key), model
@@ -220,7 +239,7 @@ def _get_sync_chat_client_and_model(
 
 async def chat_completion_with_usage(
     prompt: str,
-    model: str = "gpt-5.4-mini",
+    model: str | None = None,
     temperature: float = 0.0,
 ) -> tuple[str, dict]:
     """Execute a chat completion and return ``(text, usage_metadata)``."""
@@ -252,7 +271,7 @@ async def chat_completion_with_usage(
 
 async def chat_completion(
     prompt: str,
-    model: str = "gpt-5.4-mini",
+    model: str | None = None,
     temperature: float = 0.0
 ) -> str:
     text, _ = await chat_completion_with_usage(prompt, model=model, temperature=temperature)
@@ -261,7 +280,7 @@ async def chat_completion(
 
 async def chat_completion_stream(
     prompt: str,
-    model: str = "gpt-5.4-mini",
+    model: str | None = None,
     temperature: float = 0.0
 ):
     """Async generator yielding LLM response tokens in real-time."""
@@ -288,7 +307,9 @@ async def chat_completion_stream(
             yield word + " "
 
 
-def chat_completion_stream_sync(prompt: str, model: str = "gpt-5.4-mini", temperature: float = 0.0):
+def chat_completion_stream_sync(
+    prompt: str, model: str | None = None, temperature: float = 0.0
+):
     """Synchronous generator yielding LLM response tokens (compatible with st.write_stream)."""
     sync_client, target_model = _get_sync_chat_client_and_model(model)
     if sync_client:

@@ -48,6 +48,21 @@ def _log_sdlc_step(step: str, detail: str = "") -> None:
     logger.info(msg)
 
 
+def _required_env(key: str) -> str:
+    """Return a required environment variable, raising if it is not set.
+
+    Model names (and other configuration) must always come from .env — there
+    are no hard-coded defaults.
+    """
+    value = os.getenv(key)
+    if not value:
+        raise RuntimeError(
+            f"Required environment variable '{key}' is not set. "
+            "Add it to .env (no hard-coded model defaults)."
+        )
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Strict Data Models (extra='forbid')
 # ---------------------------------------------------------------------------
@@ -538,7 +553,8 @@ class PayloadPatchAgent:
         issue = payload.get("issue", {})
         title = issue.get("title", "")
         body = issue.get("body", "")
-        repo = payload.get("repository", {}).get("full_name", "")
+        _repository = payload.get("repository", "")
+        repo = _repository if isinstance(_repository, str) else _repository.get("full_name", "")
         if PromptInjectionSanitizer.detect(f"{title}\n{body}"):
             logger.warning(
                 "Potential indirect prompt injection (ASI01) detected in GitHub issue title/body"
@@ -568,7 +584,7 @@ class PayloadPatchAgent:
             f"Issue Title:\n{fenced_title}\n"
             f"Issue Description:\n{fenced_body}\n"
         )
-        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-5-mini")
+        coding_model = _required_env("SDLC_CODING_MODEL")
         response = (await chat_completion(prompt, model=coding_model)).strip()
         if response.startswith("```json"):
             response = response[7:]
@@ -608,7 +624,7 @@ class PayloadPatchAgent:
             f"Verification failed for issue '{issue.get('title', '')}'.\n"
             f"Failure Trace:\n{test_output[-2500:]}\n"
         )
-        coding_model = os.getenv("SDLC_CODING_MODEL", "gpt-5-mini")
+        coding_model = _required_env("SDLC_CODING_MODEL")
         response = (await chat_completion(prompt, model=coding_model)).strip()
         if response.startswith("```json"):
             response = response[7:]

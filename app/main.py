@@ -75,6 +75,42 @@ logging.basicConfig(
 )
 logger = logging.getLogger("enterprise_rag")
 
+# Uvicorn log config with ANSI color codes disabled so console output stays
+# plain text (no ESC color sequences) regardless of whether stdout is a TTY.
+LOGGING_CONFIG = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "default": {
+            "()": "uvicorn.logging.DefaultFormatter",
+            "fmt": "%(levelprefix)s %(message)s",
+            "use_colors": False,
+        },
+        "access": {
+            "()": "uvicorn.logging.AccessFormatter",
+            "fmt": '%(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s',
+            "use_colors": False,
+        },
+    },
+    "handlers": {
+        "default": {
+            "formatter": "default",
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stderr",
+        },
+        "access": {
+            "formatter": "access",
+            "class": "logging.StreamHandler",
+            "stream": "ext://sys.stdout",
+        },
+    },
+    "loggers": {
+        "uvicorn": {"handlers": ["default"], "level": "INFO", "propagate": False},
+        "uvicorn.error": {"level": "INFO"},
+        "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
+    },
+}
+
 
 # ---------------------------------------------------------------------------
 # Codebase event & error scanner — prints all detected events and errors
@@ -1895,4 +1931,10 @@ if mcp_http_app is not None:
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host=os.getenv("HOST", "127.0.0.1"), port=8000, reload=True)
+    uvicorn.run(
+        "app.main:app",
+        host=os.getenv("HOST", "127.0.0.1"),
+        port=8000,
+        reload=True,
+        log_config=LOGGING_CONFIG,
+    )
