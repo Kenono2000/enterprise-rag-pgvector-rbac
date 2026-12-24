@@ -114,10 +114,17 @@ def test_shared_memory_append_message_fences_prompt_injection():
     mock_pool = MagicMock()
     mock_pool.acquire = MagicMock(return_value=mock_conn)
 
-    with patch(
-        "app.memory.store.DatabaseManager.get_pool",
-        new_callable=AsyncMock,
-        return_value=mock_pool
+    with (
+        patch(
+            "app.memory.store.DatabaseManager.get_pool",
+            new_callable=AsyncMock,
+            return_value=mock_pool,
+        ),
+        patch(
+            "app.memory.store._embed",
+            new_callable=AsyncMock,
+            return_value=[0.0] * 1536,
+        ),
     ):
         msg_id = asyncio.run(
             SharedMemoryStore.append_message(

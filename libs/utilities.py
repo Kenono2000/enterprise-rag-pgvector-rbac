@@ -315,8 +315,11 @@ def split_chunks(
         ]
     if use_tokens:
         try:
+            tokenizer_model = (os.getenv("EMBEDDING_MODEL") or "").strip()
+            if not tokenizer_model:
+                raise ValueError("EMBEDDING_MODEL is not set in .env")
             text_splitter = RecursiveCharacterTextSplitter.from_tiktoken_encoder(
-                model_name="text-embedding-3-small",
+                model_name=tokenizer_model,
                 chunk_size=chunk_size,
                 chunk_overlap=chunk_overlap,
                 separators=separators,
@@ -474,9 +477,12 @@ def embed_chunks_with_retry(
 
 
 def get_embedding_model(api_key: str) -> OpenAIEmbeddings:
-    return OpenAIEmbeddings(
-        model="text-embedding-3-small", dimensions=1536, openai_api_key=api_key
-    )
+    model = (os.getenv("EMBEDDING_MODEL") or "").strip()
+    if not model:
+        raise ValueError(
+            "EMBEDDING_MODEL is not set in .env (no hard-coded model defaults)."
+        )
+    return OpenAIEmbeddings(model=model, dimensions=1536, openai_api_key=api_key)
 
 
 def rerank_candidates(
@@ -524,9 +530,14 @@ def rerank_candidates(
 
 
 def get_llm(
-    api_key: str, model: str = "gpt-5-mini", temperature: float = 0.0
+    api_key: str, model: str | None = None, temperature: float = 0.0
 ) -> ChatOpenAI:
-    return ChatOpenAI(model=model, temperature=temperature, openai_api_key=api_key)
+    resolved_model = (model or os.getenv("LLM_CHAT_MODEL") or "").strip()
+    if not resolved_model:
+        raise ValueError(
+            "LLM_CHAT_MODEL is not set in .env (no hard-coded model defaults)."
+        )
+    return ChatOpenAI(model=resolved_model, temperature=temperature, openai_api_key=api_key)
 
 
 def get_db_connection(database_url: str, timeout: int = 30):

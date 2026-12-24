@@ -12,6 +12,7 @@ Autonomous SDLC Agent workflow uniting three agentic paradigms:
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import hmac
 import json
@@ -22,6 +23,7 @@ import secrets
 import shlex
 import subprocess
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
@@ -61,6 +63,92 @@ def _required_env(key: str) -> str:
             "Add it to .env (no hard-coded model defaults)."
         )
     return value
+
+
+_ISSUE_STOPWORDS = {
+    "the", "and", "for", "with", "from", "that", "this", "into", "when", "then",
+    "than", "have", "has", "had", "been", "were", "was", "are", "will", "would",
+    "should", "could", "can", "may", "might", "must", "make", "made", "using",
+    "use", "used", "via", "because", "returns", "return", "returning", "after",
+    "before", "while", "about", "issue", "fix", "bug", "feature", "incident",
+    "please", "code", "file", "files", "change", "changes", "update", "currently",
+}
+
+
+def _issue_terms(*texts: str) -> List[str]:
+    """Extract lowercase search terms (words, routes, quoted paths) from issue text."""
+    joined = " ".join(t or "" for t in texts)
+    terms: List[str] = []
+
+    def _add(raw: str, strip_chars: str = "./-") -> None:
+        term = raw.strip(strip_chars).lower()
+        if len(term) < 3 or term in _ISSUE_STOPWORDS:
+            return
+        if term not in terms and len(terms) < 80:
+            terms.append(term)
+
+    # Exact route/file-like paths such as /health or app/main.py carry high signal.
+    for raw in re.findall(r"/[A-Za-z][A-Za-z0-9_./-]*", joined):
+        _add(raw, "")
+    for raw in re.findall(r"[A-Za-z_][A-Za-z0-9_./-]*", joined):
+        _add(raw)
+    return terms
+
+
+def _select_file_excerpt(
+    content: str,
+    terms: List[str],
+    max_chars: int = 6000,
+) -> Tuple[int, int, str]:
+    """Return a verbatim (start_line, end_line, excerpt) window of `content`.
+
+    Short files are returned whole. For long files the window is centered on
+    the line with the strongest match against `terms` so the LLM sees the code
+    relevant to the issue instead of only the top of the file (imports).
+    Line numbers are 1-based and inclusive.
+    """
+    lines = content.splitlines()
+    total_lines = len(lines)
+    if total_lines == 0:
+        return 1, 0, ""
+    if len(content) <= max_chars:
+        return 1, total_lines, content
+
+    def _score(idx: int) -> int:
+        lower = lines[idx].lower()
+        score = 0
+        for t in terms:
+            if t in lower:
+                score += 4 if ("/" in t or "." in t or "_" in t) else 1
+        # Newly defined/probed functions and decorators are likely edit targets.
+        stripped = lower.lstrip()
+        if stripped.startswith(("@app.", "def ", "async def ", "class ")):
+            score += 2
+        return score
+
+    scored = [(idx, _score(idx)) for idx in range(total_lines)]
+    best_idx = max(range(total_lines), key=lambda idx: (scored[idx][1], -idx))
+    if scored[best_idx][1] == 0:
+        best_idx = 0
+
+    # Build a window around the best line within the character budget.
+    start = best_idx
+    end = best_idx + 1
+    used = len(lines[best_idx]) + 1
+    # Expand alternately upwards/downwards to keep context balanced.
+    while True:
+        grew = False
+        if start > 0 and used + len(lines[start - 1]) + 1 <= max_chars:
+            start -= 1
+            used += len(lines[start]) + 1
+            grew = True
+        if end < total_lines and used + len(lines[end]) + 1 <= max_chars:
+            used += len(lines[end]) + 1
+            end += 1
+            grew = True
+        if not grew:
+            break
+    return start + 1, end, "\n".join(lines[start:end])
 
 
 # ---------------------------------------------------------------------------
@@ -477,29 +565,41 @@ class CrossModelJudgeSubagent:
 
         for patch in patches:
             effective_content = patch.replace if patch.search is not None else patch.content
-            if patch.search is not None:
+            is_fragment = patch.search is not None
+            if is_fragment:
                 if not patch.search.strip():
                     findings.append(f"blocking: [{patch.file_path}] Empty search block detected.")
+                    penalty += 0.5
+                elif (patch.replace or "") == patch.search:
+                    findings.append(
+                        f"blocking: [{patch.file_path}] No-op patch: replace is identical "
+                        "to search."
+                    )
                     penalty += 0.5
             elif not effective_content or not effective_content.strip():
                 findings.append(f"blocking: [{patch.file_path}] Empty patch content detected.")
                 penalty += 0.5
 
+            # Audit only the proposed diff content, never the whole pre-existing file:
+            # scanning the full file would flag unrelated legacy code (e.g. config defaults
+            # or re.compile calls) even when the patch snippet did not apply.
             gate_content = effective_content or ""
-            if patch.search is not None and Path(patch.file_path).exists():
-                disk_content = Path(patch.file_path).read_text(encoding="utf-8")
-                if patch.search in disk_content:
-                    gate_content = disk_content.replace(patch.search, patch.replace or "", 1)
-                else:
-                    gate_content = disk_content
-
+            if is_fragment:
+                # A search/replace replacement is often an indented partial block, not a
+                # standalone Python module. Parse a dedented copy and ignore fragment-level
+                # syntax errors; the applied file is syntax-checked after patching.
+                gate_content = textwrap.dedent(gate_content)
             gate = await PolicyEngine.evaluate_patch(
                 patch.file_path, gate_content, [], requirements or "diff-audit"
             )
-            if not gate.passed:
-                for violation in gate.violations:
-                    findings.append(f"blocking: [{patch.file_path}] {violation}")
-                    penalty += 0.5
+            gate_violations = [
+                v for v in gate.violations
+                if not (is_fragment and v.startswith("Syntax error in"))
+            ]
+            for violation in gate_violations:
+                findings.append(f"blocking: [{patch.file_path}] {violation}")
+                penalty += 0.5
+            gate_passed = not gate_violations
 
             for idx, line in enumerate((effective_content or "").splitlines(), start=1):
                 if any(tok in line for tok in ("eval(", "exec(", "__import__(")):
@@ -512,7 +612,7 @@ class CrossModelJudgeSubagent:
                         if ref not in line_references:
                             line_references.append(ref)
 
-            if not line_references and gate.passed:
+            if not line_references and gate_passed:
                 total_lines = max(1, len((effective_content or "").splitlines()))
                 line_references.append(f"{patch.file_path}:L1-L{total_lines}")
 
@@ -535,12 +635,119 @@ class PayloadPatchAgent:
 
     STATIC_SYSTEM_PREFIX = (
         "You are an autonomous SDLC software engineer.\n"
-        "Respond ONLY with a valid JSON list of file patch objects.\n"
+        "Respond ONLY with a valid JSON list of file patch objects (no prose, no markdown).\n"
+        "file_path MUST be a repository-relative path that exists in the REPOSITORY FILES "
+        "listing below (never invent directories such as app/core/).\n"
         "For existing files, ALWAYS use targeted search/replace so untouched code is preserved:\n"
         '[{"file_path": "example.py", "search": "exact old snippet", "replace": "new snippet"}]\n'
+        "The search string MUST be copied verbatim from the provided file excerpts, must occur "
+        "exactly once, and must differ from replace. Never emit placeholders, truncation markers, "
+        "or no-op patches.\n"
         "Only use \"content\" for brand-new files:\n"
         '[{"file_path": "new_file.py", "content": "print(\'hello\')"}]'
     )
+
+    _LISTING_SKIP_DIRS = {
+        ".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
+        ".mypy_cache", ".ruff_cache", ".pytest_tmp", "dist", "build", ".next",
+    }
+    _LISTING_EXTENSIONS = {
+        ".py", ".sql", ".md", ".toml", ".yaml", ".yml", ".json", ".js", ".ts",
+        ".tsx", ".ps1", ".txt",
+    }
+
+    def __init__(self, root: Optional[Path] = None):
+        self.root = Path(
+            root or os.getenv("SDLC_SANDBOX_ROOT") or Path.cwd()
+        ).resolve()
+
+    def _repository_file_listing(self, max_files: int = 200) -> str:
+        """Return a bounded listing of real repository paths to ground patch proposals."""
+        found: List[str] = []
+        total = 0
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(d for d in dirnames if d not in self._LISTING_SKIP_DIRS)
+            for name in sorted(filenames):
+                path = Path(dirpath) / name
+                if path.suffix.lower() not in self._LISTING_EXTENSIONS:
+                    continue
+                total += 1
+                if len(found) < max_files:
+                    found.append(path.relative_to(self.root).as_posix())
+        if not found:
+            return "(repository file listing unavailable)"
+        listing = "\n".join(found)
+        if total > len(found):
+            listing += f"\n... ({total - len(found)} more files not shown)"
+        return listing
+
+    def _build_relevant_file_context(
+        self,
+        issue_text: str,
+        max_files: int = 3,
+        max_chars_per_file: int = 6000,
+    ) -> str:
+        """Return bounded verbatim excerpts of the files most relevant to the issue.
+
+        Score files by issue-term hits (path matches weighted higher), then
+        extract a verbatim line window around the best match so the LLM can
+        quote an exact search block instead of guessing code it cannot see.
+        """
+        terms = _issue_terms(issue_text)
+        if not terms:
+            return ""
+        candidates: List[Tuple[int, str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(self.root):
+            dirnames[:] = sorted(d for d in dirnames if d not in self._LISTING_SKIP_DIRS)
+            for name in sorted(filenames):
+                path = Path(dirpath) / name
+                if path.suffix.lower() not in self._LISTING_EXTENSIONS:
+                    continue
+                try:
+                    content = path.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+                rel = path.relative_to(self.root).as_posix()
+                rel_lower = rel.lower()
+                content_lower = content.lower()
+                score = 0
+                for term in terms:
+                    if term in rel_lower:
+                        score += 6
+                    hits = content_lower.count(term)
+                    if hits:
+                        # Routes/paths and exact identifiers are stronger evidence.
+                        weight = 3 if ("/" in term or "." in term) else 1
+                        score += min(hits, 3) * weight
+                if score <= 0:
+                    continue
+                suffix = path.suffix.lower()
+                if rel_lower.startswith("tests/") or name.lower().startswith("test_"):
+                    score = int(score * 0.4)
+                elif suffix in {".py", ".ts", ".tsx", ".js", ".jsx"}:
+                    if rel_lower.startswith(("app/", "agent/", "quality_gate/", "libs/")):
+                        score = int(score * 1.5)
+                else:
+                    score = int(score * 0.5)
+                if score > 0:
+                    candidates.append((score, rel, content))
+        candidates.sort(key=lambda item: (-item[0], item[1]))
+        chunks: List[str] = []
+        total_lines_cache: Dict[str, int] = {}
+        for _score, rel, content in candidates[:max_files]:
+            start, end, excerpt = _select_file_excerpt(
+                content, terms, max_chars=max_chars_per_file
+            )
+            total_lines_cache[rel] = len(content.splitlines())
+            if start == 1 and end == total_lines_cache[rel]:
+                header = f"--- {rel} (complete file; search blocks MUST match exactly) ---"
+            else:
+                header = (
+                    f"--- {rel} (lines {start}-{end} of "
+                    f"{total_lines_cache[rel]}; search blocks MUST match exactly) ---"
+                )
+            chunks.append(f"{header}\n{excerpt}")
+        return "\n\n".join(chunks)
 
     async def propose(
         self,
@@ -577,10 +784,18 @@ class PayloadPatchAgent:
             else ""
         )
 
+        file_context = self._build_relevant_file_context(f"{title}\n{body}")
+        context_block = (
+            f"RELEVANT FILE EXCERPTS (copy search blocks verbatim from here):\n{file_context}\n\n"
+            if file_context
+            else ""
+        )
         prompt = (
             f"{self.STATIC_SYSTEM_PREFIX}\n\n"
             f"{role_header}{skills_block}\n\n"
             f"Repository: {repo}\n"
+            f"REPOSITORY FILES (existing paths):\n{self._repository_file_listing()}\n\n"
+            f"{context_block}"
             f"Issue Title:\n{fenced_title}\n"
             f"Issue Description:\n{fenced_body}\n"
         )
@@ -618,11 +833,26 @@ class PayloadPatchAgent:
             if recalled_skills
             else ""
         )
+        context_block = ""
+        if "FILE CONTENTS:" not in test_output:
+            issue_text = (
+                f"{issue.get('title', '')}\n{issue.get('body', '')}\n{test_output}"
+            )
+            file_context = self._build_relevant_file_context(issue_text)
+            if file_context:
+                context_block = (
+                    "RELEVANT FILE EXCERPTS (copy search blocks verbatim from here):\n"
+                    f"{file_context}\n\n"
+                )
+        # `test_output` is already compacted and bounded by the workflow; do not
+        # slice its tail again or the pre-patch file context gets cut off.
         prompt = (
             f"{self.STATIC_SYSTEM_PREFIX}\n\n"
             f"{role_header}{skills_block}\n\n"
+            f"REPOSITORY FILES (existing paths):\n{self._repository_file_listing()}\n\n"
+            f"{context_block}"
             f"Verification failed for issue '{issue.get('title', '')}'.\n"
-            f"Failure Trace:\n{test_output[-2500:]}\n"
+            f"Failure Trace:\n{test_output}\n"
         )
         coding_model = _required_env("SDLC_CODING_MODEL")
         response = (await chat_completion(prompt, model=coding_model)).strip()
@@ -634,7 +864,8 @@ class PayloadPatchAgent:
         try:
             raw = json.loads(response.strip())
             return [PatchProposal(**p) for p in raw]
-        except Exception:
+        except Exception as exc:
+            logger.warning("LLM repair patch generation failed (%s)", exc)
             return []
 
 
@@ -940,7 +1171,22 @@ class HermesSkillSynthesizer:
             if triage_summary
             else "All tests passed."
         )
-        sample_patch = patches[0].content.strip() if patches else "# No patch content"
+        if patches:
+            first = patches[0]
+            if first.search is not None:
+                sample_patch = (
+                    f"# search:\n{first.search.rstrip(chr(10))}\n"
+                    f"# replace:\n{(first.replace or '').rstrip(chr(10))}"
+                )
+            else:
+                sample_patch = first.content.strip() or "# No patch content"
+        else:
+            sample_patch = "# No patch content"
+        if len(sample_patch) > 2000:
+            sample_patch = sample_patch[:2000] + "\n... (truncated)"
+        verdict_label = (
+            "PASS" if (judge_verdict or {}).get("passed", True) else "FAIL"
+        )
 
         markdown_content = (
             f"---\n"
@@ -952,7 +1198,8 @@ class HermesSkillSynthesizer:
             f"## Trigger & Context\n"
             f"* **Repository**: `{event.repository}` (Issue `#{event.issue_id}`)\n"
             f"* **Modified Targets**: {files_touched}\n"
-            f"* **Judge Verdict**: `PASS` (score `{score}`) · **Test Triage**: {triage_msg}\n"
+            f"* **Judge Verdict**: `{verdict_label}` (score `{score}`) · "
+            f"**Test Triage**: {triage_msg}\n"
             f"## Verified Remediation Pattern\n"
             f"```python\n"
             f"{sample_patch}\n"
@@ -1037,6 +1284,7 @@ class AgentState(TypedDict):
     branch: str
     patches: List[PatchProposal]
     file_snapshots: Dict[str, Optional[str]]
+    applied_files: List[str]
     rolled_back: bool
     recalled_skills: List[str]
     approval_card: Optional[Dict[str, Any]]
@@ -1376,7 +1624,7 @@ class LangGraphSDLCWorkflow:
             max_tokens_per_request=int(os.getenv("SDLC_MAX_TOKENS_PER_REQUEST", "8000")),
             max_tokens_per_issue=int(os.getenv("SDLC_MAX_TOKENS_PER_ISSUE", "50000")),
         )
-        self.agent = PayloadPatchAgent()
+        self.agent = PayloadPatchAgent(root=self.root)
         self.triager = TestTriagerSubagent()
         self.judge = CrossModelJudgeSubagent()
         self.crew = SDLCCrewOrchestrator()
@@ -1413,14 +1661,14 @@ class LangGraphSDLCWorkflow:
                 self.check_parallel_results,
                 {
                     "passed": "synthesize_hermes_skill",
-                    "repair": "synthesize_hermes_skill",
-                    "failed": "synthesize_hermes_skill",
-                    "rollback": "synthesize_hermes_skill",
-                    "max_attempts_reached": "synthesize_hermes_skill",
+                    "repair": "repair_patches",
+                    "failed": "repair_patches",
+                    "rollback": "rollback_patches",
+                    "max_attempts_reached": "rollback_patches",
                 },
             )
             workflow.add_edge("repair_patches", "apply_patches")
-            workflow.add_edge("rollback_patches", END)
+            workflow.add_edge("rollback_patches", "finalize")
             workflow.add_edge("synthesize_hermes_skill", "finalize")
             workflow.add_edge("finalize", END)
             return workflow.compile(checkpointer=self.checkpointer)
@@ -1433,7 +1681,7 @@ class LangGraphSDLCWorkflow:
             {
                 "passed": "run_tests",
                 "repair": "repair_patches",
-                "rollback": "synthesize_hermes_skill",
+                "rollback": "rollback_patches",
             },
         )
         workflow.add_conditional_edges(
@@ -1441,12 +1689,12 @@ class LangGraphSDLCWorkflow:
             self.check_test_results,
             {
                 "passed": "synthesize_hermes_skill",
-                "failed": "synthesize_hermes_skill",
-                "max_attempts_reached": "synthesize_hermes_skill",
+                "failed": "repair_patches",
+                "max_attempts_reached": "rollback_patches",
             },
         )
         workflow.add_edge("repair_patches", "apply_patches")
-        workflow.add_edge("rollback_patches", END)
+        workflow.add_edge("rollback_patches", "finalize")
         workflow.add_edge("synthesize_hermes_skill", "finalize")
         workflow.add_edge("finalize", END)
 
@@ -1493,6 +1741,7 @@ class LangGraphSDLCWorkflow:
             "event": event,
             "branch": branch,
             "file_snapshots": {},
+            "applied_files": [],
             "rolled_back": False,
             "recalled_skills": recalled,
             "approval_card": None,
@@ -1558,17 +1807,33 @@ class LangGraphSDLCWorkflow:
         return {"patches": patches, "patch_history_hashes": history, "crew_trace": trace}
 
     async def apply_patches(self, state: AgentState) -> Dict[str, Any]:
+        patches = state.get("patches") or []
         _log_sdlc_step(
             "3. apply_patches",
-            f"Applying {len(state.get('proposed_patches', []))} patch(es)"
+            f"Applying {len(patches)} patch(es)"
         )
         priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
         snapshots = dict(state.get("file_snapshots") or {})
-        with tracer.trace_span("sdlc.apply_patches", {"patch_count": len(state["patches"])}):
-            self._apply_patches_logic(state["patches"], snapshots)
-        return {"file_snapshots": snapshots}
+        # On repair retries, restore the clean pre-patch tree so the LLM's repaired
+        # search/replace snippets match the original files.
+        if state.get("attempt", 0) > 0 and snapshots:
+            self._rollback_patches_logic(snapshots)
+        applied_files: List[str] = []
+        with tracer.trace_span("sdlc.apply_patches", {"patch_count": len(patches)}):
+            apply_violations = self._apply_patches_logic(patches, snapshots, applied_files)
+        if apply_violations:
+            logger.warning(
+                "Patch application issues (attempt=%d): %s",
+                state.get("attempt", 0),
+                "; ".join(apply_violations),
+            )
+        return {
+            "file_snapshots": snapshots,
+            "applied_files": applied_files,
+            "violations": apply_violations,
+        }
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("4. audit_patches", "Running Cross-Model Judge on applied patches")
@@ -1583,17 +1848,30 @@ class LangGraphSDLCWorkflow:
                 seen_violations.add(msg)
                 violations.append(msg)
 
+        for prior_violation in state.get("violations") or []:
+            _add_violation(prior_violation)
+
         with tracer.trace_span("sdlc.audit_patches", {"attempt": state.get("attempt", 0)}):
             patch_files: Dict[str, str] = {}
             for patch in state["patches"]:
-                patch_files[patch.file_path] = patch.content
+                is_fragment = patch.search is not None
+                effective_content = patch.replace if is_fragment else patch.content
+                if not is_fragment:
+                    patch_files[patch.file_path] = patch.content
+                gate_text = (
+                    textwrap.dedent(effective_content or "")
+                    if is_fragment
+                    else (effective_content or "")
+                )
                 result = await PolicyEngine.evaluate_patch(
                     patch.file_path,
-                    patch.content,
+                    gate_text,
                     [],
                     "pending"
                 )
                 for v in result.violations:
+                    if is_fragment and v.startswith("Syntax error in"):
+                        continue
                     _add_violation(f"[{patch.file_path}] {v}")
             try:
                 from agent.quality_control import RuffStandardsGate
@@ -1615,10 +1893,13 @@ class LangGraphSDLCWorkflow:
                     _add_violation(finding)
 
         trace = list(state.get("crew_trace") or [])
+        audit_summary = f"Judge verdict={verdict.verdict} (score={verdict.score})"
+        if violations:
+            audit_summary += f"; {len(violations)} gate violation(s): {violations[0][:160]}"
         task_out = self.crew.record_task(
             self.crew.AUDITOR,
             "audit_patches",
-            f"Judge verdict={verdict.verdict} (score={verdict.score})",
+            audit_summary,
             status="completed" if not violations and verdict.passed else "failed",
         )
         trace.append(task_out.model_dump())
@@ -1646,13 +1927,23 @@ class LangGraphSDLCWorkflow:
         import asyncio
         static_violations: List[str] = []
         for patch in state["patches"]:
+            is_fragment = patch.search is not None
+            effective_content = patch.replace if is_fragment else patch.content
+            gate_text = (
+                textwrap.dedent(effective_content or "")
+                if is_fragment
+                else (effective_content or "")
+            )
             result = await PolicyEngine.evaluate_patch(
                 patch.file_path,
-                patch.content,
+                gate_text,
                 [],
                 "pending"
             )
-            static_violations.extend(result.violations)
+            static_violations.extend(
+                v for v in result.violations
+                if not (is_fragment and v.startswith("Syntax error in"))
+            )
         if static_violations:
             return await self.audit_patches(state)
 
@@ -1768,6 +2059,52 @@ class LangGraphSDLCWorkflow:
         )
         return "failed"
 
+    def _build_repair_file_context(
+        self,
+        state: AgentState,
+        max_files: int = 4,
+        max_chars_per_file: int = 6000,
+    ) -> str:
+        """Include pre-patch file excerpts so the repair LLM can emit exact search blocks."""
+        seen: List[str] = []
+        chunks: List[str] = []
+        snapshots = state.get("file_snapshots") or {}
+        event = state.get("event")
+        terms = _issue_terms(
+            getattr(event, "title", "") or "",
+            getattr(event, "description", "") or "",
+            " ".join(state.get("violations") or []),
+            *(p.search or "" for p in (state.get("patches") or [])),
+        )
+        for patch in state.get("patches") or []:
+            rel = patch.file_path
+            if rel in seen:
+                continue
+            if len(seen) >= max_files:
+                break
+            seen.append(rel)
+            content: Optional[str] = snapshots.get(rel)
+            if content is None:
+                target = (self.root / Path(rel)).resolve()
+                try:
+                    content = target.read_text(encoding="utf-8") if target.exists() else None
+                except OSError:
+                    content = None
+            if content is None:
+                chunks.append(
+                    f"--- {rel} (file does not exist; create it with 'content') ---"
+                )
+            else:
+                start, end, excerpt = _select_file_excerpt(
+                    content, terms, max_chars=max_chars_per_file
+                )
+                total_lines = len(content.splitlines())
+                chunks.append(
+                    f"--- {rel} (original pre-patch lines {start}-{end} of {total_lines}; "
+                    f"search MUST match exactly) ---\n{excerpt}"
+                )
+        return "\n\n".join(chunks)
+
     async def repair_patches(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step(
             "6. repair_patches",
@@ -1778,7 +2115,14 @@ class LangGraphSDLCWorkflow:
         raw_out = state["test_result"]["output"] if state.get("test_result") else ""
         if state.get("violations"):
             raw_out = "AUDIT VIOLATIONS:\n" + "\n".join(state["violations"]) + "\n" + raw_out
-        compacted = compact_agent_context(raw_out, state.get("triage_summary"), max_chars=2500)
+        file_context = self._build_repair_file_context(state)
+        if file_context:
+            raw_out = f"{raw_out}\n\nFILE CONTENTS:\n{file_context}"
+        compacted = compact_agent_context(
+            raw_out,
+            state.get("triage_summary"),
+            max_chars=2500 + len(file_context),
+        )
 
         est_tokens = TokenCircuitBreaker.estimate_tokens(compacted)
         allowed, _rem, err_reason = self.token_breaker.check_and_consume(caller_key, est_tokens)
@@ -1911,34 +2255,58 @@ class LangGraphSDLCWorkflow:
         canonical = json.dumps(canonical_items, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
+    _CLEANUP_SKIP_DIRS = {
+        ".git", ".venv", "venv", "env", "node_modules", "site-packages",
+        ".mypy_cache", ".ruff_cache", ".pytest_tmp",
+    }
+
     def _cleanup_test_artifacts(self) -> None:
         """Delete pytest-generated artifact directories and caches from the sandbox root.
 
         Removes pytest-of-*/, .pytest_cache/, __pycache__/ and *.pyc files so
         test execution artifacts are never accidentally staged or committed.
-        Safe: only removes paths under self.root, never outside it.
+        Skips virtualenvs, .git, node_modules, and site-packages so dependency
+        caches are left untouched. Safe: only removes paths under self.root,
+        never outside it.
         """
         import shutil
 
-        patterns = ["pytest-of-*", ".pytest_cache", "__pycache__"]
         removed: List[str] = []
-        for pattern in patterns:
-            for path in self.root.glob(pattern):
-                if path.is_dir():
-                    shutil.rmtree(path, ignore_errors=True)
-                    removed.append(str(path.relative_to(self.root)))
-                else:
-                    path.unlink(missing_ok=True)
-                    removed.append(str(path.relative_to(self.root)))
-        # Remove stray .pyc files left behind
-        for pyc in self.root.rglob("*.pyc"):
-            try:
-                pyc.unlink(missing_ok=True)
-                removed.append(str(pyc.relative_to(self.root)))
-            except OSError:
-                pass
+        # Root-level pytest temp dirs (pytest-of-<user>/)
+        for path in self.root.glob("pytest-of-*"):
+            rel = str(path.relative_to(self.root))
+            if path.is_dir():
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+            removed.append(rel)
+        # Walk the project tree, pruning excluded directories so we never
+        # descend into virtualenvs or dependency folders.
+        for dirpath, dirnames, filenames in os.walk(self.root, topdown=True):
+            current = Path(dirpath)
+            for dirname in list(dirnames):
+                if dirname in self._CLEANUP_SKIP_DIRS:
+                    dirnames.remove(dirname)
+                    continue
+                if dirname in ("__pycache__", ".pytest_cache"):
+                    target = current / dirname
+                    shutil.rmtree(target, ignore_errors=True)
+                    removed.append(str(target.relative_to(self.root)))
+                    dirnames.remove(dirname)
+            for filename in filenames:
+                if filename.endswith((".pyc", ".pyo")):
+                    target = current / filename
+                    try:
+                        target.unlink(missing_ok=True)
+                        removed.append(str(target.relative_to(self.root)))
+                    except OSError:
+                        pass
         if removed:
-            logger.info("Cleaned up test artifacts: %s", "; ".join(removed))
+            sample = "; ".join(removed[:10])
+            suffix = "" if len(removed) <= 10 else f"; ... (+{len(removed) - 10} more)"
+            logger.info(
+                "Cleaned up %d test artifacts: %s%s", len(removed), sample, suffix
+            )
 
     async def finalize(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("8. finalize", f"tests_passed={state.get('tests_passed', False)}")
@@ -1949,6 +2317,7 @@ class LangGraphSDLCWorkflow:
         branch = state["branch"]
         patches = state["patches"]
         affected = [p.file_path for p in patches]
+        applied_files = list(state.get("applied_files") or [])
         patch_sha256 = self._compute_patches_sha256(patches)
         risk_tier, high_risk_files = PolicyEngine.classify_autonomy_risk(affected)
         requires_hitl = risk_tier == "high_risk" and self.require_hitl_for_high_risk
@@ -1976,28 +2345,41 @@ class LangGraphSDLCWorkflow:
             review_notes.append("Test failures: " + test_summary)
         review_text = " | ".join(review_notes) if review_notes else ""
 
+        rolled_back = bool(state.get("rolled_back"))
+        if rolled_back:
+            card_status = "rejected"
+            card_reason = (
+                "Patch rolled back; no changes committed"
+                + (f": {review_text}" if review_text else ".")
+            )
+        elif requires_hitl:
+            card_status = "pending_human_approval"
+            card_reason = (
+                f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human "
+                "approval."
+            )
+        elif review_text:
+            card_status = "auto_approved"
+            card_reason = (
+                "Quality gate violations found; commit and PR created for review: "
+                f"{review_text}"
+            )
+        else:
+            card_status = "auto_approved"
+            card_reason = "All security gates, Judge rubric, and pytest checks passed."
+
         card = ApprovalCard(
             risk_tier="high_risk" if risk_tier == "high_risk" else "low_risk",
-            status="pending_human_approval" if requires_hitl else "auto_approved",
+            status=card_status,
             affected_files=affected,
             high_risk_files=high_risk_files,
             patch_sha256=patch_sha256,
             reason=PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-                PromptInjectionSanitizer.strip_invisible_chars(
-                    f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human "
-                    "approval."
-                    if requires_hitl
-                    else (
-                        "Quality gate violations found; commit and PR created for review: "
-                        f"{review_text}"
-                        if review_text
-                        else "All security gates, Judge rubric, and pytest checks passed."
-                    )
-                )
+                PromptInjectionSanitizer.strip_invisible_chars(card_reason)
             ),
         )
 
-        if requires_hitl:
+        if requires_hitl and not rolled_back:
             # Native LangGraph Human-in-the-Loop (HITL) interrupt primitive:
             # Pauses execution and surfaces review payload to PostgreSQL checkpoint
             review_payload = {
@@ -2036,8 +2418,27 @@ class LangGraphSDLCWorkflow:
         # never get swept into a commit.
         self._cleanup_test_artifacts()
 
+        if rolled_back:
+            return {
+                "status": "rolled_back",
+                "approval_card": card.model_dump(),
+                "pushed": False,
+                "pr_url": None,
+                "git_error": "Patch rolled back; no changes committed.",
+            }
+
         try:
-            self._git("add", "--", *(p.file_path for p in patches))
+            # Only stage files whose patch actually applied; never sweep unrelated
+            # pre-existing working-tree edits into the automated commit.
+            if not applied_files:
+                return {
+                    "status": "no_changes",
+                    "approval_card": card.model_dump(),
+                    "pushed": False,
+                    "pr_url": None,
+                    "git_error": "No file changes were applied by the patches (nothing to commit).",
+                }
+            self._git("add", "--", *applied_files)
             diff_check = subprocess.run(
                 ["git", "diff", "--cached", "--quiet"],  # noqa: S603, S607
                 cwd=self.root,
@@ -2047,7 +2448,7 @@ class LangGraphSDLCWorkflow:
             )
             if diff_check.returncode == 0:
                 return {
-                    "status": "completed",
+                    "status": "no_changes",
                     "approval_card": card.model_dump(),
                     "pushed": False,
                     "pr_url": None,
@@ -2125,7 +2526,10 @@ class LangGraphSDLCWorkflow:
         self,
         patches: List[PatchProposal],
         snapshots: Optional[Dict[str, Optional[str]]] = None,
-    ) -> None:
+        applied_files: Optional[List[str]] = None,
+    ) -> List[str]:
+        """Apply patches and return a list of non-fatal application violations."""
+        violations: List[str] = []
         for patch in patches:
             rel = Path(patch.file_path)
             if rel.is_absolute() or ".." in rel.parts or (rel.parts and rel.parts[0] == ".git"):
@@ -2135,26 +2539,88 @@ class LangGraphSDLCWorkflow:
                 snapshots[patch.file_path] = (
                     target.read_text(encoding="utf-8") if target.exists() else None
                 )
-            target.parent.mkdir(parents=True, exist_ok=True)
             if patch.search is not None:
                 if not target.exists():
-                    raise ValueError(
-                        f"Cannot apply search/replace to missing file: {patch.file_path}"
+                    msg = (
+                        f"[{patch.file_path}] Cannot apply search/replace: file does not exist. "
+                        "Use a path from the repository file listing or create the file with content."
                     )
+                    logger.warning(msg)
+                    violations.append(msg)
+                    continue
                 existing = target.read_text(encoding="utf-8").replace("\r\n", "\n")
                 search_norm = patch.search.replace("\r\n", "\n")
                 replace_norm = (patch.replace or "").replace("\r\n", "\n")
+                if not search_norm.strip():
+                    msg = f"[{patch.file_path}] Empty search block; patch not applied."
+                    logger.warning(msg)
+                    violations.append(msg)
+                    continue
+                if search_norm == replace_norm:
+                    msg = (
+                        f"[{patch.file_path}] No-op patch: replace is identical to search; "
+                        "patch not applied."
+                    )
+                    logger.warning(msg)
+                    violations.append(msg)
+                    continue
                 if search_norm in existing:
                     updated = existing.replace(search_norm, replace_norm, 1)
+                    if target.suffix.lower() == ".py":
+                        try:
+                            ast.parse(updated, filename=patch.file_path)
+                        except SyntaxError as exc:
+                            msg = (
+                                f"[{patch.file_path}] SyntaxError after applying patch "
+                                f"(line {exc.lineno}): {exc.msg}; patch not applied."
+                            )
+                            logger.warning(msg)
+                            violations.append(msg)
+                            continue
                     target.write_text(updated, encoding="utf-8")
+                    if applied_files is not None and patch.file_path not in applied_files:
+                        applied_files.append(patch.file_path)
                 else:
+                    msg = (
+                        f"[{patch.file_path}] Search block not found in file; patch not applied."
+                    )
                     logger.warning("Search block not found in %s; skipping patch", patch.file_path)
+                    violations.append(msg)
             elif self._is_unified_diff(patch.content):
+                target.parent.mkdir(parents=True, exist_ok=True)
                 existing = target.read_text(encoding="utf-8") if target.exists() else ""
                 updated = self._apply_unified_diff(existing, patch.content)
+                if target.suffix.lower() == ".py":
+                    try:
+                        ast.parse(updated, filename=patch.file_path)
+                    except SyntaxError as exc:
+                        msg = (
+                            f"[{patch.file_path}] SyntaxError after applying diff "
+                            f"(line {exc.lineno}): {exc.msg}; patch not applied."
+                        )
+                        logger.warning(msg)
+                        violations.append(msg)
+                        continue
                 target.write_text(updated, encoding="utf-8")
+                if applied_files is not None and patch.file_path not in applied_files:
+                    applied_files.append(patch.file_path)
             else:
+                if target.suffix.lower() == ".py":
+                    try:
+                        ast.parse(patch.content or "", filename=patch.file_path)
+                    except SyntaxError as exc:
+                        msg = (
+                            f"[{patch.file_path}] SyntaxError in proposed content "
+                            f"(line {exc.lineno}): {exc.msg}; patch not applied."
+                        )
+                        logger.warning(msg)
+                        violations.append(msg)
+                        continue
+                target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(patch.content, encoding="utf-8")
+                if applied_files is not None and patch.file_path not in applied_files:
+                    applied_files.append(patch.file_path)
+        return violations
 
     @staticmethod
     def _is_unified_diff(text: str) -> bool:
@@ -2313,6 +2779,7 @@ class LangGraphSDLCWorkflow:
             "branch": "",
             "patches": [],
             "file_snapshots": {},
+            "applied_files": [],
             "rolled_back": False,
             "recalled_skills": [],
             "approval_card": None,
@@ -2352,11 +2819,18 @@ class LangGraphSDLCWorkflow:
             status_str = "pending_approval"
         else:
             approval = final_state.get("approval_card")
-            status_str = (
-                "pending_approval"
-                if approval and approval.get("status") == "pending_human_approval"
-                else "completed"
-            )
+            if final_state.get("rolled_back"):
+                status_str = "rolled_back"
+            elif final_state.get("stagnation_tripped"):
+                status_str = "failed"
+            elif approval and approval.get("status") == "pending_human_approval":
+                status_str = "pending_approval"
+            elif approval and approval.get("status") == "rejected":
+                status_str = "rejected"
+            elif not final_state.get("applied_files"):
+                status_str = "no_changes"
+            else:
+                status_str = "completed"
 
         checkpoint_id = f"ckpt-{event.issue_id}-{final_state.get('attempt', 0)}"
         if hasattr(self.checkpointer, "save_checkpoint"):

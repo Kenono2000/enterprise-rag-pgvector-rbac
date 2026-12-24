@@ -195,7 +195,9 @@ def ingest_data(
         return
 
     from agent.quality_control import IngestionSecurityScanner
+    from app.db.llm import get_active_embedding_model
 
+    embedding_model_name = get_active_embedding_model()
     roles = default_roles or ["engineer"]
     roles_json = json.dumps(roles)
 
@@ -291,7 +293,7 @@ def ingest_data(
                             text,
                             len(text.split()),
                             str(quantize_to_halfvec(emb)),
-                            "text-embedding-3-small",
+                            embedding_model_name,
                         )
                         for idx, (_, text, emb, chunk) in enumerate(items)
                     ]

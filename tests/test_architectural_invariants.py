@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import functools
 import pathlib
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -571,6 +572,15 @@ def _iter_python_sources():
             yield path
 
 
+@functools.lru_cache(maxsize=1)
+def _parsed_production_asts() -> tuple[tuple[pathlib.Path, ast.AST], ...]:
+    """Read and parse each production Python module once per test session."""
+    return tuple(
+        (path, ast.parse(path.read_text(encoding="utf-8")))
+        for path in _iter_python_sources()
+    )
+
+
 def test_no_dynamic_execution_call_sites_in_production_source():
     """No eval()/exec()/__import__() or builtin compile() calls in production code.
 
@@ -587,8 +597,7 @@ def test_no_dynamic_execution_call_sites_in_production_source():
 
     # RAG-specific attribute-call extensions.
     extra_violations = []
-    for path in _iter_python_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path, tree in _parsed_production_asts():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
@@ -604,17 +613,16 @@ def test_no_forbidden_attribute_calls_in_production_source():
     Covered by quality-gate's BANNED_ATTR_CALLS plus RAG extensions above.
     Kept as a regression alias for CI clarity.
     """
+    forbidden = (
+        {("os", "system"), ("pickle", "loads")}
+        | RAG_FORBIDDEN_ATTRIBUTE_CALLS
+    )
     violations = []
-    for path in _iter_python_sources():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path, tree in _parsed_production_asts():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if isinstance(node.func.value, ast.Name):
                     pair = (node.func.value.id, node.func.attr)
-                    forbidden = (
-                        {("os", "system"), ("pickle", "loads")}
-                        | RAG_FORBIDDEN_ATTRIBUTE_CALLS
-                    )
                     if pair in forbidden:
                         violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
     assert not violations, f"Forbidden attribute calls found: {violations}"

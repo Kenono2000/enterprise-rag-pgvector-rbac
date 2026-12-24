@@ -77,7 +77,11 @@ importlib.reload(_llm_module)
 import time
 
 from app.db import DatabaseManager
-from app.db.llm import chat_completion_stream_sync, generate_embedding
+from app.db.llm import (
+    chat_completion_stream_sync,
+    generate_embedding,
+    get_active_chat_model,
+)
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 
@@ -1832,7 +1836,7 @@ def _render_rag_interface() -> None:
                             caller_id=caller_key_curr,
                             prompt_tokens=p_tokens,
                             completion_tokens=c_tokens,
-                            model="gpt-5.4-mini",
+                            model=get_active_chat_model(),
                             operation_type="streamlit_chat",
                             metadata={"roles": roles, "citations": len(citations)},
                         ))
@@ -1860,13 +1864,13 @@ def _render_rag_interface() -> None:
                         triad_score=triad_score,
                         roles=roles,
                         duration_ms=chat_duration_ms,
-                        model="gpt-5.4-mini",
+                        model=get_active_chat_model(),
                     )
                     run_async(DatabaseManager.record_evaluation_score(
                         caller_id=caller_id_curr,
                         roles=roles,
                         layer="ui",
-                        model="gpt-5.4-mini",
+                        model=get_active_chat_model(),
                         query_sha256=hashlib.sha256(prompt_input.encode("utf-8")).hexdigest(),
                         triad_score=triad_score,
                         gate_blocked=gate_blocked,
@@ -1879,7 +1883,7 @@ def _render_rag_interface() -> None:
                     answer=response_text,
                     roles=roles,
                     duration_ms=chat_duration_ms,
-                    model="gpt-5.4-mini",
+                    model=get_active_chat_model(),
                 )
 
 

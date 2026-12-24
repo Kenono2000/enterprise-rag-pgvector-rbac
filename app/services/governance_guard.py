@@ -53,8 +53,12 @@ class GovernanceCheckResult:
 _default_guard = PromptInjectionGuard()
 
 
-def provenance_headers(model_id: str = "gemini-2.5-flash") -> dict[str, str]:
+def provenance_headers(model_id: str | None = None) -> dict[str, str]:
     """Return standardized AI provenance headers."""
+    if model_id is None:
+        from app.db.llm import get_active_chat_model
+
+        model_id = get_active_chat_model()
     return {"X-AI-Generated": "true", "X-AI-Model": model_id}
 
 

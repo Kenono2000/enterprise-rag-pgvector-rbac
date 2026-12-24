@@ -33,6 +33,13 @@ class DatabaseManager:
     _loop: Optional[asyncio.AbstractEventLoop] = None
     HNSW_ITERATIVE_SCAN_MODE: str = os.getenv("PGVECTOR_ITERATIVE_SCAN", "relaxed_order")
     HNSW_MAX_SCAN_TUPLES: int = int(os.getenv("PGVECTOR_MAX_SCAN_TUPLES", "20000"))
+
+    @staticmethod
+    def _active_embedding_model() -> str:
+        """Resolve the active embedding model from .env (no hard-coded model names)."""
+        from app.db.llm import get_active_embedding_model
+
+        return get_active_embedding_model()
     HNSW_EF_SEARCH: int = int(os.getenv("PGVECTOR_EF_SEARCH", "40"))
     HNSW_SCAN_MEM_MULTIPLIER: int = int(os.getenv("PGVECTOR_SCAN_MEM_MULTIPLIER", "2"))
     USE_HALFVEC_INDEX: bool = os.getenv("PGVECTOR_USE_HALFVEC", "true").lower() == "true"
@@ -318,7 +325,7 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = 'text-embedding-3-small'
+                  AND c.embedding_model = $5
                 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                 LIMIT $3
             """
@@ -330,10 +337,11 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = 'text-embedding-3-small'
+                  AND c.embedding_model = $5
                 ORDER BY c.embedding <=> $1::vector
                 LIMIT $3
             """
+        embedding_model = cls._active_embedding_model()
         async with pool.acquire() as conn:
             await cls.configure_rls_context(
                 conn,
@@ -348,7 +356,9 @@ class DatabaseManager:
                     max_scan_tuples=cls.scaled_scan_tuples(sanitized_roles),
                     ef_search=cls.scaled_ef_search(sanitized_roles),
                 )
-                return await conn.fetch(sql, vector_str, sanitized_roles, limit, clean_tenant)
+                return await conn.fetch(
+                    sql, vector_str, sanitized_roles, limit, clean_tenant, embedding_model
+                )
             finally:
                 await cls.reset_rls_context(conn)
 
@@ -400,7 +410,7 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = 'text-embedding-3-small'
+                  AND c.embedding_model = $10
                 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                 LIMIT $3
             """
@@ -435,7 +445,7 @@ class DatabaseManager:
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
                       AND d.tenant_id = $9
-                      AND c.embedding_model = 'text-embedding-3-small'
+                      AND c.embedding_model = $10
                     ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                     LIMIT $4
                 ),
@@ -486,7 +496,7 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = 'text-embedding-3-small'
+                  AND c.embedding_model = $10
                 ORDER BY c.embedding <=> $1::vector
                 LIMIT $3
             """
@@ -516,7 +526,7 @@ class DatabaseManager:
                     JOIN documents d ON c.document_id = d.id
                     WHERE d.allowed_roles ?| $3::text[]
                       AND d.tenant_id = $9
-                      AND c.embedding_model = 'text-embedding-3-small'
+                      AND c.embedding_model = $10
                     ORDER BY c.embedding <=> $1::vector
                     LIMIT $4
                 ),
@@ -557,6 +567,7 @@ class DatabaseManager:
             """
 
         fetch_limit = limit * 2
+        embedding_model = cls._active_embedding_model()
         try:
             async with pool.acquire() as conn:
                 await cls.configure_rls_context(
@@ -575,6 +586,7 @@ class DatabaseManager:
                     fused_rows = await conn.fetch(
                         fused_sql, vector_str, query_text, sanitized_roles, fetch_limit,
                         float(dense_weight), float(sparse_weight), int(rrf_k), limit, clean_tenant,
+                        embedding_model,
                     )
                 finally:
                     await cls.reset_rls_context(conn)
@@ -616,7 +628,8 @@ class DatabaseManager:
                     vector_str,
                     sanitized_roles,
                     fetch_limit,
-                    clean_tenant
+                    clean_tenant,
+                    embedding_model,
                 )
                 try:
                     sparse_rows = await conn.fetch(
@@ -766,12 +779,17 @@ class DatabaseManager:
 
                 # 2. Insert/replace chunks with 16-bit halfvec quantization
                 await conn.execute("DELETE FROM document_chunks WHERE document_id = $1", doc_uuid)
+                default_embedding_model: Optional[str] = None
                 for idx, chunk in enumerate(chunks):
                     if isinstance(chunk, dict):
                         chunk_id = chunk.get("chunk_id", f"{document_id}_chunk_{idx+1}")
                         raw_content = chunk.get("content", "")
                         embedding = chunk.get("embedding", [])
-                        model = chunk.get("embedding_model", "text-embedding-3-small")
+                        model = chunk.get("embedding_model")
+                        if not model:
+                            if default_embedding_model is None:
+                                default_embedding_model = cls._active_embedding_model()
+                            model = default_embedding_model
                         tokens = chunk.get("token_count", len(str(raw_content).split()))
                         chunk_idx = int(chunk.get("chunk_index", idx))
                     else:
@@ -1134,7 +1152,7 @@ class DatabaseManager:
         caller_id: str,
         prompt_tokens: int,
         completion_tokens: int,
-        model: str = "gpt-5.4-mini",
+        model: Optional[str] = None,
         operation_type: str = "rag_query",
         metadata: Optional[Dict[str, Any]] = None,
         default_budget_limit: int = 50000,
@@ -1144,6 +1162,10 @@ class DatabaseManager:
         accumulate usage in token_managed_limits. If enforce_limit is enabled and
         cumulative tokens reach or exceed max_budget_tokens, is_blocked is set to TRUE.
         """
+        if model is None:
+            from app.db.llm import get_active_chat_model
+
+            model = get_active_chat_model()
         pool = await cls.get_pool()
         cid = (caller_id or "anonymous").strip() or "anonymous"
         p_tokens = max(0, int(prompt_tokens))

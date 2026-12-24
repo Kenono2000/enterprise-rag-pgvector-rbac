@@ -37,13 +37,13 @@ class Settings(BaseSettings):
         default="2024-06-01",
         description="Azure OpenAI API Version"
     )
-    AZURE_OPENAI_CHAT_DEPLOYMENT: str = Field(
-        default="gpt-5.4-mini",
-        description="Azure OpenAI Chat Deployment"
+    AZURE_OPENAI_CHAT_DEPLOYMENT: Optional[str] = Field(
+        default=None,
+        description="Azure OpenAI Chat Deployment (must be set in .env; no hard-coded default)"
     )
-    AZURE_OPENAI_EMBEDDING_DEPLOYMENT: str = Field(
-        default="text-embedding-3-large",
-        description="Azure OpenAI Embedding Deployment"
+    AZURE_OPENAI_EMBEDDING_DEPLOYMENT: Optional[str] = Field(
+        default=None,
+        description="Azure OpenAI Embedding Deployment (must be set in .env; no hard-coded default)"
     )
     AZURE_SEARCH_ENDPOINT: Optional[str] = Field(
         default=None,

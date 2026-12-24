@@ -658,6 +658,12 @@ class PolicyEngine(_PolicyGovernanceMixin):
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
                 if node.func.attr in ("exec", "eval", "__import__", "compile"):
+                    if node.func.attr == "compile":
+                        receiver = node.func.value
+                        if isinstance(receiver, ast.Name) and receiver.id in {
+                            "re", "regex", "re2"
+                        }:
+                            continue
                     violations.append(
                         f"Forbidden dynamic execution: {node.func.attr}()"
                     )

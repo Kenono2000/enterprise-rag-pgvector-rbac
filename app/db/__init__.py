@@ -22,6 +22,7 @@ from app.db.llm import (
     chat_completion_stream_sync,
     generate_embedding,
     get_active_chat_model,
+    get_active_embedding_model,
 )
 from app.db.manager import DatabaseManager, get_db_url
 from app.db.protocols import VectorSearchProvider
@@ -30,6 +31,7 @@ __all__ = [
     "DatabaseManager",
     "get_db_url",
     "get_active_chat_model",
+    "get_active_embedding_model",
     "generate_embedding",
     "chat_completion",
     "chat_completion_stream",

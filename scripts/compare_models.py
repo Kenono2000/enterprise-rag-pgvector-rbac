@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List
@@ -131,8 +132,16 @@ def format_markdown_report(summary_a: Dict[str, Any], summary_b: Dict[str, Any])
 
 async def main() -> None:
     parser = argparse.ArgumentParser(description="Compare two LLM models on RAG Triad metrics.")
-    parser.add_argument("--model-a", default="gpt-5-mini", help="Baseline model name")
-    parser.add_argument("--model-b", default="gemini-3.8-flash", help="Candidate model name")
+    parser.add_argument(
+        "--model-a",
+        default=(os.getenv("LLM_CHAT_MODEL") or "").strip() or None,
+        help="Baseline model name (default: $LLM_CHAT_MODEL)",
+    )
+    parser.add_argument(
+        "--model-b",
+        default=(os.getenv("LLM_COMPARE_MODEL") or "").strip() or None,
+        help="Candidate model name (default: $LLM_COMPARE_MODEL)",
+    )
     parser.add_argument("--cases-json", default="", help="Optional path to JSON list of eval cases")
     parser.add_argument(
         "--output-json",
@@ -140,6 +149,10 @@ async def main() -> None:
         help="Optional path to write detailed JSON report"
     )
     args = parser.parse_args()
+    if not args.model_a or not args.model_b:
+        parser.error(
+            "Provide --model-a/--model-b or set LLM_CHAT_MODEL/LLM_COMPARE_MODEL in .env."
+        )
 
     cases = DEFAULT_CASES
     if args.cases_json:

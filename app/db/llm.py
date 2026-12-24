@@ -167,6 +167,11 @@ def get_active_chat_model() -> str:
     return _get_chat_model_or_deployment()
 
 
+def get_active_embedding_model() -> str:
+    """Return the resolved embedding model or deployment name for the active backend."""
+    return _get_embedding_model_or_deployment()
+
+
 def _supports_sampling_params(model: str) -> bool:
     """Return False for Anthropic Claude models (API 2026-10-21 rejects temperature/top_p/top_k with
     HTTP 400)."""

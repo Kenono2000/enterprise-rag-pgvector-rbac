@@ -11,11 +11,37 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import time
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 logger = logging.getLogger("enterprise_rag.observability")
+_OTLP_UNREACHABLE_WARNED: set[str] = set()
+
+
+def _is_local_endpoint(endpoint: str) -> bool:
+    """Return True if the OTLP endpoint points at a loopback/local host."""
+    try:
+        host = (urlparse(endpoint).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+
+
+def _endpoint_reachable(endpoint: str, timeout: float = 0.5) -> bool:
+    """Quick TCP preflight so a missing local collector doesn't spam export retries."""
+    parsed = urlparse(endpoint)
+    host = parsed.hostname
+    if not host:
+        return False
+    port = parsed.port or (443 if parsed.scheme in {"https", "grpcs"} else 4317)
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
 
 
 def _attach_jaeger_error_handler(tracer: Any) -> None:
@@ -126,23 +152,32 @@ class ObservabilityTracer:
                             hk = hk.strip()
                             if hk:
                                 headers[hk] = hv.strip()
-                exporter_kwargs: Dict[str, Any] = {
-                    "endpoint": endpoint,
-                    "insecure": insecure,
-                }
-                if headers:
-                    exporter_kwargs["headers"] = headers
-                otlp_exporter = OTLPSpanExporter(**exporter_kwargs)
+                if (insecure or _is_local_endpoint(endpoint)) and not _endpoint_reachable(endpoint):
+                    if endpoint not in _OTLP_UNREACHABLE_WARNED:
+                        _OTLP_UNREACHABLE_WARNED.add(endpoint)
+                        logger.warning(
+                            "OpenTelemetry OTLP collector unreachable at %s; OTLP span export "
+                            "disabled (structured logging remains active).",
+                            endpoint,
+                        )
+                else:
+                    exporter_kwargs: Dict[str, Any] = {
+                        "endpoint": endpoint,
+                        "insecure": insecure,
+                    }
+                    if headers:
+                        exporter_kwargs["headers"] = headers
+                    otlp_exporter = OTLPSpanExporter(**exporter_kwargs)
 
-                provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
-                trace.set_tracer_provider(provider)
-                self._otel_tracer = trace.get_tracer(self.service_name)
-                _attach_jaeger_error_handler(self._otel_tracer)
-                logger.info(
-                    "OpenTelemetry OTLP Tracer initialized for service: %s -> %s",
-                    self.service_name,
-                    endpoint
-                )
+                    provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+                    trace.set_tracer_provider(provider)
+                    self._otel_tracer = trace.get_tracer(self.service_name)
+                    _attach_jaeger_error_handler(self._otel_tracer)
+                    logger.info(
+                        "OpenTelemetry OTLP Tracer initialized for service: %s -> %s",
+                        self.service_name,
+                        endpoint
+                    )
             except Exception as exc:
                 logger.warning(
                     "OpenTelemetry OTLP setup failed (%s); using structured metric logging.",
@@ -282,9 +317,13 @@ class ObservabilityTracer:
         answer: str,
         roles: List[str],
         duration_ms: float,
-        model: str = "gpt-5-mini",
+        model: Optional[str] = None,
     ) -> None:
         """Capture user question and AI response in Jaeger spans, tags, and events."""
+        if model is None:
+            from app.db.llm import get_active_chat_model
+
+            model = get_active_chat_model()
         data = {
             "event": "chat_interaction",
             "question": question,

@@ -56,6 +56,7 @@ from app.db import (
     chat_completion_stream,
     generate_embedding,
     get_active_chat_model,
+    get_active_embedding_model,
     get_vector_search_adapter,
 )
 from app.memory.store import SharedMemoryStore
@@ -69,10 +70,22 @@ def get_db() -> DatabaseManager:
     """FastAPI dependency that provides a DatabaseManager instance."""
     return DatabaseManager
 
+_LOG_FORMAT = "%(levelname)s:     %(name)s - %(message)s"
 logging.basicConfig(
     level=logging.INFO,
-    format="%(levelname)s:     %(name)s - %(message)s",
+    format=_LOG_FORMAT,
 )
+# app.observability is imported above and attaches its Jaeger error handler to
+# the root logger during import, which makes logging.basicConfig() a no-op (the
+# root logger already has a handler and is still at WARNING). Explicitly ensure
+# a console StreamHandler and INFO level exist so application logs (e.g.
+# HTTPException details for 401/403/500) actually reach the console.
+_root_logger = logging.getLogger()
+_root_logger.setLevel(logging.INFO)
+if not any(type(h) is logging.StreamHandler for h in _root_logger.handlers):
+    _console_handler = logging.StreamHandler()
+    _console_handler.setFormatter(logging.Formatter(_LOG_FORMAT))
+    _root_logger.addHandler(_console_handler)
 logger = logging.getLogger("enterprise_rag")
 
 # Uvicorn log config with ANSI color codes disabled so console output stays
@@ -110,6 +123,15 @@ LOGGING_CONFIG = {
         "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
     },
 }
+
+# When the server is launched via `python -m uvicorn app.main:app` (e.g. the
+# start-sdlc-demo.ps1 script) the uvicorn CLI has already installed its own
+# colored formatters before this module is imported. Disable colors on those
+# existing handlers too so the console stays plain text in every launch mode.
+for _uvicorn_logger_name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+    for _handler in logging.getLogger(_uvicorn_logger_name).handlers:
+        if hasattr(_handler.formatter, "use_colors"):
+            _handler.formatter.use_colors = False
 
 
 # ---------------------------------------------------------------------------
@@ -568,8 +590,10 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.warning("Database pool initialization deferred: %s", exc)
 
-    # Scan all source code and print events & errors to the service console
-    if os.getenv("SKIP_STARTUP_SCAN", "false").lower() not in {"1", "true", "yes"}:
+    # Opt-in source scan (very verbose). Enable with STARTUP_CODE_SCAN=true.
+    scan_enabled = os.getenv("STARTUP_CODE_SCAN", "false").lower() in {"1", "true", "yes"}
+    scan_skipped = os.getenv("SKIP_STARTUP_SCAN", "false").lower() in {"1", "true", "yes"}
+    if scan_enabled and not scan_skipped:
         try:
             scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
         except Exception as exc:  # pragma: no cover - best-effort scan
@@ -1366,7 +1390,7 @@ async def ingest_document(doc: DocumentIngestRequest):
             "content": c.page_content,
             "token_count": len(c.page_content.split()),
             "embedding": c_emb,
-            "embedding_model": "text-embedding-3-small",
+            "embedding_model": get_active_embedding_model(),
         })
 
     await DatabaseManager.ingest_normalized_document(
