@@ -2885,14 +2885,16 @@ class LangGraphSDLCWorkflow:
         if violations or test_summary or affected_files:
             lines = [
                 "\n\n## ⚠️ Quality Gate & Test Results",
-                "The following issues were detected during automated audit and testing. "
-                "The commit and PR were created for human review despite these findings:",
+                "The automated audit and test gate found issues in the proposed patch. "
+                "The commit and PR were created for human review despite these findings. "
+                "Each entry below states where the problem is (file and line, when "
+                "available) and what the problem is:",
             ]
             if affected_files:
                 lines.append("\n### Affected Files")
                 lines.extend(f"- `{f}`" for f in affected_files)
             if violations:
-                lines.append("\n### Quality Gate Violations")
+                lines.append("\n### Quality Gate Violations (where → what)")
                 lines.extend(f"- {v}" for v in violations)
             if test_summary:
                 lines.append("\n### Test Failures")

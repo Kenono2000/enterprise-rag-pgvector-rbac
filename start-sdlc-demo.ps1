@@ -192,6 +192,6 @@ Write-Host "        -d `"{`"type`":`"bug`",`"title`":`"Fix timeout`",`"descripti
 Write-Host ""
 Write-Host "   2. High-risk incident (HITL pause), then approve via POST /api/v1/sdlc/approve" -ForegroundColor Gray
 Write-Host ""
-Write-Host "   3. Inspect: git log, git branch, .agent\skills\*, and check the uvicorn window for `" -ForegroundColor Gray
+Write-Host '   3. Inspect: git log, git branch, .agent\skills\*, and check the uvicorn window for "' -ForegroundColor Gray
 Write-Host "      'Pushed SDLC branch ...' and 'Created GitHub PR ...' log lines." -ForegroundColor Gray
 Write-Host ""
