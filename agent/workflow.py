@@ -2318,7 +2318,7 @@ class LangGraphSDLCWorkflow:
         return {
             "patches": patches,
             "patch_history_hashes": history,
-            "violations": [],
+            "violations": list(state.get("violations") or []),
             "attempt": state["attempt"] + 1,
             "crew_trace": trace,
         }
