@@ -6,7 +6,7 @@
 # What it does:
 #   1. Verifies we are in the enterprise-rag-pgvector-rbac repo
 #   2. Ensures git is on main and pulls latest
-#   3. Sets dev-mode environment variables (REQUIRE_GOOGLE_AUTH=false, etc.)
+#   3. Sets dev-mode environment variables (SDLC_PUSH=true, GITHUB_TOKEN, etc.)
 #   4. Starts uvicorn on http://localhost:8001
 #   5. Polls /health until the service is ready
 #
@@ -92,15 +92,27 @@ catch {
 Write-Host "`n[2/5] Setting environment variables..." -ForegroundColor Yellow
 
 $env:REQUIRE_GOOGLE_AUTH = "false"
-$env:SDLC_PUSH = "false"
+$env:SDLC_PUSH = "true"                                    # enable push + PR creation
 $env:SDLC_MAX_REPAIRS = "1"
-$env:SDLC_TEST_TIMEOUT_SECONDS = "30"
-$env:SDLC_WEBHOOK_TIMEOUT_SECONDS = "420"
-$env:SDLC_DEFAULT_REPO = "enterprise-rag-pgvector-rbac"
+$env:SDLC_TEST_COMMAND = "python -m pytest -q tests/test_utilities.py tests/test_rag.py"
+$env:SDLC_TEST_TIMEOUT_SECONDS = "150"
+$env:SDLC_WEBHOOK_TIMEOUT_SECONDS = "300"
+$env:SDLC_DEFAULT_REPO = "Kenono2000/enterprise-rag-pgvector-rbac"
+
+# GITHUB_TOKEN is required for GitHub PR creation. It must already be present in
+# the environment (e.g. loaded from .env) before this script runs; otherwise PR
+# creation will be skipped with a warning in the uvicorn logs.
+if (-not $env:GITHUB_TOKEN) {
+    Write-Warning "GITHUB_TOKEN is not set in this session. PR creation will be skipped."
+    Write-Warning "Set it first (e.g. $env:GITHUB_TOKEN='<token>') or load it from .env before re-running."
+} else {
+    Write-Host "  GITHUB_TOKEN             = <set>" -ForegroundColor Gray
+}
 
 Write-Host "  REQUIRE_GOOGLE_AUTH      = $env:REQUIRE_GOOGLE_AUTH" -ForegroundColor Gray
 Write-Host "  SDLC_PUSH                = $env:SDLC_PUSH" -ForegroundColor Gray
 Write-Host "  SDLC_MAX_REPAIRS         = $env:SDLC_MAX_REPAIRS" -ForegroundColor Gray
+Write-Host "  SDLC_TEST_COMMAND        = $env:SDLC_TEST_COMMAND" -ForegroundColor Gray
 Write-Host "  SDLC_TEST_TIMEOUT_SECONDS = $env:SDLC_TEST_TIMEOUT_SECONDS" -ForegroundColor Gray
 Write-Host "  SDLC_WEBHOOK_TIMEOUT_SECONDS = $env:SDLC_WEBHOOK_TIMEOUT_SECONDS" -ForegroundColor Gray
 Write-Host "  SDLC_DEFAULT_REPO        = $env:SDLC_DEFAULT_REPO" -ForegroundColor Gray
@@ -111,13 +123,13 @@ Write-Host "NOTE: These env vars apply only to this PowerShell session." -Foregr
 #-------------------------------------------------------------------------------
 Write-Host "`n[3/5] Starting uvicorn on http://localhost:$Port..." -ForegroundColor Yellow
 
-$uvicornCommand = "python -m uvicorn app.main:app --port $Port"
+$uvicornCommand = "$PSScriptRoot\.venv\Scripts\python.exe -m uvicorn app.main:app --port $Port"
 
 if ($Background) {
     # Launch in a new PowerShell window so this script can continue to the health check.
     $startArgs = @{
         FilePath   = "powershell.exe"
-        ArgumentList = "-NoExit", "-Command", "Set-Location '$RepoRoot'; `$env:REQUIRE_GOOGLE_AUTH='false'; `$env:SDLC_PUSH='false'; `$env:SDLC_MAX_REPAIRS='1'; `$env:SDLC_TEST_TIMEOUT_SECONDS='30'; `$env:SDLC_WEBHOOK_TIMEOUT_SECONDS='420'; $uvicornCommand"
+        ArgumentList = "-NoExit", "-Command", "Set-Location '$RepoRoot'; `$env:REQUIRE_GOOGLE_AUTH='false'; `$env:SDLC_PUSH='true'; `$env:SDLC_MAX_REPAIRS='1'; `$env:SDLC_TEST_COMMAND='python -m pytest -q tests/test_utilities.py tests/test_rag.py'; `$env:SDLC_TEST_TIMEOUT_SECONDS='150'; `$env:SDLC_WEBHOOK_TIMEOUT_SECONDS='300'; `$env:SDLC_DEFAULT_REPO='Kenono2000/enterprise-rag-pgvector-rbac'; $uvicornCommand"
         WindowStyle = 'Normal'
         WorkingDirectory = $RepoRoot
     }
@@ -172,14 +184,14 @@ Write-Host " Prerequisites complete!" -ForegroundColor Green
 Write-Host "==============================================" -ForegroundColor Cyan
 Write-Host ""
 Write-Host " Next steps (run in this or another PowerShell session):" -ForegroundColor Yellow
-Write-Host "   1. Low-risk incident (auto-approve):" -ForegroundColor Gray
+Write-Host "   1. Low-risk incident (auto-approve, pushes branch + creates PR):" -ForegroundColor Gray
 Write-Host "      curl -s -X POST http://localhost:$Port/api/v1/incidents `"
 Write-Host "        -H `"Content-Type: application/json`" `"
 Write-Host "        -H `"X-User-Roles: [\"engineer\"]\" `"
 Write-Host "        -d `"{`"type`":`"bug`",`"title`":`"Fix timeout`",`"description`":`"desc`",`"severity`":`"P2`"}`"" -ForegroundColor Gray
 Write-Host ""
-Write-Host "   2. High-risk incident (HITL pause), then approve:" -ForegroundColor Gray
-Write-Host "      POST http://localhost:$Port/api/v1/sdlc/approve" -ForegroundColor Gray
+Write-Host "   2. High-risk incident (HITL pause), then approve via POST /api/v1/sdlc/approve" -ForegroundColor Gray
 Write-Host ""
-Write-Host "   3. Inspect: git log, git branch, .agent\skills\*" -ForegroundColor Gray
+Write-Host "   3. Inspect: git log, git branch, .agent\skills\*, and check the uvicorn window for `" -ForegroundColor Gray
+Write-Host "      'Pushed SDLC branch ...' and 'Created GitHub PR ...' log lines." -ForegroundColor Gray
 Write-Host ""
