@@ -6,7 +6,7 @@ from app.main import app
 client = TestClient(app)
 
 
-def test_health_probes_disable_response_caching():
+def test_health_and_healthz_disable_response_caching():
     health_response = client.get("/health")
     healthz_response = client.get("/healthz")
 

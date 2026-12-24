@@ -44,9 +44,23 @@ from app.observability import tracer
 logger = logging.getLogger("agent.workflow")
 
 
-def _log_sdlc_step(step: str, detail: str = "") -> None:
-    """Emit a step-by-step SDLC progress line via the structured logger."""
-    msg = f"[SDLC] {step}" + (f" | {detail}" if detail else "")
+def _log_sdlc_step(step: str, detail: str = "", attempt: Optional[int] = None) -> None:
+    """Emit a structured, scannable SDLC progress line via the logger.
+
+    Format:
+      [SDLC] <step> [<attempt>] | <detail>
+    A separator line is printed before the first step of each new attempt so
+    repair iterations are visually distinct in the console.
+    """
+    attempt_part = f" [attempt {attempt}]" if attempt is not None else ""
+    msg = f"[SDLC] {step}{attempt_part}" + (f" | {detail}" if detail else "")
+    # Print a visual separator before the first step of each new attempt.
+    if attempt is not None and attempt > 0 and step == "1. initialize":
+        logger.info("")
+        logger.info("=" * 72)
+        logger.info("  SDLC REPAIR ATTEMPT %d", attempt)
+        logger.info("=" * 72)
+        logger.info("")
     logger.info(msg)
 
 
@@ -1918,7 +1932,8 @@ class LangGraphSDLCWorkflow:
         patches = state.get("patches") or []
         _log_sdlc_step(
             "3. apply_patches",
-            f"Applying {len(patches)} patch(es)"
+            f"Applying {len(patches)} patch(es)",
+            attempt=state.get("attempt", 0),
         )
         priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
         if priv_err:
@@ -1932,11 +1947,14 @@ class LangGraphSDLCWorkflow:
         with tracer.trace_span("sdlc.apply_patches", {"patch_count": len(patches)}):
             apply_violations = self._apply_patches_logic(patches, snapshots, applied_files)
         if apply_violations:
+            logger.warning("")
             logger.warning(
-                "Patch application issues (attempt=%d): %s",
+                "⚠️  PATCH APPLICATION ISSUES — attempt %d",
                 state.get("attempt", 0),
-                "; ".join(apply_violations),
             )
+            for v in apply_violations:
+                logger.warning("   • %s", v)
+            logger.warning("")
         return {
             "file_snapshots": snapshots,
             "applied_files": applied_files,
@@ -1944,7 +1962,11 @@ class LangGraphSDLCWorkflow:
         }
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("4. audit_patches", "Running Cross-Model Judge on applied patches")
+        _log_sdlc_step(
+            "4. audit_patches",
+            "Running Cross-Model Judge on applied patches",
+            attempt=state.get("attempt", 0),
+        )
         priv_err = PolicyEngine.verify_node_tool_privilege("audit_patches", "ast_audit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -2024,12 +2046,14 @@ class LangGraphSDLCWorkflow:
         )
         trace.append(task_out.model_dump())
         if violations:
+            logger.warning("")
             logger.warning(
-                "Quality gate violations detected in audit_patches "
-                "(attempt=%d): %s",
+                "⚠️  QUALITY GATE VIOLATIONS DETECTED — attempt %d",
                 state.get("attempt", 0),
-                "; ".join(violations),
             )
+            for v in violations:
+                logger.warning("   • %s", v)
+            logger.warning("")
         return {
             "violations": violations,
             "judge_verdict": verdict.model_dump(),
@@ -2037,7 +2061,11 @@ class LangGraphSDLCWorkflow:
         }
 
     async def parallel_verify(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("4b. parallel_verify", "Running Cross-Model Judge + pytest in parallel")
+        _log_sdlc_step(
+            "4b. parallel_verify",
+            "Running Cross-Model Judge + pytest in parallel",
+            attempt=state.get("attempt", 0),
+        )
         """
         CrewAI-Flows-style fan-out/join: the Security Auditor and Pytest Triager run concurrently.
         Safety gate: deterministic AST/secret policy runs FIRST; tests only execute when it is
@@ -2108,20 +2136,23 @@ class LangGraphSDLCWorkflow:
             and ("repair_patches" in state["payload"] or "patches" not in state["payload"])
         )
         decision = "repair" if can_repair else "rollback"
+        logger.warning("")
         logger.warning(
-            "Quality gate audit failed (attempt=%d): decision=%s, non_retryable=%s, "
-            "violations=%s",
+            "⚠️  QUALITY GATE AUDIT FAILED — attempt %d — decision: %s%s",
             state.get("attempt", 0),
-            decision,
-            non_retryable,
-            "; ".join(violations),
+            decision.upper(),
+            " (non-retryable)" if non_retryable else "",
         )
+        for v in violations:
+            logger.warning("   • %s", v)
+        logger.warning("")
         return decision
 
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step(
             "5. run_tests",
-            f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}"
+            f"Attempt {state.get('attempts', 0) + 1}/{state.get('max_attempts', 3)}",
+            attempt=state.get("attempt", 0),
         )
         priv_err = PolicyEngine.verify_node_tool_privilege("run_tests", "pytest_exec")
         if priv_err:
@@ -2233,7 +2264,8 @@ class LangGraphSDLCWorkflow:
     async def repair_patches(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step(
             "6. repair_patches",
-            f"Repairing patches (attempt {state.get('attempts', 0)})"
+            f"Repairing patches (attempt {state.get('attempts', 0)})",
+            attempt=state.get("attempt", 0),
         )
         event = state["event"]
         caller_key = f"issue-{event.issue_id}"
@@ -2324,7 +2356,11 @@ class LangGraphSDLCWorkflow:
         }
 
     async def rollback_patches(self, state: AgentState) -> Dict[str, Any]:
-        _log_sdlc_step("6b. rollback_patches", "Rolling back file changes")
+        _log_sdlc_step(
+            "6b. rollback_patches",
+            "Rolling back file changes",
+            attempt=state.get("attempt", 0),
+        )
         """Deterministically restore sandbox files to their pre-patch state on audit or test
         failure."""
         snapshots = state.get("file_snapshots") or {}
@@ -2436,6 +2472,19 @@ class LangGraphSDLCWorkflow:
 
     async def finalize(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("8. finalize", f"tests_passed={state.get('tests_passed', False)}")
+        _card = state.get("approval_card") or {}
+        logger.info("")
+        logger.info(
+            "📋 SDLC OUTCOME — status=%s | risk_tier=%s | branch=%s | files=%s",
+            state.get("status", "unknown"),
+            _card.get("risk_tier", "unknown"),
+            state.get("branch", "unknown"),
+            ", ".join(_card.get("affected_files", []) or ["none"]),
+        )
+        violations = state.get("violations") or []
+        if violations:
+            logger.info("   ⚠️  %d quality gate violation(s) recorded for review.", len(violations))
+        logger.info("")
         priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
