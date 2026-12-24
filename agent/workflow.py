@@ -306,7 +306,7 @@ class HermesTrajectoryRecord(BaseModel):
         le=1.0,
         description="Atropos token efficiency scalar."
     )
-    conversations: List[Dict[str, str]] = Field(default_factory=list)
+    conversations: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class TriageSummary(BaseModel):
@@ -1332,7 +1332,7 @@ class HermesSkillSynthesizer:
         reward = round(max(0.0, score - repair_penalty), 3)
         token_efficiency = round(max(0.2, 1.0 - (repairs_used * 0.2)), 2)
 
-        patch_json = json.dumps([p.model_dump() for p in patches])
+        patch_list = [p.model_dump() for p in patches]
         triage_note = (
             triage_summary.get("concise_summary", "All tests passed.")
             if triage_summary
@@ -1352,7 +1352,7 @@ class HermesSkillSynthesizer:
             },
             {
                 "from": "gpt",
-                "value": patch_json,
+                "value": patch_list,
             },
             {
                 "from": "human",
