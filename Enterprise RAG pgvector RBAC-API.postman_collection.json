@@ -525,10 +525,10 @@
       ]
     },
     {
-      "name": "Incident Investigator",
+      "name": "Incident Intake",
       "item": [
         {
-          "name": "Investigate Incident",
+          "name": "Submit Incident",
           "request": {
             "method": "POST",
             "header": [
@@ -539,92 +539,17 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"incident_id\": \"INC-2026-001\",\n  \"title\": \"High latency on RAG query endpoint\",\n  \"service\": \"enterprise-rag-api\",\n  \"severity\": \"high\",\n  \"alert_fired_at\": \"2026-12-15T10:00:00Z\",\n  \"symptom\": \"p99 latency exceeded 5s on /api/v1/query\",\n  \"use_orchestrator\": true,\n  \"max_steps\": 12\n}"
+              "raw": "{\n  \"type\": \"incident\",\n  \"title\": \"High latency on RAG query endpoint\",\n  \"description\": \"p99 latency exceeded 5s on /api/v1/query\",\n  \"severity\": \"P2\",\n  \"service\": \"enterprise-rag-api\",\n  \"source\": \"alert\"\n}"
             },
             "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/incidents/investigate",
+              "raw": "{{localhoat_api_host}}/api/v1/incidents",
               "host": [
                 "{{localhoat_api_host}}"
               ],
               "path": [
                 "api",
                 "v1",
-                "incidents",
-                "investigate"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Incident Webhook",
-          "event": [
-            {
-              "listen": "prerequest",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const secret = \"dev-incident-secret\";",
-                  "const sig = CryptoJS.HmacSHA256(pm.request.body.raw, secret).toString(CryptoJS.enc.Hex);",
-                  "pm.request.headers.upsert({ key: \"X-Signature\", value: `sha256=${sig}` });"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"incident_id\": \"INC-2026-002\",\n  \"title\": \"Database connection pool exhaustion\",\n  \"service\": \"postgres-pgvector\",\n  \"severity\": \"critical\",\n  \"alert_fired_at\": \"2026-12-15T10:05:00Z\",\n  \"symptom\": \"asyncpg PoolExhaustedError in API logs\"\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/incidents/webhook",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "incidents",
-                "webhook"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Evaluate Incident Investigator",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"use_orchestrator\": true,\n  \"runs_per_case\": 1\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/incidents/eval",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "incidents",
-                "eval"
+                "incidents"
               ]
             }
           },
@@ -635,44 +560,6 @@
     {
       "name": "SDLC Agent",
       "item": [
-        {
-          "name": "GitHub Webhook",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "X-GitHub-Event",
-                "value": "issues"
-              },
-              {
-                "key": "X-Hub-Signature-256",
-                "value": "{{githubSignature}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"action\": \"opened\",\n  \"issue\": {\n    \"number\": 1,\n    \"title\": \"Sample issue\",\n    \"body\": \"Issue description\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/webhooks/github",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "webhooks",
-                "github"
-              ]
-            }
-          },
-          "response": []
-        },
         {
           "name": "Approve SDLC Checkpoint",
           "request": {

@@ -248,7 +248,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 10,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_sdlc_context\",\n    \"arguments\": {\n      \"question\": \"How does Zero-Trust RBAC filtering work in pgvector?\",\n      \"mode\": \"hybrid\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 10,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"search_sdlc_context\",\n    \"arguments\": {\n      \"question\": \"How does Zero-Trust RBAC filtering work in pgvector?\"\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -282,7 +282,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 11,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"propose_patch\",\n    \"arguments\": {\n      \"issue_id\": \"ISSUE-101\",\n      \"diff\": \"--- a/app/example.py\\n+++ b/app/example.py\\n@@ -1 +1 @@\\n-pass\\n+return True\",\n      \"affected_files\": [\"app/example.py\"]\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 11,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"propose_patch\",\n    \"arguments\": {\n      \"branch_name\": \"fix/issue-101\",\n      \"patch_content\": \"--- a/app/example.py\\n+++ b/app/example.py\\n@@ -1 +1 @@\\n-pass\\n+return True\"\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -316,7 +316,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 12,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_sdlc_crew\",\n    \"arguments\": {\n      \"task_description\": \"Audit RBAC query paths for SQL injection safety\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 12,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_sdlc_crew\",\n    \"arguments\": {\n      \"issue_title\": \"Audit RBAC query paths\",\n      \"issue_description\": \"Audit RBAC query paths for SQL injection safety\"\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -350,7 +350,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 13,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"recall_hermes_skills\",\n    \"arguments\": {\n      \"query\": \"OAuth PKCE state verification\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 13,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"recall_hermes_skills\",\n    \"arguments\": {\n      \"query\": \"OAuth PKCE state verification\",\n      \"max_skills\": 2\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -384,7 +384,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 14,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_documents\",\n    \"arguments\": {}\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 14,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"list_documents\",\n    \"arguments\": {\n      \"limit\": 20\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -457,7 +457,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 20,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_chat\",\n    \"arguments\": {\n      \"thread_id\": \"{{threadId}}\",\n      \"title\": \"MCP Memory Thread\",\n      \"message\": \"Testing shared memory over FastMCP HTTP.\",\n      \"role\": \"user\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 20,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_chat\",\n    \"arguments\": {\n      \"message\": \"Testing shared memory over FastMCP HTTP.\",\n      \"thread_id\": \"{{threadId}}\",\n      \"title\": \"MCP Memory Thread\",\n      \"allowed_roles\": [\"engineer\"]\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -525,7 +525,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 22,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_fact\",\n    \"arguments\": {\n      \"key\": \"mcp_transport\",\n      \"value\": \"streamable-http\",\n      \"source\": \"agent\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 22,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_fact\",\n    \"arguments\": {\n      \"key\": \"mcp_transport\",\n      \"value\": \"streamable-http\",\n      \"allowed_roles\": [\"engineer\"],\n      \"source\": \"agent\"\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -559,7 +559,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 23,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_list_threads\",\n    \"arguments\": {}\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 23,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_list_threads\",\n    \"arguments\": {\n      \"limit\": 50\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -627,114 +627,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 25,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_summary\",\n    \"arguments\": {\n      \"thread_id\": \"{{threadId}}\",\n      \"summary\": \"Verified FastMCP Streamable HTTP memory tools.\",\n      \"message_count\": 3\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        }
-      ]
-    },
-    {
-      "name": "Incident Investigator Tools",
-      "item": [
-        {
-          "name": "incident_investigate",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 30,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"incident_investigate\",\n    \"arguments\": {\n      \"incident_id\": \"INC-2026-001\",\n      \"title\": \"High latency on RAG query endpoint\",\n      \"service\": \"enterprise-rag-api\",\n      \"severity\": \"high\",\n      \"alert_fired_at\": \"2026-12-15T10:00:00Z\",\n      \"symptom\": \"p99 latency exceeded 5s on /api/v1/query\",\n      \"use_orchestrator\": true,\n      \"max_steps\": 12\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "incident_webhook",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 31,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"incident_webhook\",\n    \"arguments\": {\n      \"payload\": {\n        \"incident_id\": \"INC-2026-002\",\n        \"title\": \"Database connection pool exhaustion\",\n        \"service\": \"postgres-pgvector\",\n        \"severity\": \"critical\",\n        \"alert_fired_at\": \"2026-12-15T10:05:00Z\",\n        \"symptom\": \"asyncpg PoolExhaustedError in API logs\"\n      }\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "incident_eval",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 32,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"incident_eval\",\n    \"arguments\": {\n      \"use_orchestrator\": true,\n      \"runs_per_case\": 1\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 25,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_summary\",\n    \"arguments\": {\n      \"thread_id\": \"{{threadId}}\",\n      \"summary\": \"Verified FastMCP Streamable HTTP memory tools.\",\n      \"allowed_roles\": [\"engineer\"],\n      \"message_count\": 3\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
