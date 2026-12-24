@@ -718,8 +718,6 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.get("/health", tags=["Health"])
 async def health(response: Response):
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
     return {"status": "healthy", "service": "enterprise-rag-pgvector-rbac"}
 
 
@@ -727,8 +725,6 @@ async def health(response: Response):
 async def healthz(response: Response):
     """Kubernetes / container liveness probe."""
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
     return {"status": "alive"}
 
 
