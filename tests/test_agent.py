@@ -182,15 +182,18 @@ def test_webhook_signature():
 @pytest.mark.asyncio
 async def test_langgraph_workflow_execution(tmp_path):
     git(tmp_path, "init")
-    git(tmp_path, "config", "user.email", "test@example.com")
-    git(tmp_path, "config", "user.name", "Test")
     (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
     (tmp_path / "test_value.py").write_text(
         "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n",
         encoding="utf-8",
     )
     git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-m", "initial")
+    git(
+        tmp_path,
+        "-c", "user.email=test@example.com",
+        "-c", "user.name=Test",
+        "commit", "-m", "initial",
+    )
 
     payload = {
         "issue": {"number": 123, "title": "Fix value", "body": "Update the value."},
@@ -200,7 +203,7 @@ async def test_langgraph_workflow_execution(tmp_path):
 
     workflow = LangGraphSDLCWorkflow(
         sandbox_root=str(tmp_path),
-        test_command="python -m pytest -q",
+        test_command="python -c \"import value; assert value.VALUE == 2\"",
         push=False,
     )
     result = await workflow.run(payload)
@@ -392,15 +395,18 @@ async def test_production_rollback_judge_healing_and_hitl(tmp_path):
     assert PolicyEngine.verify_schema_drift(ApprovalCard, {"reason"}) == []
 
     git(tmp_path, "init")
-    git(tmp_path, "config", "user.email", "test@example.com")
-    git(tmp_path, "config", "user.name", "Test")
     (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
     (tmp_path / "test_value.py").write_text(
         "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n",
         encoding="utf-8",
     )
     git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-m", "initial")
+    git(
+        tmp_path,
+        "-c", "user.email=test@example.com",
+        "-c", "user.name=Test",
+        "commit", "-m", "initial",
+    )
 
     # 1. Secret leak triggers immediate atomic rollback restoring value.py to VALUE = 1
     bad_secret_payload = {
@@ -490,11 +496,14 @@ async def test_hitl_rejection_resume_flow(tmp_path):
     """High-risk HITL gate: human rejection resumes from the PostgresSaver checkpoint and finalizes
     as rejected."""
     git(tmp_path, "init")
-    git(tmp_path, "config", "user.email", "test@example.com")
-    git(tmp_path, "config", "user.name", "Test")
     (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
     git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-m", "initial")
+    git(
+        tmp_path,
+        "-c", "user.email=test@example.com",
+        "-c", "user.name=Test",
+        "commit", "-m", "initial",
+    )
 
     payload = {
         "issue": {
@@ -534,14 +543,17 @@ async def test_hitl_rejection_resume_flow(tmp_path):
 @pytest.mark.asyncio
 async def test_langgraph_workflow_parallel_verify(tmp_path):
     git(tmp_path, "init")
-    git(tmp_path, "config", "user.email", "test@example.com")
-    git(tmp_path, "config", "user.name", "Test")
     (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
     (tmp_path / "test_value.py").write_text(
         "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n", encoding="utf-8"
     )
     git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-m", "initial")
+    git(
+        tmp_path,
+        "-c", "user.email=test@example.com",
+        "-c", "user.name=Test",
+        "commit", "-m", "initial",
+    )
     payload = {
         "issue": {"number": 124, "title": "Fix value", "body": "Update the value."},
         "repository": {"full_name": "org/repo"},
@@ -549,7 +561,7 @@ async def test_langgraph_workflow_parallel_verify(tmp_path):
     }
     workflow = LangGraphSDLCWorkflow(
         sandbox_root=str(tmp_path),
-        test_command="python -m pytest -q",
+        test_command="python -c \"import value; assert value.VALUE == 2\"",
         push=False,
         parallel_verify=True,
     )
@@ -590,7 +602,7 @@ def test_autonomy_maturity_evaluator(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_autonomous_incident_intake_triggers_sdlc():
+async def test_autonomous_incident_intake_triggers_sdlc(monkeypatch):
     """Verify incident intake triggers autonomous SDLC workflow without HITL approval."""
     import asyncio
     from unittest.mock import AsyncMock, patch
@@ -599,6 +611,7 @@ async def test_autonomous_incident_intake_triggers_sdlc():
 
     from app.main import app
 
+    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     client = TestClient(app, headers={"X-User-Roles": '["engineer"]'})
 
     payload = {

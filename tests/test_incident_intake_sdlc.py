@@ -24,7 +24,6 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -48,9 +47,24 @@ _SDLC_SUCCESS = {
     "approval_card": None,
     "judge_verdict": {"verdict": "PASS", "score": 1.0},
     "crew_trace": [
-        {"agent_name": "arch-synthesizer", "role": "architect", "task_name": "propose_patches", "status": "completed"},
-        {"agent_name": "cross-model-judge", "role": "judge", "task_name": "audit_patches", "status": "completed"},
-        {"agent_name": "test-triager", "role": "triager", "task_name": "run_tests", "status": "completed"},
+        {
+            "agent_name": "arch-synthesizer",
+            "role": "architect",
+            "task_name": "propose_patches",
+            "status": "completed",
+        },
+        {
+            "agent_name": "cross-model-judge",
+            "role": "judge",
+            "task_name": "audit_patches",
+            "status": "completed",
+        },
+        {
+            "agent_name": "test-triager",
+            "role": "triager",
+            "task_name": "run_tests",
+            "status": "completed",
+        },
     ],
     "hermes_skill": {"skill_name": "hermes-inc-abcd1234-fix-bug"},
     "hermes_trajectory": {"format": "sharegpt"},
@@ -75,7 +89,7 @@ _SDLC_PENDING_HITL = {
 
 def test_submit_incident_requires_auth(monkeypatch):
     """Unauthenticated requests must be rejected (401)."""
-    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
     app.dependency_overrides.clear()
     with TestClient(app) as client:
         resp = client.post(
@@ -225,7 +239,7 @@ def test_incident_payload_passes_submission_metadata_to_sdlc(monkeypatch):
     client = _client_with_roles(["engineer"])
     captured = {}
 
-    async def _capture_run(payload):
+    async def _capture_run(self, payload):
         captured["payload"] = payload
         return _SDLC_SUCCESS
 
@@ -306,7 +320,7 @@ def test_sdlc_timeout_returns_timeout_status(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     client = _client_with_roles(["engineer"])
 
-    async def _timeout_run(payload):
+    async def _timeout_run(self, payload):
         raise asyncio.TimeoutError()
 
     with patch("agent.workflow.LangGraphSDLCWorkflow.run", _timeout_run):

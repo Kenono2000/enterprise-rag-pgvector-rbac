@@ -24,6 +24,7 @@ except Exception:
     _HAS_TESTCONTAINERS = False
 
 
+@pytest.mark.integration
 @pytest.mark.skipif(
     not _HAS_TESTCONTAINERS,
     reason="testcontainers-python not installed or Docker daemon unavailable"

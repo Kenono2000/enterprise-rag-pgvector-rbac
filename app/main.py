@@ -25,7 +25,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Literal, Optional
+from typing import List, Literal, Optional
 
 from fastapi import (
     APIRouter,
@@ -533,10 +533,11 @@ async def lifespan(app: FastAPI):
         logger.warning("Database pool initialization deferred: %s", exc)
 
     # Scan all source code and print events & errors to the service console
-    try:
-        scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
-    except Exception as exc:  # pragma: no cover - best-effort scan
-        logger.warning("Codebase scan deferred: %s", exc)
+    if os.getenv("SKIP_STARTUP_SCAN", "false").lower() not in {"1", "true", "yes"}:
+        try:
+            scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
+        except Exception as exc:  # pragma: no cover - best-effort scan
+            logger.warning("Codebase scan deferred: %s", exc)
 
     # FastMCP's StreamableHTTPSessionManager task group is only initialized by
     # the sub-application's own ASGI lifespan; a plain app.mount() never runs

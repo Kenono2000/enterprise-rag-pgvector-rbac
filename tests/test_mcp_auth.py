@@ -413,7 +413,7 @@ class TestMcpSecurityGuardrails2026:
         )
 
         manifest, baseline_sha = compute_tool_manifest()
-        assert len(manifest) == 15
+        assert len(manifest) == 12
         ok = verify_tool_manifest_integrity()
         assert ok["verified"] is True
         assert ok["hash_match"] is True

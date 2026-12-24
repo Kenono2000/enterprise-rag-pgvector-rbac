@@ -91,12 +91,30 @@ def test_observability_tracer_records_metrics_and_spans():
 
 
 def test_chat_completion_stream_sync_generator():
-    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream using the live
-    model API."""
-    tokens = list(chat_completion_stream_sync("What are the quarterly figures?", model="gpt-5.4"))
-    assert len(tokens) > 0
-    full_text = "".join(tokens)
-    assert len(full_text.strip()) > 0
+    """Verify chat_completion_stream_sync yields tokens suitable for st.write_stream offline."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    fake_chunks = [
+        SimpleNamespace(choices=[]),
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="Quarterly "))]),
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=""))]),
+        SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content="figures: $1M"))]),
+    ]
+    fake_client = MagicMock()
+    fake_client.chat.completions.create.return_value = iter(fake_chunks)
+
+    with patch(
+        "app.db.llm._get_sync_chat_client_and_model",
+        return_value=(fake_client, "gpt-5.4"),
+    ):
+        tokens = list(
+            chat_completion_stream_sync("What are the quarterly figures?", model="gpt-5.4")
+        )
+
+    assert tokens == ["Quarterly ", "figures: $1M"]
+    assert "".join(tokens).strip() == "Quarterly figures: $1M"
+    fake_client.chat.completions.create.assert_called_once()
 
 
 def test_observability_metrics_endpoint(monkeypatch):

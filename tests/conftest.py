@@ -9,3 +9,4 @@ os.environ["DATABASE_URL"] = ""
 os.environ["OTEL_ENABLED"] = "false"
 os.environ["RETRIEVAL_BACKEND"] = "pgvector"
 os.environ.setdefault("REQUIRE_GOOGLE_AUTH", "true")
+os.environ.setdefault("SKIP_STARTUP_SCAN", "true")
