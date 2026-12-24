@@ -6,7 +6,7 @@ import os
 import requests
 
 # Configuration
-URL = "http://localhost:8000/webhooks/github"
+URL = "http://localhost:8000/api/v1/incidents"
 SECRET = os.getenv("GITHUB_WEBHOOK_SECRET", "") # Must match the env var in your app
 
 # Mock GitHub Issue Payload (enhanced with full GitHub webhook structure)

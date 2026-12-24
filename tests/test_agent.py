@@ -590,8 +590,8 @@ def test_autonomy_maturity_evaluator(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_autonomous_github_webhook():
-    """Verify GitHub webhook triggers autonomous SDLC agent without HITL approval."""
+async def test_autonomous_incident_intake_triggers_sdlc():
+    """Verify incident intake triggers autonomous SDLC workflow without HITL approval."""
     import asyncio
     from unittest.mock import AsyncMock, patch
 
@@ -599,51 +599,40 @@ async def test_autonomous_github_webhook():
 
     from app.main import app
 
-    client = TestClient(app)
+    client = TestClient(app, headers={"X-User-Roles": '["engineer"]'})
 
     payload = {
-        "action": "opened",
-        "issue": {
-            "number": 99,
-            "title": "Autonomous bugfix",
-            "body": "Fix bug autonomously without HITL",
-        },
-        "repository": {"full_name": "Kenono2000/enterprise-rag-pgvector-rbac"},
+        "type": "bug",
+        "title": "Autonomous bugfix",
+        "description": "Fix bug autonomously without HITL",
+        "severity": "P1",
     }
 
     mock_workflow_run = AsyncMock(return_value={
         "status": "completed",
-        "issue_id": "99",
-        "branch": "fix-issue-99",
+        "issue_id": "INC-ABCD1234",
+        "branch": "fix-inc-abcd1234",
         "approval_card": None,
     })
 
     with patch("agent.workflow.LangGraphSDLCWorkflow.run", mock_workflow_run):
-        resp = client.post(
-            "/webhooks/github",
-            json=payload,
-            headers={"X-GitHub-Event": "issues"},
-        )
+        resp = client.post("/api/v1/incidents", json=payload)
         assert resp.status_code == 200
         data = resp.json()
-        assert data["status"] == "processed"
-        assert data["result"]["status"] == "completed"
-        assert data["result"]["issue_id"] == "99"
+        assert data["status"] == "accepted"
+        assert data["type"] == "bug"
+        assert data["sdlc"]["status"] == "completed"
+        assert data["sdlc"]["issue_id"] == "INC-ABCD1234"
 
     # Test timeout classification
     with patch(
         "agent.workflow.LangGraphSDLCWorkflow.run",
         AsyncMock(side_effect=asyncio.TimeoutError()),
     ):
-        resp = client.post(
-            "/webhooks/github",
-            json=payload,
-            headers={"X-GitHub-Event": "issues"},
-        )
+        resp = client.post("/api/v1/incidents", json=payload)
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "timeout"
-        assert data["policy"] == "autonomous_pr_review"
         assert "timed out" in data["message"]
 
 

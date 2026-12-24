@@ -91,9 +91,6 @@ TOOL_REQUIRED_ROLES: Dict[str, List[str]] = {
         "admin",
         "executive"
     ],
-    "incident_investigate": ["engineer", "admin"],
-    "incident_webhook": ["engineer", "admin"],
-    "incident_eval": ["engineer", "compliance_auditor", "admin", "executive"],
 }
 
 # Standardized MCP ToolAnnotations (MCP 2025-03-26 / 2026 spec)
@@ -180,27 +177,6 @@ TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
     "memory_store_summary": {
         "title": "Store Thread Summary",
         "readOnlyHint": False,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False
-    },
-    "incident_investigate": {
-        "title": "Investigate Production Incident",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": True,
-        "openWorldHint": False
-    },
-    "incident_webhook": {
-        "title": "Handle Alert Webhook",
-        "readOnlyHint": True,
-        "destructiveHint": False,
-        "idempotentHint": False,
-        "openWorldHint": False
-    },
-    "incident_eval": {
-        "title": "Evaluate Incident Replay Suite",
-        "readOnlyHint": True,
         "destructiveHint": False,
         "idempotentHint": True,
         "openWorldHint": False
@@ -2480,111 +2456,6 @@ async def memory_store_summary(
             error=err_msg,
         )
         return f"⛔ {err_msg}"
-
-
-@secured_mcp_tool("incident_investigate")
-async def incident_investigate(
-    incident_id: str,
-    title: str,
-    service: str,
-    alert_fired_at: str,
-    symptom: str,
-    severity: str = "high",
-    use_orchestrator: bool = True,
-    max_steps: int = 12,
-    auth_token: Optional[str] = None,
-    user_roles: Optional[List[str]] = None,
-) -> str:
-    """Run the guarded Incident Investigator Agent on a structured production alert."""
-    from datetime import datetime
-
-    from incident_agent import (
-        Incident,
-        IncidentInvestigator,
-        IncidentSeverity,
-        RunBudgets,
-    )
-
-    t_start = time.perf_counter()
-    roles = mcp_roles_ctx.get()
-    try:
-        fired_at = datetime.fromisoformat(alert_fired_at.replace("Z", "+00:00"))
-        incident = Incident(
-            incident_id=incident_id,
-            title=title,
-            service=service,
-            severity=IncidentSeverity(severity),
-            alert_fired_at=fired_at,
-            symptom=symptom,
-        )
-        investigator = IncidentInvestigator(budgets=RunBudgets(max_steps=max_steps))
-        report = investigator.investigate(incident, use_orchestrator=use_orchestrator)
-        payload = report.model_dump(mode="json") if hasattr(report, "model_dump") else dict(report)
-        tracer.record_mcp_tool_execution(
-            tool_name="incident_investigate",
-            parameters={"incident_id": incident_id, "service": service},
-            result="ok",
-            roles=roles,
-            duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-        )
-        return json.dumps(payload, indent=2)
-    except Exception as exc:
-        return f"⛔ Incident investigation failed: {exc}"
-
-
-@secured_mcp_tool("incident_webhook")
-async def incident_webhook(
-    payload_json: str,
-    signature: Optional[str] = None,
-    auth_token: Optional[str] = None,
-    user_roles: Optional[List[str]] = None,
-) -> str:
-    """HMAC-SHA256-verified alert webhook entry point for Incident Investigator Agent."""
-    from incident_agent import handle_alert_webhook
-
-    t_start = time.perf_counter()
-    roles = mcp_roles_ctx.get()
-    secret = os.getenv("INCIDENT_WEBHOOK_SECRET", "dev-incident-secret")
-    result = handle_alert_webhook(
-        body=payload_json.encode("utf-8"),
-        signature=signature,
-        secret=secret
-    )
-    tracer.record_mcp_tool_execution(
-        tool_name="incident_webhook",
-        parameters={"status": result.get("status")},
-        result=result.get("status", "unknown"),
-        roles=roles,
-        duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-    )
-    return json.dumps(result, indent=2)
-
-
-@secured_mcp_tool("incident_eval")
-async def incident_eval(
-    use_orchestrator: bool = True,
-    runs_per_case: int = 1,
-    auth_token: Optional[str] = None,
-    user_roles: Optional[List[str]] = None,
-) -> str:
-    """Run the 30-case Incident Investigator replay evaluation scoreboard."""
-    from dataclasses import asdict, is_dataclass
-
-    from incident_agent import ReplayEvaluator
-
-    t_start = time.perf_counter()
-    roles = mcp_roles_ctx.get()
-    evaluator = ReplayEvaluator(runs=runs_per_case)
-    scoreboard = await evaluator.run_suite()
-    result = asdict(scoreboard) if is_dataclass(scoreboard) else vars(scoreboard)
-    tracer.record_mcp_tool_execution(
-        tool_name="incident_eval",
-        parameters={"use_orchestrator": use_orchestrator, "runs_per_case": runs_per_case},
-        result="ok",
-        roles=roles,
-        duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-    )
-    return json.dumps(result, indent=2)
 
 
 @mcp.tool(annotations=TOOL_ANNOTATIONS["get_gateway_metadata"])

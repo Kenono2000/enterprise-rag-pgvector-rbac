@@ -8,7 +8,8 @@ Endpoints:
                              strict extra='forbid' schemas, sliding-window rate
                              limiting, and request-level token circuit breakers.
 - GET  /health             : Service health and database connectivity check.
-- POST /webhooks/github    : Optional webhook listener for the autonomous SDLC agent.
+- POST /api/v1/incidents   : Single intake for bug, feature, or incident reports;
+                             automatically triggers the LangGraph SDLC patch pipeline.
 """
 
 from __future__ import annotations
@@ -20,15 +21,16 @@ import logging
 import os
 import re
 import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Optional
+from typing import Any, List, Literal, Optional
 
 from fastapi import (
     APIRouter,
     Depends,
     FastAPI,
-    Header,
     HTTPException,
     Request,
     Response,
@@ -1748,208 +1750,99 @@ async def memory_store_summary_endpoint(request: MemorySummaryRequest):
 
 
 # ---------------------------------------------------------------------------
-# Incident Investigator Agent Endpoints (API / MCP Parity)
+# Unified Incident Intake Endpoint (bug / feature / incident -> SDLC)
 # ---------------------------------------------------------------------------
 
 
-class IncidentInvestigateRequest(BaseModel):
+class IncidentSubmission(BaseModel):
+    """Single intake schema for bug, feature, or incident reports.
+
+    Every submission automatically triggers the LangGraph SDLC patch pipeline:
+    propose -> apply -> audit -> test -> repair -> PR -> HITL (high-risk files).
+    """
     model_config = ConfigDict(extra="forbid")
 
-    incident_id: str = Field(..., min_length=1, max_length=128)
-    title: str = Field(..., min_length=1, max_length=512)
-    service: str = Field(..., min_length=1, max_length=128)
-    severity: str = Field(default="high", pattern="^(low|medium|high|critical)$")
-    alert_fired_at: str = Field(..., min_length=1, max_length=64)
-    symptom: str = Field(..., min_length=1, max_length=2000)
-    use_orchestrator: bool = Field(default=True)
-    max_steps: int = Field(default=12, ge=1, le=20)
-
-
-class IncidentEvalRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    use_orchestrator: bool = Field(default=True)
-    runs_per_case: int = Field(default=1, ge=1, le=5)
-
-
-@secured_router.post("/api/v1/incidents/investigate", tags=["Incident Investigator"])
-async def incident_investigate_endpoint(request: IncidentInvestigateRequest):
-    """Run the guarded Incident Investigator Agent on a structured alert."""
-    user = current_user_ctx.get()
-    from datetime import datetime
-
-    from incident_agent import (
-        Incident,
-        IncidentInvestigator,
-        IncidentSeverity,
-        InvestigationGuardrails,
-        RunBudgets,
+    type: Literal["bug", "feature", "incident"] = Field(
+        ..., description="Submission type: bug, feature, or incident"
     )
+    title: str = Field(..., min_length=1, max_length=200)
+    description: str = Field(..., min_length=1)
+    severity: Literal["P1", "P2", "P3", "P4"] = "P3"
+    service: Optional[str] = Field(default=None, max_length=128)
+    source: Literal["alert", "user", "dashboard"] = "user"
 
-    allowed = {"engineer", "admin"}
+
+@secured_router.post("/api/v1/incidents", tags=["Incident Intake"])
+async def submit_incident(submission: IncidentSubmission):
+    """Single entry point for all bug, feature, and incident submissions.
+
+    Automatically triggers the SDLC pipeline — no separate GitHub ticket webhook
+    and no separate investigation agent. The SDLC workflow produces a code patch,
+    runs tests in a sandbox, and opens a Pull Request for review/merge.
+    """
+    user = current_user_ctx.get()
+    allowed = {"engineer", "admin", "executive"}
     if not any(r in allowed for r in user.roles):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient role for incident investigation"
+            detail="Insufficient role for incident submission"
         )
-    try:
-        fired_at = datetime.fromisoformat(request.alert_fired_at.replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid alert_fired_at: {exc}"
-        ) from exc
 
-    severity_map = {
-        "critical": IncidentSeverity.P1,
-        "high": IncidentSeverity.P2,
-        "medium": IncidentSeverity.P3,
-        "low": IncidentSeverity.P4,
+    from agent.workflow import LangGraphSDLCWorkflow
+
+    event_payload = {
+        "repository": os.getenv("SDLC_DEFAULT_REPO", "enterprise-rag-pgvector-rbac"),
+        "issue_id": f"INC-{uuid.uuid4().hex[:8].upper()}",
+        "action": "opened",
+        "issue": {
+            "number": 1,
+            "title": submission.title,
+            "body": submission.description,
+            "labels": [submission.type, submission.severity],
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+        "submission": {
+            "type": submission.type,
+            "severity": submission.severity,
+            "service": submission.service,
+            "source": submission.source,
+        },
     }
-    incident = Incident(
-        incident_id=request.incident_id,
-        title=request.title,
-        service=request.service,
-        severity=severity_map[request.severity],
-        alert_fired_at=fired_at,
-        summary=request.symptom,
-    )
-    investigator = IncidentInvestigator(
-        guardrails=InvestigationGuardrails(budgets=RunBudgets(max_steps=request.max_steps)),
-        use_orchestrator=request.use_orchestrator,
-    )
-    return await investigator.investigate(incident)
 
+    workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=True)
 
-@secured_router.post("/api/v1/incidents/webhook", tags=["Incident Investigator"])
-async def incident_webhook_endpoint(request: Request):
-    """HMAC-SHA256-verified alert webhook entry point for Incident Investigator Agent."""
-    user = current_user_ctx.get()
-    from incident_agent import handle_alert_webhook
-
-    allowed = {"engineer", "admin"}
-    if not any(r in allowed for r in user.roles):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient role for incident webhook"
-        )
-    body = await request.body()
     try:
-        payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"Invalid JSON payload: {exc}",
-        ) from exc
-    signature = request.headers.get("X-Signature") or request.headers.get("X-Hub-Signature-256")
-    secret = os.getenv("INCIDENT_WEBHOOK_SECRET", "dev-incident-secret")
-    result = handle_alert_webhook(
-        body=body, signature=signature, secret=secret, payload=payload
-    )
-    if result.get("status") == "rejected":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=result.get("reason", "Invalid signature")
+        result = await asyncio.wait_for(
+            workflow.run(event_payload),
+            timeout=float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0")),
         )
-    return result
+    except asyncio.TimeoutError:
+        return {
+            "status": "timeout",
+            "incident_id": event_payload["issue_id"],
+            "message": (
+                f"SDLC workflow timed out after "
+                f"{os.getenv('SDLC_WEBHOOK_TIMEOUT_SECONDS', '420')}s"
+            ),
+        }
 
-
-@secured_router.post("/api/v1/incidents/eval", tags=["Incident Investigator"])
-async def incident_eval_endpoint(request: IncidentEvalRequest):
-    """Run the 30-case Incident Investigator replay evaluation scoreboard."""
-    user = current_user_ctx.get()
-    from dataclasses import asdict, is_dataclass
-
-    from incident_agent import ReplayEvaluator
-
-    allowed = {"engineer", "compliance_auditor", "admin", "executive"}
-    if not any(r in allowed for r in user.roles):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Insufficient role for incident eval"
-        )
-    evaluator = ReplayEvaluator(runs=request.runs_per_case)
-    scoreboard = await evaluator.run_suite()
-    return asdict(scoreboard) if is_dataclass(scoreboard) else vars(scoreboard)
+    return {
+        "status": "accepted",
+        "incident_id": event_payload["issue_id"],
+        "type": submission.type,
+        "sdlc": result,
+    }
 
 
 # ---------------------------------------------------------------------------
-# Autonomous SDLC GitHub Webhook Endpoint (Policy: autonomous_pr_review)
+# Autonomous SDLC (triggered via /api/v1/incidents intake above)
 # ---------------------------------------------------------------------------
 
 SDLC_WEBHOOK_TIMEOUT = float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0"))
 SDLC_TEST_TIMEOUT = float(os.getenv("SDLC_TEST_TIMEOUT_SECONDS", "30.0"))
 
 
-async def _run_workflow_autonomous(
-    payload: dict,
-    workflow: Any,
-) -> dict:
-    """Run the SDLC workflow without human-in-the-loop approval.
 
-    This function ensures the workflow never pauses for HITL approval,
-    aligning with the 'never ask user for approval' policy.
-    The workflow will:
-    - Auto-classify test timeouts as "timeout"
-    - Return "completed" or "timeout" status based on outcome
-    """
-    result = await workflow.run(payload)
-    return result
-
-
-@app.post("/webhooks/github", tags=["SDLC Agent"])
-async def github_webhook(
-    request: Request,
-    x_github_event: str = Header(None, alias="X-GitHub-Event"),
-    x_hub_signature_256: str = Header(None, alias="X-Hub-Signature-256"),
-):
-    """Trigger autonomous SDLC agent on GitHub issue creation.
-
-    With 'never ask user for approval' policy:
-    - Workflow will NOT pause for HITL approval
-    - Test timeouts are classified as "timeout" failure category
-    - Workflow completes autonomously or times out
-    """
-    from agent.parser import verify_github_signature
-    from agent.workflow import LangGraphSDLCWorkflow
-
-    body = await request.body()
-    client_host = request.client.host if request.client else None
-    is_localhost = client_host in {"127.0.0.1", "::1", "localhost", "testclient"}
-    if not is_localhost:
-        secret = os.getenv("GITHUB_WEBHOOK_SECRET", "")
-        if not secret:
-            raise HTTPException(
-                status_code=401,
-                detail="GITHUB_WEBHOOK_SECRET is not configured",
-            )
-        if not verify_github_signature(body, x_hub_signature_256, secret):
-            raise HTTPException(status_code=401, detail="Invalid GitHub signature")
-
-    payload = await request.json()
-    if x_github_event == "issues" and payload.get("action") == "opened":
-        try:
-            workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=False)
-            result = await asyncio.wait_for(
-                _run_workflow_autonomous(payload, workflow),
-                timeout=SDLC_WEBHOOK_TIMEOUT,
-            )
-            return {"status": "processed", "result": result}
-        except asyncio.TimeoutError:
-            return {
-                "status": "timeout",
-                "message": f"SDLC workflow timed out after {SDLC_WEBHOOK_TIMEOUT}s",
-                "policy": "autonomous_pr_review",
-                "suggestion": "Increase SDLC_WEBHOOK_TIMEOUT or simplify the issue",
-            }
-        except Exception as e:
-            return {
-                "status": "error",
-                "message": str(e),
-                "policy": "autonomous_pr_review",
-            }
-
-    return {"status": "ignored", "event": x_github_event}
 
 
 class SDLCApproveRequest(BaseModel):

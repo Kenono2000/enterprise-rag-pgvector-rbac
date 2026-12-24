@@ -119,7 +119,7 @@ LIMIT $8;                                           -- final fused top-k
 - **RBAC:** one canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards.
 - **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
 - **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
-- **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), 12-step loop cap, repeat-tool guard, `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The 12-step loop cap and repeat-tool guard apply to the incident investigator (`ReasonActLoop` in `incident_agent/loop.py`), not to the SDLC code-patch workflow — the SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
+- **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
 - **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers.
 - **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls.
 ## Subsystems
@@ -128,7 +128,7 @@ LIMIT $8;                                           -- final fused top-k
 - **FastMCP gateway:** Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers.
 - **Observability:** OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, plus audit tables.
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
-- **Incident investigator:** fixed triage pipeline escalating to a 12-step Reason-Act-Observe loop; 6 read-only MCP tools; logs/metrics/changes analysts; `oncall-lead` HITL approval before rollback or flag-flip; 30-case replay suite (**1.000** pass rate).
+- **Single incident intake:** `POST /api/v1/incidents` accepts bugs, features, and incidents; automatically triggers the LangGraph SDLC patch pipeline (propose → audit → test → PR → HITL on high-risk files).
 - **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 ## Tech stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
@@ -142,7 +142,7 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | Why `jsonb_ops` over `jsonb_path_ops`? | `jsonb_path_ops` only speeds up containment (`@>`); `?\|` needs `jsonb_ops`. |
 | Why RRF for hybrid search? | Dense and sparse scores are on different scales; rank-based fusion avoids distortion. |
 | How do you stop an agent looping or overspending? | Rate limit + token budgets + step cap + repeat guard + kill switch. |
-| Why autonomous SDLC but HITL in incidents? | SDLC runs on an isolated branch/PR bounded by tests; incident remediation mutates live production, so it defaults read-only and needs approval. |
+| Why HITL in SDLC? | Code patches run on an isolated branch/PR bounded by tests; high-risk files require human approval before merge. |
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 
 ## Key numbers
