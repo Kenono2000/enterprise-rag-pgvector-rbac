@@ -151,6 +151,79 @@ def _select_file_excerpt(
     return start + 1, end, "\n".join(lines[start:end])
 
 
+_TEST_REQUIREMENT_RE = re.compile(
+    r"\b(?:add|write|include|create|update|extend|introduce)\b[^.\n]{0,80}\btests?\b"
+    r"|\btest coverage\b"
+    r"|\btests? (?:that|confirming|to confirm|verifying|for)\b",
+    re.IGNORECASE,
+)
+_ISSUE_PATH_RE = re.compile(
+    r"\b(?:app|agent|tests?|libs|scripts|quality_gate)/[A-Za-z0-9_./-]+"
+    r"\.(?:py|ts|tsx|js|jsx|json|ya?ml|toml|md)\b"
+)
+
+
+def _is_test_file_path(path: str) -> bool:
+    norm = (path or "").replace("\\", "/").lower()
+    name = norm.rsplit("/", 1)[-1]
+    return (
+        norm.startswith(("tests/", "test/"))
+        or "/tests/" in norm
+        or "/test/" in norm
+        or name.startswith("test_")
+        or name.endswith("_test.py")
+    )
+
+
+def _requirement_coverage_violations(
+    event: SDLCEvent,
+    patches: List[Any],
+) -> List[str]:
+    """Deterministic requirement checks against the final proposed patch set.
+
+    Catches silent scope loss during repair loops: if the issue explicitly asks
+    for tests and no test file is patched, or references source files that none
+    of the patches touch, the run must not be reported as a clean success.
+    """
+    issue_text = (
+        f"{getattr(event, 'title', '') or ''}\n"
+        f"{getattr(event, 'description', '') or ''}"
+    )
+    violations: List[str] = []
+
+    def _patch_field(patch: Any, field: str) -> str:
+        if isinstance(patch, dict):
+            value = patch.get(field)
+        else:
+            value = getattr(patch, field, None)
+        return str(value or "")
+
+    patch_paths = [
+        _patch_field(p, "file_path").replace("\\", "/").lower()
+        for p in (patches or [])
+    ]
+    if _TEST_REQUIREMENT_RE.search(issue_text) and not any(
+        _is_test_file_path(p) for p in patch_paths
+    ):
+        violations.append(
+            "Requirement coverage gap: issue explicitly requests tests but no "
+            "test file is modified by the proposed patches."
+        )
+
+    mentioned_paths = sorted({
+        match.replace("\\", "/").lower()
+        for match in _ISSUE_PATH_RE.findall(issue_text)
+    })
+    if mentioned_paths:
+        changed = set(patch_paths)
+        if not any(path in changed for path in mentioned_paths):
+            violations.append(
+                "Requirement coverage gap: issue references "
+                f"{', '.join(mentioned_paths)} but none of those files is modified."
+            )
+    return violations
+
+
 # ---------------------------------------------------------------------------
 # Strict Data Models (extra='forbid')
 # ---------------------------------------------------------------------------
@@ -818,15 +891,24 @@ class PayloadPatchAgent:
         payload: dict[str, Any],
         test_output: str,
         recalled_skills: Optional[List[str]] = None,
+        previous_patches: Optional[List[PatchProposal]] = None,
     ) -> List[PatchProposal]:
         """Self-correct patches based on compacted pytest or AST/Judge failure traces."""
         if "repair_patches" in payload:
             return [PatchProposal(**p) for p in payload.get("repair_patches", [])]
 
         issue = payload.get("issue", {})
+        title = str(issue.get("title", ""))
+        body = str(issue.get("body", ""))
+        fenced_title = PromptInjectionSanitizer.fence_untrusted_text(
+            title, source="github_issue_title"
+        )
+        fenced_body = PromptInjectionSanitizer.fence_untrusted_text(
+            body, source="github_issue_body"
+        )
         role_header = SDLCCrewOrchestrator.format_role_prompt(
             SDLCCrewOrchestrator.ARCHITECT,
-            f"Repair failing patch for '{issue.get('title', '')}'",
+            f"Repair failing patch for '{title}'",
         )
         skills_block = (
             "\n\nRECALLED HERMES SKILLS:\n" + "\n---\n".join(recalled_skills)
@@ -835,15 +917,25 @@ class PayloadPatchAgent:
         )
         context_block = ""
         if "FILE CONTENTS:" not in test_output:
-            issue_text = (
-                f"{issue.get('title', '')}\n{issue.get('body', '')}\n{test_output}"
-            )
+            issue_text = f"{title}\n{body}\n{test_output}"
             file_context = self._build_relevant_file_context(issue_text)
             if file_context:
                 context_block = (
                     "RELEVANT FILE EXCERPTS (copy search blocks verbatim from here):\n"
                     f"{file_context}\n\n"
                 )
+        prev_files = sorted({
+            p.file_path for p in (previous_patches or []) if p.file_path
+        })
+        previous_block = (
+            "Previous proposal touched these files: "
+            f"{', '.join(prev_files)}. Return a complete corrected patch set that "
+            "still satisfies ALL requirements in the Issue Description (including "
+            "adding/updating tests when requested). Do NOT silently drop a required "
+            "file or test; instead fix its search block using the exact file excerpt.\n\n"
+            if prev_files
+            else ""
+        )
         # `test_output` is already compacted and bounded by the workflow; do not
         # slice its tail again or the pre-patch file context gets cut off.
         prompt = (
@@ -851,7 +943,10 @@ class PayloadPatchAgent:
             f"{role_header}{skills_block}\n\n"
             f"REPOSITORY FILES (existing paths):\n{self._repository_file_listing()}\n\n"
             f"{context_block}"
-            f"Verification failed for issue '{issue.get('title', '')}'.\n"
+            f"Issue Title:\n{fenced_title}\n"
+            f"Issue Description:\n{fenced_body}\n\n"
+            f"{previous_block}"
+            f"Verification failed for issue '{title}'.\n"
             f"Failure Trace:\n{test_output}\n"
         )
         coding_model = _required_env("SDLC_CODING_MODEL")
@@ -1729,7 +1824,20 @@ class LangGraphSDLCWorkflow:
                 clean_desc, source=f"github_issue_{event.issue_id}"
             )
         event = event.model_copy(update={"title": clean_title, "description": clean_desc})
-        branch = self._active_branch()
+        branch = self._branch_name(event)
+        try:
+            local = self._git("branch", "--list", branch)
+            if local:
+                self._git("checkout", branch)
+            else:
+                self._git("checkout", "-b", branch)
+        except Exception as exc:
+            logger.warning(
+                "Could not create/switch to feature branch %s (%s); falling back to active branch.",
+                branch,
+                exc,
+            )
+            branch = self._active_branch()
         logger.info("Initializing SDLC workflow: issue=%s branch=%s", event.issue_id, branch)
 
         with tracer.trace_span("sdlc.initialize", {"issue_id": event.issue_id, "branch": branch}):
@@ -1850,6 +1958,18 @@ class LangGraphSDLCWorkflow:
 
         for prior_violation in state.get("violations") or []:
             _add_violation(prior_violation)
+
+        event = state.get("event")
+        if event is not None:
+            applied = state.get("applied_files")
+            applied_patches = state["patches"]
+            if applied is not None:
+                applied_set = set(applied)
+                applied_patches = [
+                    p for p in state["patches"] if p.file_path in applied_set
+                ]
+            for gap in _requirement_coverage_violations(event, applied_patches):
+                _add_violation(gap)
 
         with tracer.trace_span("sdlc.audit_patches", {"attempt": state.get("attempt", 0)}):
             patch_files: Dict[str, str] = {}
@@ -2007,8 +2127,13 @@ class LangGraphSDLCWorkflow:
         if priv_err:
             raise PermissionError("; ".join(priv_err))
         import asyncio
+        extra_test_files = [
+            path
+            for path in (state.get("applied_files") or [])
+            if _is_test_file_path(path)
+        ]
         with tracer.trace_span("sdlc.run_tests", {"attempt": state.get("attempt", 0)}):
-            result = await asyncio.to_thread(self._run_tests_logic)
+            result = await asyncio.to_thread(self._run_tests_logic, extra_test_files)
             triage = self.triager.classify_failure(result.returncode, result.output)
         trace = list(state.get("crew_trace") or [])
         task_out = self.crew.record_task(
@@ -2146,6 +2271,7 @@ class LangGraphSDLCWorkflow:
                 state["payload"],
                 compacted,
                 recalled_skills=state.get("recalled_skills"),
+                previous_patches=state.get("patches"),
             )
 
         if not patches:
@@ -2543,7 +2669,8 @@ class LangGraphSDLCWorkflow:
                 if not target.exists():
                     msg = (
                         f"[{patch.file_path}] Cannot apply search/replace: file does not exist. "
-                        "Use a path from the repository file listing or create the file with content."
+                        "Use a path from the repository file listing or create the file "
+                        "with content."
                     )
                     logger.warning(msg)
                     violations.append(msg)
@@ -2675,10 +2802,19 @@ class LangGraphSDLCWorkflow:
             except Exception as exc:
                 logger.warning("Rollback failed for %s: %s", rel_path, exc)
 
-    def _run_tests_logic(self) -> TestResult:
+    def _run_tests_logic(
+        self,
+        extra_test_files: Optional[List[str]] = None,
+    ) -> TestResult:
         cmd = shlex.split(self.test_command)
         if cmd and cmd[0] in ("python", "python3"):
             cmd[0] = sys.executable
+        # Always execute test files modified/added by applied patches, even when
+        # SDLC_TEST_COMMAND lists an explicit subset of test targets.
+        if extra_test_files and "pytest" in " ".join(cmd):
+            for path in extra_test_files:
+                if path not in cmd:
+                    cmd.append(path)
         try:
             res = subprocess.run(  # noqa: S603
                 cmd,
@@ -2703,9 +2839,28 @@ class LangGraphSDLCWorkflow:
             "false"
         ).lower() == "true"
         if not should_push:
+            logger.info(
+                "SDLC push skipped for branch '%s' (SDLC_PUSH is not enabled).",
+                branch,
+            )
             return False
         self._git("push", "-u", "origin", branch)
+        logger.info("Pushed SDLC branch '%s' to origin.", branch)
         return True
+
+    def _repo_slug(self, event: SDLCEvent) -> str:
+        """Resolve the GitHub 'owner/repo' slug for PR creation."""
+        repo = str(getattr(event, "repository", "") or "").strip().strip("/")
+        if "/" in repo:
+            return repo
+        try:
+            remote = self._git("remote", "get-url", "origin")
+            match = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?$", remote)
+            if match:
+                return match.group(1)
+        except Exception as exc:
+            logger.debug("Could not derive repo slug from git remote: %s", exc)
+        return repo
 
     def _create_pr(
         self,
@@ -2717,6 +2872,14 @@ class LangGraphSDLCWorkflow:
     ) -> Optional[str]:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
+            logger.warning("GitHub PR creation skipped: GITHUB_TOKEN is not set.")
+            return None
+        repo_slug = self._repo_slug(event)
+        if "/" not in repo_slug:
+            logger.warning(
+                "GitHub PR creation skipped: repository '%s' has no owner prefix.",
+                repo_slug,
+            )
             return None
         violation_section = ""
         if violations or test_summary or affected_files:
@@ -2745,16 +2908,23 @@ class LangGraphSDLCWorkflow:
             ),
         }).encode("utf-8")
         req = request.Request(
-            f"https://api.github.com/repos/{event.repository}/pulls",
+            f"https://api.github.com/repos/{repo_slug}/pulls",
             data=body,
             method="POST",
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         )
         try:
             with request.urlopen(req, timeout=15) as resp:  # noqa: S310
-                return json.loads(resp.read().decode())["html_url"]
+                pr_url = json.loads(resp.read().decode())["html_url"]
+                logger.info("Created GitHub PR %s for branch '%s'.", pr_url, branch)
+                return pr_url
         except Exception as exc:
-            logger.warning("GitHub PR creation API failed: %s", exc)
+            logger.warning(
+                "GitHub PR creation API failed for %s (head=%s): %s",
+                repo_slug,
+                branch,
+                exc,
+            )
             return None
 
     async def run(self, payload: dict[str, Any]) -> dict[str, Any]:

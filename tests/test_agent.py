@@ -209,7 +209,7 @@ async def test_langgraph_workflow_execution(tmp_path):
     result = await workflow.run(payload)
 
     assert result["status"] == "completed"
-    assert result["branch"] in {"main", "master"}
+    assert result["branch"].startswith("feature/AGENT-123-")
     assert result["pushed"] is False
     assert result["subagent_routing"]["triager"] == "flash (test-triager)"
     assert result["subagent_routing"]["judge"] == "pro (cross-model-judge)"
