@@ -643,7 +643,7 @@ async def trace_http_requests(request: Request, call_next):
             return JSONResponse(
                 status_code=403,
                 content={"detail": origin_err},
-                headers={"X-Request-ID": request_id},
+                headers={"X-Request-ID": request_id, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"},
             )
 
         session_ok, session_err, session_status = validate_mcp_session_request(
@@ -655,7 +655,7 @@ async def trace_http_requests(request: Request, call_next):
             return JSONResponse(
                 status_code=session_status,
                 content={"detail": session_err},
-                headers={"X-Request-ID": request_id},
+                headers={"X-Request-ID": request_id, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"},
             )
     with tracer.trace_span(
         f"HTTP {request.method} {request.url.path}",
@@ -673,6 +673,8 @@ async def trace_http_requests(request: Request, call_next):
             span_data["attributes"]["http.status_code"] = response.status_code
             span_data["attributes"]["http.duration_ms"] = elapsed_ms
             response.headers["X-Request-ID"] = request_id
+            response.headers["X-Content-Type-Options"] = "nosniff"
+            response.headers["Referrer-Policy"] = "no-referrer"
             if response.status_code >= 400:
                 logger.error(
                     "HTTP %s %s failed with status %s",

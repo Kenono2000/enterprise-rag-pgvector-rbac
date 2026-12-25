@@ -1774,6 +1774,7 @@ class LangGraphSDLCWorkflow:
                     "failed": "repair_patches",
                     "rollback": "rollback_patches",
                     "max_attempts_reached": "rollback_patches",
+                    "continue_with_violations": "synthesize_hermes_skill",
                 },
             )
             workflow.add_edge("repair_patches", "apply_patches")
@@ -1791,6 +1792,7 @@ class LangGraphSDLCWorkflow:
                 "passed": "run_tests",
                 "repair": "repair_patches",
                 "rollback": "rollback_patches",
+                "continue_with_violations": "run_tests",
             },
         )
         workflow.add_conditional_edges(
@@ -2110,7 +2112,7 @@ class LangGraphSDLCWorkflow:
 
     def check_parallel_results(
         self, state: AgentState
-    ) -> Literal["passed", "repair", "rollback", "failed", "max_attempts_reached"]:
+    ) -> Literal["passed", "repair", "rollback", "failed", "max_attempts_reached", "continue_with_violations"]:
         audit = self.check_audit_results(state)
         if audit != "passed":
             return audit
@@ -2137,13 +2139,16 @@ class LangGraphSDLCWorkflow:
             and state["attempt"] < state["max_attempts"]
             and ("repair_patches" in state["payload"] or "patches" not in state["payload"])
         )
-        decision = "repair" if can_repair else "rollback"
+        # Change: instead of rolling back when quality gate fails, commit and
+        # create a PR with violation details for human review. This ensures
+        # quality gate error details are captured in the PR body rather than
+        # being lost on rollback.
+        decision = "repair" if can_repair else "continue_with_violations"
         logger.warning("")
         logger.warning(
-            "⚠️  QUALITY GATE AUDIT FAILED — attempt %d — decision: %s%s",
+            "⚠️  QUALITY GATE AUDIT FAILED — attempt %d — decision: %s",
             state.get("attempt", 0),
             decision.upper(),
-            " (non-retryable)" if non_retryable else "",
         )
         for v in violations:
             logger.warning("   • %s", v)

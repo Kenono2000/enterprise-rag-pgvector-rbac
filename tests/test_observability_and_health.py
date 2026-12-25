@@ -55,3 +55,10 @@ def test_health_emits_x_request_id_header():
     echoed = client.get("/health", headers={"X-Request-ID": "req-trace-123"})
     assert echoed.status_code == 200
     assert echoed.headers.get("x-request-id") == "req-trace-123"
+
+
+def test_health_emits_security_headers():
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["Referrer-Policy"] == "no-referrer"
