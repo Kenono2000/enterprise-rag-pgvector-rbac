@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from quality_gate.ai_governance.contracts import VectorSearchProvider
+
 from app.db import azure_search, databricks_search, gcp_search
 from app.db.manager import DatabaseManager
-from quality_gate.ai_governance.contracts import VectorSearchProvider
 
 
 class PgvectorSearchAdapter:

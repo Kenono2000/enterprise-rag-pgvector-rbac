@@ -21,9 +21,9 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate.rag_guardrails import reorder_chunks_extremities
 
 from agent.guardrails import GroundingGuardrail, TokenCircuitBreaker
-from quality_gate.rag_guardrails import reorder_chunks_extremities
 
 logger = logging.getLogger(__name__)
 

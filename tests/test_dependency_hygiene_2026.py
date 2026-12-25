@@ -114,7 +114,9 @@ class TestOperationalArtifacts:
     def test_weekly_staleness_workflow_present(self) -> None:
         text = _read(".github/workflows/quality-gate-staleness.yml")
         assert "cron:" in text
-        assert "behind_by" in text
+        # ahead_by (not behind_by) measures pin staleness for compare/PINNED...HEAD;
+        # the guard below pins that corrected semantics into place.
+        assert "ahead_by" in text
         assert "gh issue create" in text  # tracking-issue automation path
 
     def test_dependabot_covers_actions_ecosystem(self) -> None:

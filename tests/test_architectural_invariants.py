@@ -30,6 +30,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pydantic
 import pytest
 from fastapi.testclient import TestClient
+from quality_gate.ai_governance.contracts import VectorSearchProvider
+from quality_gate.ai_governance.validators import (
+    BANNED_ATTR_CALLS,
+    BANNED_CALLS,
+    SKIP_DIRS,
+    scan_file,
+)
 
 from app.db.adapters import (
     AzureSearchAdapter,
@@ -39,13 +46,6 @@ from app.db.adapters import (
 )
 from app.db.manager import DatabaseManager
 from app.main import app
-from quality_gate.ai_governance.contracts import VectorSearchProvider
-from quality_gate.ai_governance.validators import (
-    BANNED_ATTR_CALLS,
-    BANNED_CALLS,
-    SKIP_DIRS,
-    scan_file,
-)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PRODUCTION_SOURCE_DIRS = (

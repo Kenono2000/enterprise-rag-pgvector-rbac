@@ -8,8 +8,9 @@
 #      - .github/workflows/quality-gate-staleness.yml (weekly drift report issue)
 #      - scripts/check_quality_gate_sync.py (local/CI drift measurement)
 #      - tests/test_dependency_hygiene_2026.py (atomic ref-consistency gate)
-# 2. GitHub Action refs ARE safe to automate: SHA-pinned `uses:` entries below
-#    keep CI infrastructure current without touching policy semantics.
+# 2. GitHub Action refs ARE safe to automate: version-tagged `uses:` entries
+#    below stay current via Dependabot without touching policy semantics (the
+#    quality-gate reusable-workflow ref stays SHA-pinned separately).
 version: 2
 updates:
   - package-ecosystem: "github-actions"

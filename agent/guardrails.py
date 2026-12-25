@@ -27,13 +27,13 @@ from typing import (
 from urllib.parse import unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict
+from quality_gate.ai_governance.ast_policy import scan_source as _qg_scan_source
 
 from agent.policy_governance import (
     GroundingGuardrail,
     TokenCircuitBreaker,
     _PolicyGovernanceMixin,
 )
-from quality_gate.ai_governance.ast_policy import scan_source as _qg_scan_source
 
 try:
     from quality_gate import SlidingWindowRateLimiter

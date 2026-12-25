@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, List, Protocol, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict
-
 from quality_gate.ai_governance.contracts import VectorSearchProvider as RealVectorSearchProvider
 from quality_gate.ai_governance.rules import (
     RULE_REGISTRY,

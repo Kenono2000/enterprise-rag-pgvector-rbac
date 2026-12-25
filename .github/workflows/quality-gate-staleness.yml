@@ -18,12 +18,13 @@ jobs:
   staleness:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Compute drift vs pinned ref
         id: drift
         env:
           UPSTREAM_REPO: Kenono2000/quality-gate
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           PINNED=$(grep -hoE 'quality-gate\.git@[0-9a-f]{40}' requirements.txt requirements-gateway.txt \
@@ -33,12 +34,18 @@ jobs:
             exit 1
           fi
           echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
-          RESPONSE=$(curl -sf "https://api.github.com/repos/$UPSTREAM_REPO/compare/$PINNED...HEAD") || {
+          # Authenticated call: anonymous api.github.com requests from shared
+          # runner IPs are rate-limited and fail silently into the skip path.
+          RESPONSE=$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/$UPSTREAM_REPO/compare/$PINNED...HEAD") || {
             echo "::warning::GitHub compare API unreachable; skipping this run."
             echo "behind=-1" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          BEHIND=$(echo "$RESPONSE" | jq -r '.behind_by // empty')
+          # compare/<pinned>...HEAD semantics: ahead_by = commits UPSTREAM has
+          # that the pin lacks (exactly "how stale is the pin"); behind_by
+          # answers the inverse question and reads 0 here. Use ahead_by only.
+          BEHIND=$(echo "$RESPONSE" | jq -r '.ahead_by // empty')
           [ -n "$BEHIND" ] || BEHIND=$(echo "$RESPONSE" | jq -r '.total_commits // empty')
           echo "behind=${BEHIND:--1}" >> "$GITHUB_OUTPUT"
           {
