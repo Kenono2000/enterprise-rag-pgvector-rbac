@@ -11,4 +11,4 @@ langgraph>=1.2.24
 openai>=2.30.0,<3.0.0
 PyJWT==2.15.1
 python-dotenv==1.2.4
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4db59fdd8328dc94a0fdff40af88b69c99de70e2
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@3d8f810929f69906f6ab3c4cffbbf4721f0c8e44
