@@ -70,7 +70,6 @@ jobs:
              - requirements.txt / requirements-gateway.txt (git+...@<sha>)
              - .pre-commit-config.yaml (rev)
              - .github/workflows/quality-gate.yml (reusable workflow uses ref)
-             - quality_gate/_SYNC_STAMP.json (after de-vendoring completes: retire this file)
           3. Run: python -m pytest -q  and  python scripts/check_quality_gate_sync.py --strict
           4. tests/test_dependency_hygiene_2026.py must stay green (ref consistency).
           EOF

@@ -157,9 +157,16 @@ def main(argv: List[str] | None = None) -> int:
 
     upstream: Path = (args.upstream or DEFAULT_UPSTREAM).resolve()
     vendored: Path = args.vendored.resolve()
-    if not upstream.is_dir() or not vendored.is_dir():
+    if not vendored.is_dir():
+        # Post-de-vendoring steady state: there is no local copy to drift from.
+        # A re-appearing vendored tree is reported by the diff modes below and
+        # blocked by tests/test_dependency_hygiene_2026.py.
+        print("SINGLE-SOURCE OK: no vendored quality_gate/ tree present.")
+        return 0
+    if not upstream.is_dir():
         print(
-            f"error: package directory not found (upstream={upstream} vendored={vendored})",
+            f"error: upstream package directory not found ({upstream}); "
+            "pass --upstream <path to a quality-gate checkout>",
             file=sys.stderr,
         )
         return 2

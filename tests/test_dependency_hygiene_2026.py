@@ -1,30 +1,27 @@
-"""Dependency-hygiene gates for quality-gate pin consistency (Phase-1 remediation).
+"""Dependency-hygiene gates for quality-gate pin consistency.
 
-Every quality-gate consumption surface must resolve to ONE immutable ref,
-bumped atomically:
+Post-de-vendoring state (Phase 3, 2026-12-25): the vendored ``quality_gate/``
+tree is GONE; the app consumes the pip-installed package pinned immutably
+across every surface below, bumped atomically:
 
 * ``requirements.txt`` / ``requirements-gateway.txt`` (git dependency)
 * ``.pre-commit-config.yaml`` (hook rev)
 * ``.github/workflows/quality-gate.yml`` (reusable workflow ``uses:`` ref)
-* ``quality_gate/_SYNC_STAMP.json`` (provenance record)
 
-Operational artifacts added alongside the drift-remediation plan are also
-guarded structurally: the boot-time provenance hook in ``app/main.py``, the
-weekly staleness workflow, the Dependabot configuration, and the local
-drift-measurement script.
-
-The anti-shadowing assertion activates post-de-vendoring (Phase 3) by
-exporting ``ENFORCE_NO_SHADOW=1`` in CI; until then the vendored copy is
-intentionally active and the test skips with an explanatory reason.
+Guards:
+* all surfaces resolve to the SAME full 40-hex immutable ref;
+* no floating @main/@master refs on any pinned surface;
+* the imported ``quality_gate`` does NOT resolve to a repo-local vendored
+  location (no shadowing) and satisfies the >= v0.2.0 contract (SOC-2/HIPAA
+  rules present);
+* the vendored tree stays absent (re-vendoring detector);
+* operational artifacts (boot provenance hook, staleness workflow, Dependabot
+  config, drift/sentinel script, source-of-truth headers) remain wired.
 """
 from __future__ import annotations
 
-import json
-import os
 import re
 from pathlib import Path
-
-import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,11 +73,34 @@ class TestPinConsistency:
         offenders = {k: v for k, v in offenders.items() if v}
         assert not offenders, f"floating refs detected: {offenders}"
 
-    def test_sync_stamp_mirrors_pin_scope_and_ref(self) -> None:
-        stamp = json.loads(_read("quality_gate/_SYNC_STAMP.json"))
-        expected = next(iter(set(_pinned_refs().values())))
-        assert stamp["pinned_ref"] == expected
-        assert sorted(stamp.get("pin_scope", [])) == sorted(SURFACE_FILES)
+
+class TestDeVendoredState:
+    def test_vendored_tree_is_absent(self) -> None:
+        """Re-vendoring detector: the local quality_gate/ package must stay deleted."""
+        assert not (REPO_ROOT / "quality_gate").exists(), (
+            "vendored quality_gate/ tree reappeared - it would shadow the "
+            "installed package; remove it and keep consuming the pinned "
+            "distribution"
+        )
+
+    def test_import_does_not_resolve_to_vendored_location(self) -> None:
+        import quality_gate
+
+        module_path = Path(quality_gate.__file__ or "").resolve()
+        assert module_path.parent != REPO_ROOT / "quality_gate", (
+            f"quality_gate resolves to the repo-local vendored location "
+            f"({module_path}); shadowing was reintroduced"
+        )
+        # Contract floor: the installed distribution must carry the Phase-2
+        # absorbed controls (>= v0.2.0).
+        from quality_gate.ai_governance import SOC2_HIPAA_RULE_REGISTRY
+
+        assert len(SOC2_HIPAA_RULE_REGISTRY) == 9
+
+    def test_previously_missing_modules_resolve_fail_closed(self) -> None:
+        """Phase-3 closure: governance/cli existed only upstream; both now import."""
+        import quality_gate.cli  # noqa: F401
+        from quality_gate.governance import GovernancePipeline  # noqa: F401
 
 
 class TestOperationalArtifacts:
@@ -114,21 +134,3 @@ class TestOperationalArtifacts:
         assert "DEPENDENCY SOURCE OF TRUTH" in text[:2000]
         gw_head = _read("requirements-gateway.txt")[:400]
         assert "SOURCE OF TRUTH" in gw_head
-
-
-@pytest.mark.skipif(
-    os.getenv("ENFORCE_NO_SHADOW", "false").lower() not in {"1", "true", "yes"},
-    reason=(
-        "pre-Phase-3: the vendored quality_gate/ copy intentionally shadows the "
-        "installed package until de-vendoring completes; export ENFORCE_NO_SHADOW=1 "
-        "in CI once Phase 3 lands to activate this gate"
-    ),
-)
-def test_imported_quality_gate_resolves_outside_repo_root() -> None:
-    import quality_gate
-
-    module_path = Path(quality_gate.__file__ or "").resolve()
-    assert module_path.parent != REPO_ROOT / "quality_gate", (
-        f"quality_gate still resolves inside the repo ({module_path}); shadowing "
-        "was reintroduced or Phase 3 deletion is incomplete"
-    )
