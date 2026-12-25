@@ -823,17 +823,19 @@ def _render_user_header() -> None:
             st.image(picture, width=64)
         st.markdown(f"**{name}**")
         st.caption(email)
+        qg_context_options = [
+            "default",
+            "customer_support",
+            "sales_marketing",
+            "internal_hr",
+            "medical",
+            "legal",
+            "Christian",
+        ]
         st.selectbox(
             "Quality Gate Context",
-            options=[
-                "default",
-                "customer_support",
-                "sales_marketing",
-                "internal_hr",
-                "medical",
-                "legal",
-                "Christian"
-            ],
+            options=qg_context_options,
+            index=qg_context_options.index("Christian"),
             key="quality_gate_context",
         )
         st.divider()
