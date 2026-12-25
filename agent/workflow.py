@@ -1674,11 +1674,10 @@ class LangGraphSDLCWorkflow:
         event = event.model_copy(update={"title": clean_title, "description": clean_desc})
         branch = self._branch_name(event)
         try:
-            local = self._git("branch", "--list", branch)
-            if local:
-                self._git("checkout", branch)
-            else:
+            try:
                 self._git("checkout", "-b", branch)
+            except RuntimeError:
+                self._git("checkout", branch)
         except Exception as exc:
             logger.warning(
                 "Could not create/switch to feature branch %s (%s); falling back to active branch.",

@@ -5,6 +5,9 @@ extend-exclude = [".pytest_tmp"]
 [lint]
 select = ["E", "W", "F", "I", "B", "S"]
 
+[lint.isort]
+known-third-party = ["quality_gate"]
+
 [lint.per-file-ignores]
 "tests/**/*.py" = ["S101"]
 "app/db/azure_search.py" = ["E402"]
