@@ -22,6 +22,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import functools
+import os
 import pathlib
 import re
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -39,7 +40,12 @@ from app.db.adapters import (
 from app.db.manager import DatabaseManager
 from app.main import app
 from quality_gate.ai_governance.contracts import VectorSearchProvider
-from quality_gate.ai_governance.validators import scan_directory
+from quality_gate.ai_governance.validators import (
+    BANNED_ATTR_CALLS,
+    BANNED_CALLS,
+    SKIP_DIRS,
+    scan_file,
+)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 PRODUCTION_SOURCE_DIRS = (
@@ -584,26 +590,41 @@ def _parsed_production_asts() -> tuple[tuple[pathlib.Path, ast.AST], ...]:
 def test_no_dynamic_execution_call_sites_in_production_source():
     """No eval()/exec()/__import__() or builtin compile() calls in production code.
 
-    Delegates to quality-gate's ``scan_directory`` for the baseline check, then
-    re-scans with the RAG-specific attribute-call extensions.
-    Attribute calls such as ``re.compile(...)`` (regex compilation) and
-    ``workflow.compile(...)`` (LangGraph graph compilation) are legitimate and
-    excluded; only builtin dynamic execution is forbidden.
+    Reuses ``_parsed_production_asts()`` for ``PRODUCTION_SOURCE_DIRS`` so those
+    modules are not re-parsed, and delegates all remaining repo ``*.py`` files
+    to ``quality_gate``'s ``scan_file``.
     """
-    # Baseline: quality-gate scanner.
-    findings = scan_directory(REPO_ROOT)
-    violations = [f"{p}:{ln} {c}" for p, ln, c, _ in findings]
-    assert not violations, f"Dynamic execution call sites found: {violations}"
+    violations = []
+    # Check non-production directories via quality-gate's scan_file (skipping prod dirs
+    # already parsed and cached in _parsed_production_asts).
+    prod_roots = set(PRODUCTION_SOURCE_DIRS)
+    for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        dp = pathlib.Path(dirpath)
+        if dp in prod_roots:
+            dirnames[:] = []
+            continue
+        for filename in filenames:
+            if not filename.endswith(".py"):
+                continue
+            path = dp / filename
+            for ln, construct, _ in scan_file(path):
+                violations.append(f"{path}:{ln} {construct}")
 
-    # RAG-specific attribute-call extensions.
+    # Check cached production ASTs against both baseline and RAG-specific rules.
     extra_violations = []
     for path, tree in _parsed_production_asts():
         for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if isinstance(node.func.value, ast.Name):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id in BANNED_CALLS:
+                    violations.append(f"{path}:{node.lineno} {node.func.id}")
+                elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
                     pair = (node.func.value.id, node.func.attr)
+                    if pair in BANNED_ATTR_CALLS:
+                        violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}")
                     if pair in RAG_FORBIDDEN_ATTRIBUTE_CALLS:
                         extra_violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
+    assert not violations, f"Dynamic execution call sites found: {violations}"
     assert not extra_violations, f"Forbidden attribute calls found: {extra_violations}"
 
 

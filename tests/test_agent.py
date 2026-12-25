@@ -6,6 +6,7 @@ including guardrails, AST security, schema drift detection, context compaction,
 webhook parsing, and LangGraph workflow.
 """
 
+import shutil
 import subprocess
 
 import pytest
@@ -37,6 +38,26 @@ def git(root, *args):
     return subprocess.run(  # noqa: S603
         ["git", *args], cwd=root, check=True, capture_output=True, text=True  # noqa: S607
     )
+
+
+@pytest.fixture(scope="module")
+def seeded_agent_git_repo(tmp_path_factory):
+    """Initialize a template git repo once per module and copy per test."""
+    repo = tmp_path_factory.mktemp("agent_git_tpl")
+    git(repo, "init")
+    (repo / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (repo / "test_value.py").write_text(
+        "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n",
+        encoding="utf-8",
+    )
+    git(repo, "add", ".")
+    git(
+        repo,
+        "-c", "user.email=test@example.com",
+        "-c", "user.name=Test",
+        "commit", "-m", "initial",
+    )
+    return repo
 
 
 # ---------------------------------------------------------------------------
@@ -180,20 +201,8 @@ def test_webhook_signature():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_langgraph_workflow_execution(tmp_path):
-    git(tmp_path, "init")
-    (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (tmp_path / "test_value.py").write_text(
-        "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n",
-        encoding="utf-8",
-    )
-    git(tmp_path, "add", ".")
-    git(
-        tmp_path,
-        "-c", "user.email=test@example.com",
-        "-c", "user.name=Test",
-        "commit", "-m", "initial",
-    )
+async def test_langgraph_workflow_execution(tmp_path, seeded_agent_git_repo):
+    shutil.copytree(seeded_agent_git_repo, tmp_path, dirs_exist_ok=True)
 
     payload = {
         "issue": {"number": 123, "title": "Fix value", "body": "Update the value."},
@@ -391,22 +400,10 @@ async def test_pro_cross_model_judge_subagent():
 
 
 @pytest.mark.asyncio
-async def test_production_rollback_judge_healing_and_hitl(tmp_path):
+async def test_production_rollback_judge_healing_and_hitl(tmp_path, seeded_agent_git_repo):
     assert PolicyEngine.verify_schema_drift(ApprovalCard, {"reason"}) == []
 
-    git(tmp_path, "init")
-    (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (tmp_path / "test_value.py").write_text(
-        "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n",
-        encoding="utf-8",
-    )
-    git(tmp_path, "add", ".")
-    git(
-        tmp_path,
-        "-c", "user.email=test@example.com",
-        "-c", "user.name=Test",
-        "commit", "-m", "initial",
-    )
+    shutil.copytree(seeded_agent_git_repo, tmp_path, dirs_exist_ok=True)
 
     # 1. Secret leak triggers immediate atomic rollback restoring value.py to VALUE = 1
     bad_secret_payload = {
@@ -492,18 +489,10 @@ async def test_production_rollback_judge_healing_and_hitl(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_hitl_rejection_resume_flow(tmp_path):
+async def test_hitl_rejection_resume_flow(tmp_path, seeded_agent_git_repo):
     """High-risk HITL gate: human rejection resumes from the PostgresSaver checkpoint and finalizes
     as rejected."""
-    git(tmp_path, "init")
-    (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
-    git(tmp_path, "add", ".")
-    git(
-        tmp_path,
-        "-c", "user.email=test@example.com",
-        "-c", "user.name=Test",
-        "commit", "-m", "initial",
-    )
+    shutil.copytree(seeded_agent_git_repo, tmp_path, dirs_exist_ok=True)
 
     payload = {
         "issue": {
@@ -541,19 +530,8 @@ async def test_hitl_rejection_resume_flow(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_langgraph_workflow_parallel_verify(tmp_path):
-    git(tmp_path, "init")
-    (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (tmp_path / "test_value.py").write_text(
-        "from value import VALUE\n\ndef test_value():\n    assert VALUE == 2\n", encoding="utf-8"
-    )
-    git(tmp_path, "add", ".")
-    git(
-        tmp_path,
-        "-c", "user.email=test@example.com",
-        "-c", "user.name=Test",
-        "commit", "-m", "initial",
-    )
+async def test_langgraph_workflow_parallel_verify(tmp_path, seeded_agent_git_repo):
+    shutil.copytree(seeded_agent_git_repo, tmp_path, dirs_exist_ok=True)
     payload = {
         "issue": {"number": 124, "title": "Fix value", "body": "Update the value."},
         "repository": {"full_name": "org/repo"},
