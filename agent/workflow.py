@@ -1958,7 +1958,9 @@ class LangGraphSDLCWorkflow:
         return {
             "file_snapshots": snapshots,
             "applied_files": applied_files,
-            "violations": apply_violations,
+            # Merge apply-time violations with any audit violations already in
+            # state so they survive across apply → audit → repair → apply cycles.
+            "violations": list(state.get("violations") or []) + apply_violations,
         }
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
@@ -2186,6 +2188,8 @@ class LangGraphSDLCWorkflow:
             "test_result": {"returncode": result.returncode, "output": result.output},
             "triage_summary": triage.model_dump(),
             "crew_trace": trace,
+            # Preserve violations through run_tests so they survive to finalize()
+            "violations": list(state.get("violations") or []),
         }
 
     def check_test_results(self, state: AgentState) -> Literal[
@@ -2366,7 +2370,12 @@ class LangGraphSDLCWorkflow:
         snapshots = state.get("file_snapshots") or {}
         with tracer.trace_span("sdlc.rollback_patches", {"files_restored": len(snapshots)}):
             self._rollback_patches_logic(snapshots)
-        return {"rolled_back": True}
+        return {
+            "rolled_back": True,
+            # Preserve violations through rollback so they survive to finalize()
+            # and can be recorded in the ApprovalCard and PR body.
+            "violations": list(state.get("violations") or []),
+        }
 
     async def synthesize_hermes_skill(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("7. synthesize_hermes_skill", "Synthesizing SKILL.md and RL trajectory")
@@ -2393,6 +2402,8 @@ class LangGraphSDLCWorkflow:
         return {
             "hermes_skill": skill.model_dump(),
             "hermes_trajectory": trajectory.model_dump(),
+            # Preserve violations through skill synthesis so they survive to finalize()
+            "violations": list(state.get("violations") or []),
         }
 
     @staticmethod
