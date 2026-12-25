@@ -140,6 +140,7 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
     """Verify that POST /api/v1/query dispatches to GCP when RETRIEVAL_BACKEND='gcp'."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "gcp")
+    monkeypatch.setenv("GCP_CHAT_MODEL", "gemini-test")
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
@@ -183,6 +184,7 @@ def test_main_query_routes_to_databricks_when_configured(monkeypatch):
     """
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
+    monkeypatch.setenv("DATABRICKS_CHAT_ENDPOINT", "dbx-test")
 
     with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch(
@@ -234,6 +236,7 @@ async def test_mcp_gateway_routes_to_gcp(monkeypatch):
     from app.mcp.gateway import search_sdlc_context
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "gcp")
+    monkeypatch.setenv("GCP_CHAT_MODEL", "gemini-test")
 
     with patch("app.mcp.gateway.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
@@ -269,6 +272,7 @@ async def test_mcp_gateway_routes_to_databricks(monkeypatch):
     from app.mcp.gateway import search_sdlc_context
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
+    monkeypatch.setenv("DATABRICKS_CHAT_ENDPOINT", "dbx-test")
 
     with patch("app.mcp.gateway.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch(

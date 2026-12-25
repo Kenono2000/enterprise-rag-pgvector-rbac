@@ -27,7 +27,7 @@ def _is_local_endpoint(endpoint: str) -> bool:
         host = (urlparse(endpoint).hostname or "").lower()
     except ValueError:
         return False
-    return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+    return host in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}  # noqa: S104
 
 
 def _endpoint_reachable(endpoint: str, timeout: float = 0.5) -> bool:

@@ -2112,7 +2112,14 @@ class LangGraphSDLCWorkflow:
 
     def check_parallel_results(
         self, state: AgentState
-    ) -> Literal["passed", "repair", "rollback", "failed", "max_attempts_reached", "continue_with_violations"]:
+    ) -> Literal[
+        "passed",
+        "repair",
+        "rollback",
+        "failed",
+        "max_attempts_reached",
+        "continue_with_violations",
+    ]:
         audit = self.check_audit_results(state)
         if audit != "passed":
             return audit
