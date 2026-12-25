@@ -415,6 +415,8 @@ def _render_sidebar_navigation() -> None:
         for label, required_roles in nav_items:
             if label == "Workspace" or _has_any_role(required_roles):
                 st.page_link(f"#{label.lower()}", label=label)
+            else:
+                continue
 
 
 def _refresh_id_token_sync(refresh_token: str) -> Optional[dict]:
