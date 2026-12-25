@@ -625,6 +625,7 @@ app = FastAPI(
 async def trace_http_requests(request: Request, call_next):
     """Trace inbound FastAPI requests and enforce MCP Origin DNS-rebinding protection."""
     start_time = time.perf_counter()
+    request_id = (request.headers.get("X-Request-ID") or "").strip() or str(uuid.uuid4())
     if request.url.path.startswith("/mcp"):
         from fastapi.responses import JSONResponse
 
@@ -639,7 +640,11 @@ async def trace_http_requests(request: Request, call_next):
         )
         if not origin_ok:
             logger.warning("Blocked /mcp request (%s): %s", request.url.path, origin_err)
-            return JSONResponse(status_code=403, content={"detail": origin_err})
+            return JSONResponse(
+                status_code=403,
+                content={"detail": origin_err},
+                headers={"X-Request-ID": request_id},
+            )
 
         session_ok, session_err, session_status = validate_mcp_session_request(
             request.headers.get("mcp-session-id"),
@@ -647,7 +652,11 @@ async def trace_http_requests(request: Request, call_next):
         )
         if not session_ok:
             logger.warning("Blocked /mcp session (%s): %s", request.url.path, session_err)
-            return JSONResponse(status_code=session_status, content={"detail": session_err})
+            return JSONResponse(
+                status_code=session_status,
+                content={"detail": session_err},
+                headers={"X-Request-ID": request_id},
+            )
     with tracer.trace_span(
         f"HTTP {request.method} {request.url.path}",
         {
@@ -655,6 +664,7 @@ async def trace_http_requests(request: Request, call_next):
             "http.url": str(request.url),
             "http.path": request.url.path,
             "http.client_ip": request.client.host if request.client else "unknown",
+            "http.request_id": request_id,
         },
     ) as span_data:
         try:
@@ -662,6 +672,7 @@ async def trace_http_requests(request: Request, call_next):
             elapsed_ms = round((time.perf_counter() - start_time) * 1000, 2)
             span_data["attributes"]["http.status_code"] = response.status_code
             span_data["attributes"]["http.duration_ms"] = elapsed_ms
+            response.headers["X-Request-ID"] = request_id
             if response.status_code >= 400:
                 logger.error(
                     "HTTP %s %s failed with status %s",
@@ -729,8 +740,9 @@ async def healthz(response: Response):
 
 
 @app.get("/readyz", tags=["Health"])
-async def readyz():
+async def readyz(response: Response):
     """Kubernetes / container readiness probe checking DB connectivity and vector extension."""
+    response.headers["Cache-Control"] = "no-store"
     try:
         readiness = await DatabaseManager.check_readiness()
         return {"status": "ready", **readiness}
@@ -739,6 +751,7 @@ async def readyz():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"Service not ready: {exc}",
+            headers={"Cache-Control": "no-store"},
         ) from exc
 
 
