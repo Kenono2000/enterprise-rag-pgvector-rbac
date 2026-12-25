@@ -1,0 +1,22 @@
+# Dependency-update automation policy (see README discussion, Dec 2026):
+#
+# 1. The quality-gate git dependency is deliberately NOT tracked by Dependabot:
+#    pip-git-url refs are poorly supported by Dependabot's resolver, and a
+#    quality-gate bump changes GUARDRAIL ENFORCEMENT semantics (new secret
+#    patterns, high-risk prefixes, CVE ranges) — every bump must carry human
+#    review. Freshness is instead guaranteed by:
+#      - .github/workflows/quality-gate-staleness.yml (weekly drift report issue)
+#      - scripts/check_quality_gate_sync.py (local/CI drift measurement)
+#      - tests/test_dependency_hygiene_2026.py (atomic ref-consistency gate)
+# 2. GitHub Action refs ARE safe to automate: SHA-pinned `uses:` entries below
+#    keep CI infrastructure current without touching policy semantics.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
+      - "ci"

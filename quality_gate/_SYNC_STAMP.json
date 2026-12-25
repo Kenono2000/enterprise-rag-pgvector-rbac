@@ -1,0 +1,13 @@
+{
+  "upstream_repo": "https://github.com/Kenono2000/quality-gate",
+  "pinned_ref": "4f7285f2a9b46e207385c6d68fa499825938749f",
+  "pinned_at": "2026-12-24",
+  "pin_scope": [
+    "requirements.txt",
+    "requirements-gateway.txt",
+    ".pre-commit-config.yaml",
+    ".github/workflows/quality-gate.yml"
+  ],
+  "status": "transitional-vendored",
+  "note": "The vendored quality_gate/ tree in this repo still shadows the installed package at runtime until de-vendoring Phase 3 lands. Run scripts/check_quality_gate_sync.py to measure drift against the upstream pin; tests/test_dependency_hygiene_2026.py enforces ref consistency across every pinned surface."
+}

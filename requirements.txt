@@ -1,3 +1,20 @@
+# ============================================================================
+# DEPENDENCY SOURCE OF TRUTH (policy confirmed 2026-12-24)
+# ----------------------------------------------------------------------------
+# This file (plus requirements-gateway.txt for the MCP gateway service) is the
+# canonical dependency declaration for EVERY install path: Dockerfile builder,
+# Render buildCommands, and local `pip install -r`. Rules:
+#   * every ref MUST be an immutable 40-hex SHA — never @main/@master/branch;
+#   * bumps happen ATOMICALLY across all four surfaces recorded in
+#     quality_gate/_SYNC_STAMP.json (requirements x2, pre-commit rev, CI
+#     reusable-workflow uses ref);
+#   * tests/test_dependency_hygiene_2026.py enforces consistency and fails CI
+#     on floating refs or partial bumps.
+# Adjacent manifests are NON-authoritative:
+#   * uv.lock - audited snapshot consumed by supply-chain scanners and
+#       safeguard tests only; never installer input (no pyproject exists for
+#       `uv sync`). Rebuild deliberately, not as drift repair.
+# ============================================================================
 asyncpg==0.32.0
 azure-core>=1.30.0
 azure-monitor-opentelemetry>=1.6.0
@@ -37,4 +54,4 @@ streamlit==1.65.0
 tenacity>=9.1.4
 testcontainers==4.15.0
 uvicorn==0.54.0
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@main
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4f7285f2a9b46e207385c6d68fa499825938749f

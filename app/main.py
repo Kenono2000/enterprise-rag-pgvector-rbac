@@ -581,8 +581,43 @@ except Exception as exc:  # pragma: no cover - import-time guard
     _mcp_build_err = exc
 
 
+def _log_quality_gate_provenance() -> None:
+    """Log the active quality_gate package identity at boot (supply-chain provenance).
+
+    Reports the resolved module path, whether the stale vendored copy is shadowing
+    the installed package (transitional until de-vendoring Phase 3), the package
+    version, and the pinned git ref recorded in ``quality_gate/_SYNC_STAMP.json``.
+    Never raises: provenance logging must not affect startup.
+    """
+    try:
+        import quality_gate
+
+        module_path = Path(quality_gate.__file__ or "<unknown>")
+        vendored = "site-packages" not in str(module_path)
+        version = getattr(quality_gate, "__version__", "unreleased")
+        stamp_file = module_path.parent / "_SYNC_STAMP.json"
+        pinned = "unset"
+        if stamp_file.exists():
+            try:
+                pinned = json.loads(stamp_file.read_text(encoding="utf-8")).get(
+                    "pinned_ref", "unset"
+                )
+            except Exception:
+                pinned = "unreadable"
+        logger.info(
+            "quality-gate provenance: version=%s vendored_shadow=%s ref=%s path=%s",
+            version,
+            vendored,
+            pinned,
+            module_path,
+        )
+    except Exception as exc:  # pragma: no cover - best-effort provenance
+        logger.warning("quality-gate provenance lookup failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _log_quality_gate_provenance()
     logger.info("Initializing database connection pool...")
     try:
         await DatabaseManager.get_pool()

@@ -1,3 +1,8 @@
+# NON-AUTHORITATIVE SNAPSHOT - dependencies are declared canonically in
+# requirements.txt / requirements-gateway.txt (see that file's header policy).
+# This lock is read by supply-chain scanners (guardrails.DependencySupplyChainScanner,
+# agent.quality_control.SupplyChainAuditGate) and safeguard tests only; it is
+# never an installer input. Rebuild deliberately; do not hand-sync onto drift.
 version = 1
 revision = 5
 requires-python = ">=3.11"

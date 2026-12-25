@@ -1,0 +1,82 @@
+name: quality-gate staleness check
+
+# Weekly comparison of the pinned quality-gate ref (requirements.txt) against
+# upstream origin/main. Opens/refreshes ONE tracking issue while behind; the
+# issue is closed manually when a reviewed bump lands. Complements (does not
+# replace) the existing pre-commit-autoupdate.yml, which only maintains
+# .pre-commit-config.yaml.
+on:
+  schedule:
+    - cron: "30 9 * * 1" # Mondays 09:30 UTC (offset from the 09:00 autoupdate job)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  staleness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute drift vs pinned ref
+        id: drift
+        env:
+          UPSTREAM_REPO: Kenono2000/quality-gate
+        run: |
+          set -euo pipefail
+          PINNED=$(grep -hoE 'quality-gate\.git@[0-9a-f]{40}' requirements.txt requirements-gateway.txt \
+            | head -n1 | cut -d@ -f2)
+          if [ -z "${PINNED:-}" ]; then
+            echo "::error::No 40-hex quality-gate pin found in requirements files."
+            exit 1
+          fi
+          echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
+          RESPONSE=$(curl -sf "https://api.github.com/repos/$UPSTREAM_REPO/compare/$PINNED...HEAD") || {
+            echo "::warning::GitHub compare API unreachable; skipping this run."
+            echo "behind=-1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          BEHIND=$(echo "$RESPONSE" | jq -r '.behind_by // empty')
+          [ -n "$BEHIND" ] || BEHIND=$(echo "$RESPONSE" | jq -r '.total_commits // empty')
+          echo "behind=${BEHIND:--1}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### quality-gate pin status"
+            echo "- Pinned: \`$PINNED\`"
+            echo "- Commits behind upstream main: ${BEHIND:-unknown}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open or refresh tracking issue
+        if: steps.drift.outputs.behind != '0' && steps.drift.outputs.behind != '-1' && steps.drift.outputs.behind != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEHIND: ${{ steps.drift.outputs.behind }}
+          PINNED: ${{ steps.drift.outputs.pinned }}
+        run: |
+          set -euo pipefail
+          TITLE="chore(deps): quality-gate pin is $BEHIND commits behind main"
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" \
+            --search "in:title \"$TITLE\" state:open" --json number --jq '.[0].number // empty')
+          BODY=$(cat <<EOF
+          Pinned ref \`$PINNED\` trails upstream \`main\` by **$BEHIND** commit(s)
+          (checked $(date -u +%Y-%m-%dT%H:%MZ)).
+
+          ### Reviewed bump checklist
+          1. Review upstream changes: https://github.com/Kenono2000/quality-gate/compare/$PINNED...main
+             Flag any NEW guardrail-enforcement scope (secret patterns, blocked packages,
+             high-risk prefixes) — these can start failing previously-green code.
+          2. Update ALL FOUR surfaces atomically in one commit:
+             - requirements.txt / requirements-gateway.txt (git+...@<sha>)
+             - .pre-commit-config.yaml (rev)
+             - .github/workflows/quality-gate.yml (reusable workflow uses ref)
+             - quality_gate/_SYNC_STAMP.json (after de-vendoring completes: retire this file)
+          3. Run: python -m pytest -q  and  python scripts/check_quality_gate_sync.py --strict
+          4. tests/test_dependency_hygiene_2026.py must stay green (ref consistency).
+          EOF
+          )
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "Still $BEHIND commit(s) behind as of $(date -u +%Y-%m-%dT%H:%MZ)."
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi

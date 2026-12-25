@@ -410,7 +410,7 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = $10
+                  AND c.embedding_model = $5
                 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
                 LIMIT $3
             """
@@ -496,7 +496,7 @@ class DatabaseManager:
                 JOIN documents d ON c.document_id = d.id
                 WHERE d.allowed_roles ?| $2::text[]
                   AND d.tenant_id = $4
-                  AND c.embedding_model = $10
+                  AND c.embedding_model = $5
                 ORDER BY c.embedding <=> $1::vector
                 LIMIT $3
             """

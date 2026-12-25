@@ -102,11 +102,15 @@ async def test_hybrid_search_and_list_documents_bind_tenant_id():
     assert len(conn.fetched) == 2
     hybrid_sql, hybrid_args = conn.fetched[0]
     assert "d.tenant_id = $9" in hybrid_sql
-    assert hybrid_args[-1] == "tenant-beta"
+    # Positional binding: the fused query takes 10 args ($1..$10); tenant is $9
+    # (index 8) and the embedding model was appended later as $10 (index 9), so
+    # asserting on the LAST arg would silently rot whenever the signature grows.
+    assert hybrid_args[8] == "tenant-beta"
+    assert hybrid_args[9] == DatabaseManager._active_embedding_model()
 
     list_sql, list_args = conn.fetched[1]
     assert "d.tenant_id = $4" in list_sql
-    assert list_args[-1] == "tenant-beta"
+    assert list_args[3] == "tenant-beta"
 
 
 @pytest.mark.asyncio

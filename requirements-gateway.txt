@@ -1,3 +1,5 @@
+# Gateway variant of the dependency SOURCE OF TRUTH - see the requirements.txt
+# header for the full policy (immutable SHAs, atomic four-surface bumps).
 fastmcp>=3.2.0
 asyncpg==0.32.0
 azure-core>=1.30.0
@@ -9,4 +11,4 @@ langgraph>=1.2.24
 openai>=2.30.0,<3.0.0
 PyJWT==2.15.1
 python-dotenv==1.2.4
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@main
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4f7285f2a9b46e207385c6d68fa499825938749f
