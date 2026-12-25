@@ -11,9 +11,11 @@
 #   * tests/test_dependency_hygiene_2026.py enforces consistency and fails CI
 #     on floating refs or partial bumps.
 # Adjacent manifests are NON-authoritative:
-#   * uv.lock - audited snapshot consumed by supply-chain scanners and
+#   * audit/uv.lock - audited snapshot consumed by supply-chain scanners and
 #       safeguard tests only; never installer input (no pyproject exists for
-#       `uv sync`). Rebuild deliberately, not as drift repair.
+#       `uv sync`). Rebuild deliberately, not as drift repair. Moved out of the
+#       repo root on 2026-12-25 so Streamlit Cloud cannot auto-select it over
+#       requirements.txt (it omits quality-gate; caused a deploy ImportError).
 # ============================================================================
 asyncpg==0.32.0
 azure-core>=1.30.0

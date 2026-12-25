@@ -3,6 +3,9 @@
 # This lock is read by supply-chain scanners (guardrails.DependencySupplyChainScanner,
 # agent.quality_control.SupplyChainAuditGate) and safeguard tests only; it is
 # never an installer input. Rebuild deliberately; do not hand-sync onto drift.
+# Location note (2026-12-25): moved out of the repo root to audit/uv.lock so
+# Streamlit Cloud (and similar hosters) cannot auto-select it as an installer
+# input; consumers read it from audit/uv.lock (see test_safeguards_2026_daily).
 version = 1
 revision = 5
 requires-python = ">=3.11"
