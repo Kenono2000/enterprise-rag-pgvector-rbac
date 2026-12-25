@@ -2521,7 +2521,6 @@ class LangGraphSDLCWorkflow:
         # Quality gate violations from the audit node (if any). When the gate
         # fails we still proceed with commit/push/PR but record the violations
         # in the approval card and PR body for human review.
-        violations = state.get("violations") or []
         triage = state.get("triage_summary") or {}
         test_failed = triage.get("failure_category") not in (None, "none")
         test_summary = triage.get("concise_summary", "") if test_failed else ""
