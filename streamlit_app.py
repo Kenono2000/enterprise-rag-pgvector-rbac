@@ -388,6 +388,35 @@ def _check_session_lifecycle() -> bool:
     return True
 
 
+def _get_authenticated_roles() -> list[str]:
+    roles = st.session_state.get("app_roles") or []
+    if isinstance(roles, str):
+        roles = [r.strip() for r in roles.split(",") if r.strip()]
+    return [str(role).strip().lower() for role in roles if str(role).strip()]
+
+
+def _has_any_role(required_roles: list[str]) -> bool:
+    if not required_roles:
+        return True
+    current_roles = set(_get_authenticated_roles())
+    return any(role.lower() in current_roles for role in required_roles)
+
+
+def _render_sidebar_navigation() -> None:
+    """Render sidebar navigation after server-side role validation."""
+    nav_items = [
+        ("Workspace", []),
+        ("Documents", ["admin", "editor", "viewer"]),
+        ("Admin", ["admin"]),
+        ("Governance", ["admin", "compliance"]),
+    ]
+    with st.sidebar:
+        st.title("Navigation")
+        for label, required_roles in nav_items:
+            if _has_any_role(required_roles):
+                st.page_link(f"#{label.lower()}", label=label)
+
+
 def _refresh_id_token_sync(refresh_token: str) -> Optional[dict]:
     """Exchange a refresh token with Google OAuth 2.0 to silently mint a fresh ID token."""
     import httpx
