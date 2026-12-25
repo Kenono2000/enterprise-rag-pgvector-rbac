@@ -413,7 +413,7 @@ def _render_sidebar_navigation() -> None:
     with st.sidebar:
         st.title("Navigation")
         for label, required_roles in nav_items:
-            if _has_any_role(required_roles):
+            if label == "Workspace" or _has_any_role(required_roles):
                 st.page_link(f"#{label.lower()}", label=label)
 
 
