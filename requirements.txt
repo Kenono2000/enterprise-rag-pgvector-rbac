@@ -54,4 +54,4 @@ streamlit==1.65.0
 tenacity>=9.1.4
 testcontainers==4.15.0
 uvicorn==0.54.0
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@3d8f810929f69906f6ab3c4cffbbf4721f0c8e44
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@2611292a94b6e7e6b99ebefb3f25a257adf53b03
