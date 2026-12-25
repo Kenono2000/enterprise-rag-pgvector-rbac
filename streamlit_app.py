@@ -388,6 +388,32 @@ def _check_session_lifecycle() -> bool:
     return True
 
 
+def _has_sidebar_role_access(required_roles: Optional[List[str]] = None) -> bool:
+    """Return True when the current authenticated user may see a sidebar section."""
+    if not required_roles:
+        return True
+    if not _is_authenticated():
+        return False
+    user_roles = st.session_state.get("app_roles") or []
+    if isinstance(user_roles, str):
+        user_roles = [user_roles]
+    normalized = {str(role).strip().lower() for role in user_roles if str(role).strip()}
+    return any(str(role).strip().lower() in normalized for role in required_roles)
+
+
+def _render_sidebar_nav() -> None:
+    """Render sidebar navigation after role validation so restricted items never flash."""
+    with st.sidebar:
+        st.title("Workspace")
+        st.page_link("streamlit_app.py", label="Home")
+        if _has_sidebar_role_access(["admin", "workspace_admin"]):
+            st.page_link("pages/admin.py", label="Admin")
+        if _has_sidebar_role_access(["analyst", "admin", "workspace_analyst"]):
+            st.page_link("pages/analytics.py", label="Analytics")
+        if _has_sidebar_role_access(["editor", "admin", "workspace_editor"]):
+            st.page_link("pages/documents.py", label="Documents")
+
+
 def _refresh_id_token_sync(refresh_token: str) -> Optional[dict]:
     """Exchange a refresh token with Google OAuth 2.0 to silently mint a fresh ID token."""
     import httpx
