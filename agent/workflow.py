@@ -2493,6 +2493,16 @@ class LangGraphSDLCWorkflow:
             ", ".join(_card.get("affected_files", []) or ["none"]),
         )
         violations = state.get("violations") or []
+        # Safety net: if violations were lost in transit through state transitions,
+        # recover them from the approval card reason which already contains them.
+        if not violations:
+            _reason = _card.get("reason", "") or ""
+            if "Quality gate violations found" in _reason:
+                import re
+
+                match = re.search(r"review:\s*(.+)$", _reason)
+                if match:
+                    violations = [v.strip() for v in match.group(1).split(";") if v.strip()]
         if violations:
             logger.info("   ⚠️  %d quality gate violation(s) recorded for review.", len(violations))
         logger.info("")
