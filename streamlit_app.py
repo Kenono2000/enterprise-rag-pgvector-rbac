@@ -571,11 +571,74 @@ def _render_session_tracker_component() -> None:
             }}
         """
 
+    collapse_sidebar_js = ""
+    if not st.session_state.get("_sidebar_default_collapse_done"):
+        st.session_state["_sidebar_default_collapse_done"] = True
+        collapse_sidebar_js = """
+            try {
+                const pWin = (window.parent && window.parent.localStorage)
+                    ? window.parent : window;
+                const pDoc = (window.parent && window.parent.document)
+                    ? window.parent.document : document;
+
+                // Persist "collapsed" for every Streamlit sidebar-state key.
+                function persistCollapsed() {
+                    try {
+                        const keys = [];
+                        for (let i = 0; i < pWin.localStorage.length; i++) {
+                            const key = pWin.localStorage.key(i);
+                            if (key && key.indexOf("stSidebarCollapsed-") === 0) {
+                                keys.push(key);
+                            }
+                        }
+                        keys.forEach(function (key) {
+                            pWin.localStorage.setItem(key, "true");
+                        });
+                    } catch (e) {}
+                }
+
+                function collapseSidebarIfOpen() {
+                    try {
+                        const sidebar = pDoc.querySelector('[data-testid="stSidebar"]');
+                        if (!sidebar || sidebar.getAttribute("aria-expanded") !== "true") {
+                            return true;
+                        }
+                        const btn = pDoc.querySelector(
+                            '[data-testid="stSidebarCollapseButton"] button'
+                        ) || pDoc.querySelector('[data-testid="stSidebarCollapseButton"]');
+                        if (btn) {
+                            btn.click();
+                            persistCollapsed();
+                            return true;
+                        }
+                    } catch (e) {}
+                    return false;
+                }
+
+                if (!collapseSidebarIfOpen()) {
+                    let tries = 0;
+                    const timer = setInterval(function () {
+                        tries += 1;
+                        if (collapseSidebarIfOpen() || tries > 100) {
+                            clearInterval(timer);
+                        }
+                    }, 100);
+                }
+            } catch (e) {}
+        """
+
     st.iframe(
         f"""
         <script>
         (function() {{
             {set_cookie_js}
+
+            // Streamlit persists the sidebar open/closed choice in localStorage
+            // (key `stSidebarCollapsed-*`), which overrides
+            // initial_sidebar_state="collapsed". On the first render of a new
+            // browser session, force the sidebar closed so it starts collapsed
+            // by default; the user can still open it afterwards.
+            {collapse_sidebar_js}
 
             let lastActivity = Date.now();
             const IDLE_LIMIT_MS = 15 * 60 * 1000; // 15 mins
