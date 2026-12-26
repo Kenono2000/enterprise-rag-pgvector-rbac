@@ -1024,14 +1024,52 @@ def _format_human_title(slug: str) -> str:
 
 
 def _format_citations_display(text: str, citations: list) -> str:
-    """Replace raw '[Doc: <slug>, Chunk <n>]' markers with human-readable '(Source: <Title>)'."""
+    """Replace raw '[Doc: <slug>, Chunk <n>]' markers with human-readable '(Source: <Title>)'.
+
+    Handles both single markers ('[Doc: a, Chunk 0]') and semicolon-separated
+    compound lists the model emits when citing several sources at once
+    ('[Doc: a, Chunk 0; Doc: b, Chunk 1]'). Bracketed spans that do not parse as
+    pure citation markers are left untouched.
+    """
     import re
 
-    def _repl(match: re.Match) -> str:
-        doc_title = match.group(1).strip()
-        return f"*(Source: {_format_human_title(doc_title)})*"
+    _item_re = re.compile(r"^\s*Doc:\s*(.+?),\s*Chunk\s*\d+\s*$")
 
-    return re.sub(r"\[Doc:\s*([^,\]]+),\s*Chunk\s*(\d+)\]", _repl, text or "")
+    def _repl(match):
+        inner = match.group(1)
+        titles = []
+        for part in inner.split(";"):
+            item = _item_re.match(part)
+            if not item:
+                return match.group(0)  # not a citation marker -> leave verbatim
+            titles.append(_format_human_title(item.group(1).strip()))
+        if not titles:
+            return match.group(0)
+        if len(titles) == 1:
+            return f"*(Source: {titles[0]})*"
+        return "*(Sources: " + "; ".join(titles) + ")*"
+
+    return re.sub(r"\[\s*(Doc:[^\]\n]+?(?:\s*;\s*Doc:[^\]\n]+?)*)\s*\]", _repl, text or "")
+
+
+def _stream_into_slot(slot, token_iter, refresh_chars: int = 35) -> str:
+    """Consume a token stream into an ``st.empty()`` placeholder and return the full text.
+
+    Unlike ``st.write_stream``, the slot can be re-rendered afterwards so the final
+    polished answer (governance-sanitized, citation markers humanized) replaces the
+    raw streamed tokens instead of leaving them visible in the chat bubble.
+    Intermediate renders are throttled to ~word-granular batches to stay smooth.
+    """
+    buf = ""
+    last_rendered = 0
+    for chunk in token_iter:
+        if not chunk:
+            continue
+        buf += chunk
+        if len(buf) - last_rendered >= refresh_chars:
+            slot.markdown(buf)
+            last_rendered = len(buf)
+    return buf
 
 
 def _get_ui_copy(context_key: str) -> dict:
@@ -1733,14 +1771,25 @@ def _render_rag_interface() -> None:
                         f"[Doc: {r['title']}, Chunk {r.get('chunk_index', 0)}]:\n{r['content']}"
                         for r in rows
                     )
+                    # Persona + audience guidance travel on the dedicated system-role
+                    # channel (see app/db/llm.py::_build_messages) instead of being
+                    # prepended to this blob, where thousands of tokens of retrieved
+                    # documents would dilute the tone instructions. A short tail-anchored
+                    # reminder near the question reinforces the selected advisor voice.
+                    advisor_role = _get_ui_copy(selected_audience)["advisor_role"]
+                    tail_note = (
+                        f"\nRespond now as the {advisor_role}: speak directly and personally "
+                        "to the person asking, with genuine warmth and care, while remaining "
+                        "strictly grounded in the Authorized Context above."
+                    )
                     prompt = (
-                        f"{system_prompt}\n\n"
                         f"Recent Conversation History:\n{conv_history_text}\n\n"
                         f"Authorized Context:\n{context}{shared_memory_block}\n\n"
-                        f"Current Question: {prompt_input}\nAnswer:"
+                        f"Current Question: {prompt_input}\n{tail_note}\nAnswer:"
                     )
                     return {
                         "prompt": prompt,
+                        "system_prompt": system_prompt,
                         "rows": rows,
                         "avg_conf": sum(float(r["similarity"]) for r in rows) / len(rows),
                     }
@@ -1837,7 +1886,21 @@ def _render_rag_interface() -> None:
                     citations = []
                 else:
                     status.update(label="Response Streaming", state="complete", expanded=False)
-                    response_text = st.write_stream(chat_completion_stream_sync(result["prompt"]))
+                    # Conversational path uses a modestly warm sampling temperature to
+                    # avoid formulaic phrasing; SDLC/code-generation callers keep the
+                    # deterministic 0.0 default in app/db/llm.py. Tokens render into a
+                    # placeholder slot so the polished answer can replace them once
+                    # streaming ends (no raw [Doc: ...] markers persist in the bubble).
+                    answer_slot = st.empty()
+                    raw_streamed = _stream_into_slot(
+                        answer_slot,
+                        chat_completion_stream_sync(
+                            result["prompt"],
+                            temperature=0.5,
+                            system_prompt=result.get("system_prompt"),
+                        ),
+                    )
+                    response_text = raw_streamed
                     citations = result["rows"]
                     _output_governance = evaluate_rag_response(
                         prompt=prompt_input,
@@ -1854,10 +1917,18 @@ def _render_rag_interface() -> None:
                         )
                     else:
                         response_text = _output_governance.sanitized_text
+                    # Final polished render over the raw streamed tokens: citation
+                    # markers humanized and any governance sanitization applied.
+                    response_text = _format_citations_display(response_text, citations)
+                    answer_slot.markdown(response_text)
                     try:
+                        # Account for the full instruction surface: the user-turn blob
+                        # plus the system-role persona payload sent alongside it.
+                        _system_payload = result.get("system_prompt") or ""
+                        _full_instruction = f"{result['prompt']}\n\n{_system_payload}"
                         p_tokens = max(
-                            len(result["prompt"].split()),
-                            (len(result["prompt"]) + 3) // 4
+                            len(_full_instruction.split()),
+                            (len(_full_instruction) + 3) // 4
                         )
                         c_tokens = max(len(response_text.split()), (len(response_text) + 3) // 4)
                         caller_key_curr = st.session_state.get(

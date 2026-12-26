@@ -242,17 +242,32 @@ def _get_sync_chat_client_and_model(
     return None, model
 
 
+def _build_messages(prompt: str, system_prompt: str | None = None) -> list[dict]:
+    """Build Chat Completions messages, honouring a separate system-role channel.
+
+    Keeping the persona/grounding instructions in a ``system`` message (instead of
+    prepending them to the user blob) prevents tone dilution when large retrieved
+    context sits between the instructions and the generation point.
+    """
+    messages: list[dict] = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
 async def chat_completion_with_usage(
     prompt: str,
     model: str | None = None,
     temperature: float = 0.0,
+    system_prompt: str | None = None,
 ) -> tuple[str, dict]:
     """Execute a chat completion and return ``(text, usage_metadata)``."""
     client, target_model = _get_chat_client_and_model(model)
     if client:
         kwargs: dict = {
             "model": target_model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": _build_messages(prompt, system_prompt),
         }
         if _supports_sampling_params(target_model):
             kwargs["temperature"] = temperature
@@ -277,23 +292,27 @@ async def chat_completion_with_usage(
 async def chat_completion(
     prompt: str,
     model: str | None = None,
-    temperature: float = 0.0
+    temperature: float = 0.0,
+    system_prompt: str | None = None,
 ) -> str:
-    text, _ = await chat_completion_with_usage(prompt, model=model, temperature=temperature)
+    text, _ = await chat_completion_with_usage(
+        prompt, model=model, temperature=temperature, system_prompt=system_prompt
+    )
     return text
 
 
 async def chat_completion_stream(
     prompt: str,
     model: str | None = None,
-    temperature: float = 0.0
+    temperature: float = 0.0,
+    system_prompt: str | None = None,
 ):
     """Async generator yielding LLM response tokens in real-time."""
     client, target_model = _get_chat_client_and_model(model)
     if client:
         kwargs: dict = {
             "model": target_model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": _build_messages(prompt, system_prompt),
             "stream": True,
         }
         if _supports_sampling_params(target_model):
@@ -313,14 +332,17 @@ async def chat_completion_stream(
 
 
 def chat_completion_stream_sync(
-    prompt: str, model: str | None = None, temperature: float = 0.0
+    prompt: str,
+    model: str | None = None,
+    temperature: float = 0.0,
+    system_prompt: str | None = None,
 ):
     """Synchronous generator yielding LLM response tokens (compatible with st.write_stream)."""
     sync_client, target_model = _get_sync_chat_client_and_model(model)
     if sync_client:
         kwargs: dict = {
             "model": target_model,
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": _build_messages(prompt, system_prompt),
             "stream": True,
         }
         if _supports_sampling_params(target_model):
