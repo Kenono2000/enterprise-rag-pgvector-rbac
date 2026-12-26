@@ -37,6 +37,7 @@ import json
 import logging
 import os
 import re
+import sys
 import threading
 import time as _time
 from typing import List, Optional
@@ -544,6 +545,30 @@ def _restore_session_from_cookie() -> bool:
     st.session_state["app_roles"] = session_data.get("roles", [])
     logger.info("Session restored from secure browser cookie for %s", session_data.get("email"))
     return True
+
+
+def _refresh_rag_modules() -> None:
+    """Reload hot-deployed RAG modules that may be stale in a long-lived process.
+
+    Streamlit Cloud reruns ``streamlit_app.py`` on each commit without always
+    restarting the Python worker, so modules imported by an older revision stay
+    cached in ``sys.modules``. Reloading them in dependency order prevents
+    ImportErrors such as ``answer_improver`` importing new helpers that the
+    cached ``governance_guard`` does not yet expose.
+    """
+    for module_name in (
+        "app.rag.scripture_qa",
+        "app.rag.scripture",
+        "app.services.governance_guard",
+        "app.rag.answer_improver",
+    ):
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        try:
+            importlib.reload(module)
+        except Exception as exc:
+            logger.warning("Could not reload %s: %s", module_name, exc)
 
 
 def _render_session_tracker_component() -> None:
@@ -2051,6 +2076,9 @@ def _render_rag_interface() -> None:
                         )
                     response_text = raw_streamed
                     citations = result["rows"]
+                    if not st.session_state.get("_rag_modules_refreshed"):
+                        _refresh_rag_modules()
+                        st.session_state["_rag_modules_refreshed"] = True
                     from agent.quality_control import SecretScanner
                     from app.rag.answer_improver import apply_answer_improvement
                     from app.rag.evaluator import RAGTriadEvaluator
