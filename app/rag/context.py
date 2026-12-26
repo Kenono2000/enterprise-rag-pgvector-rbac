@@ -43,6 +43,7 @@ class ContextAssemblyResult(BaseModel):
     citations_required: bool
     quarantined_chunks: int = 0
     secrets_redacted: int = 0
+    tail_directive_injected: bool = False
 
 
 class ContextAssembler:
@@ -151,6 +152,7 @@ class ContextAssembler:
         max_context_tokens: Optional[int] = None,
         optimize_attention: bool = False,
         audience_type: Optional[str] = None,
+        tail_directive: Optional[str] = None,
     ) -> ContextAssemblyResult:
         budget = int(
             max_context_tokens
@@ -181,6 +183,7 @@ class ContextAssembler:
             context_chunks_text=context_text,
             user_question=question,
             audience_type=audience_type,
+            tail_directive=tail_directive,
         )
         return ContextAssemblyResult(
             context_chunks=kept,
@@ -193,6 +196,7 @@ class ContextAssembler:
             citations_required=bool(kept),
             quarantined_chunks=quarantined_chunks,
             secrets_redacted=secrets_redacted,
+            tail_directive_injected=bool((tail_directive or "").strip()),
         )
 
 

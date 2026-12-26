@@ -39,7 +39,7 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
-from agent.guardrails import PolicyEngine, TokenCircuitBreaker
+from agent.guardrails import GroundingGuardrail, PolicyEngine, TokenCircuitBreaker
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.dependencies import (
     UserIdentity,  # noqa: F401
@@ -61,9 +61,13 @@ from app.db import (
 )
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
-from app.rag import ContextAssembler, RAGTriadEvaluator
+from app.rag import ContextAssembler, RAGTriadEvaluator, build_faith_scripture_tail
 from app.rag.runtime import api_rate_limiter, api_token_breaker
-from app.services.governance_guard import evaluate_rag_response, provenance_headers
+from app.services.governance_guard import (
+    enforce_citation_policy,
+    evaluate_rag_response,
+    provenance_headers,
+)
 
 
 def get_db() -> DatabaseManager:
@@ -322,6 +326,32 @@ def _apply_output_governance(
             True,
         )
     return gov.sanitized_text, gate_blocked
+
+
+def _build_generation_prompt(
+    rows: List[dict],
+    question: str,
+    context_max_tokens: int,
+) -> str:
+    """Assemble the grounded generation prompt with persona + faith-tail wiring.
+
+    Audience resolution mirrors ``GroundingGuardrail.build_system_prompt``
+    (explicit arg wins, then ``RAG_AUDIENCE_TYPE`` env, else ``"default"``) so the
+    API path honours the same persona as the Streamlit UI selector. Faith
+    audiences additionally receive the deterministic scripture mandatory-quote
+    directive, injected adjacent to the question; selection failures fail open to
+    the soft audience-prompt rule rather than breaking generation.
+    """
+    audience = GroundingGuardrail.resolve_audience()
+    scripture_block = build_faith_scripture_tail(rows, question, audience)
+    assembly = ContextAssembler.assemble(
+        rows,
+        question,
+        max_context_tokens=context_max_tokens,
+        audience_type=audience,
+        tail_directive=scripture_block,
+    )
+    return assembly.prompt
 
 
 # ---------------------------------------------------------------------------
@@ -958,12 +988,7 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
 
     # Context Engineering pipeline: assemble authorized context -> prefix-cache -> compact
-    assembly = ContextAssembler.assemble(
-        rows,
-        request.question,
-        max_context_tokens=context_max_tokens,
-    )
-    prompt = assembly.prompt
+    prompt = _build_generation_prompt(rows, request.question, context_max_tokens)
 
     active_model = get_active_chat_model()
     response.headers.update(provenance_headers(active_model))
@@ -982,6 +1007,7 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
+    answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
     answer_text, gate_blocked = _apply_output_governance(
         request.question,
         answer_text,
@@ -1206,12 +1232,7 @@ async def query_rag_stream(request: RAGQueryRequest):
         yield f"data: {json.dumps({'event': 'citations', 'citations': citations})}\n\n"
 
         # Context Engineering pipeline: assemble authorized context -> prefix-cache -> compact
-        assembly = ContextAssembler.assemble(
-            rows,
-            request.question,
-            max_context_tokens=context_max_tokens,
-        )
-        prompt = assembly.prompt
+        prompt = _build_generation_prompt(rows, request.question, context_max_tokens)
 
         full_answer = []
         gen_start = time.perf_counter()
@@ -1231,6 +1252,7 @@ async def query_rag_stream(request: RAGQueryRequest):
             answer=sanitized_stream_answer,
             context_chunks=rows,
         )
+        answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
         answer_text, gate_blocked = _apply_output_governance(
             request.question,
             answer_text,

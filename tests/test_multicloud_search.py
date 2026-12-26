@@ -163,7 +163,10 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
                 "similarity": 0.94,
             }
         ]
-        mock_llm.return_value = "Vertex AI integration is active."
+        expected_answer = (
+            "Vertex AI integration is active. [Doc: Google Cloud Reference, Chunk 0]"
+        )
+        mock_llm.return_value = expected_answer
 
         response = client.post(
             "/api/v1/query",
@@ -173,7 +176,7 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
 
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Vertex AI integration is active."
+        assert data["answer"] == expected_answer
         assert len(data["citations"]) == 1
         assert data["citations"][0]["document_id"] == "gcp-doc-1"
         assert mock_gcp_search.called
@@ -210,7 +213,10 @@ def test_main_query_routes_to_databricks_when_configured(monkeypatch):
                 "similarity": 0.91,
             }
         ]
-        mock_llm.return_value = "Databricks Mosaic AI is active."
+        expected_answer = (
+            "Databricks Mosaic AI is active. [Doc: Databricks Reference, Chunk 0]"
+        )
+        mock_llm.return_value = expected_answer
 
         response = client.post(
             "/api/v1/query",
@@ -220,7 +226,7 @@ def test_main_query_routes_to_databricks_when_configured(monkeypatch):
 
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Databricks Mosaic AI is active."
+        assert data["answer"] == expected_answer
         assert len(data["citations"]) == 1
         assert data["citations"][0]["document_id"] == "dbx-doc-1"
         assert mock_dbx_search.called

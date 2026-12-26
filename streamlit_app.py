@@ -81,6 +81,7 @@ from app.db.llm import (
     chat_completion_stream_sync,
     generate_embedding,
     get_active_chat_model,
+    is_chat_backend_ready,
 )
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
@@ -839,6 +840,50 @@ def _render_user_header() -> None:
             key="quality_gate_context",
         )
         st.divider()
+        # Fresh-start control: wipes both the visible transcript and the persisted
+        # advisory_chat checkpoint (two-step confirm — erasure is irreversible).
+        if st.session_state.get("_new_chat_armed"):
+            if st.button(
+                "⚠️ Yes, erase conversation",
+                key="btn_new_chat_confirm",
+                width="stretch",
+            ):
+                caller = (
+                    st.session_state.get("user_email")
+                    or st.session_state.get("user_sub")
+                    or "anonymous"
+                )
+                try:
+                    run_async(
+                        asyncio.wait_for(
+                            DatabaseManager.save_workflow_checkpoint(
+                                thread_id=f"chat_history:{caller}",
+                                checkpoint_id="latest",
+                                checkpoint_payload={"messages": []},
+                                metadata={
+                                    "caller_id": caller,
+                                    "messages_count": 0,
+                                },
+                                checkpoint_ns="advisory_chat",
+                            ),
+                            timeout=10.0,
+                        )
+                    )
+                except Exception as exc:
+                    logger.warning("Chat reset: could not clear checkpoint: %s", exc)
+                st.session_state.messages = []
+                st.session_state.pop("_new_chat_armed", None)
+                st.rerun()
+            st.caption("Permanently clears the saved conversation.")
+        elif st.button(
+            "🧹 New Chat",
+            key="btn_new_chat",
+            width="stretch",
+            help="Start a fresh conversation.",
+        ):
+            st.session_state["_new_chat_armed"] = True
+            st.rerun()
+        st.divider()
         st.markdown("**Application Roles**")
         google_auth_required = _is_google_auth_required()
         if not google_auth_required:
@@ -1023,33 +1068,33 @@ def _format_human_title(slug: str) -> str:
     return cleaned.title() if cleaned else "Untitled Document"
 
 
-def _format_citations_display(text: str, citations: list) -> str:
-    """Replace raw '[Doc: <slug>, Chunk <n>]' markers with human-readable '(Source: <Title>)'.
+def _clean_for_display(text: str) -> str:
+    """Strip inline source annotations so an answer reads as natural conversation.
 
-    Handles both single markers ('[Doc: a, Chunk 0]') and semicolon-separated
-    compound lists the model emits when citing several sources at once
-    ('[Doc: a, Chunk 0; Doc: b, Chunk 1]'). Bracketed spans that do not parse as
-    pure citation markers are left untouched.
+    Removes raw ``[Doc: <Title>, Chunk <n>]`` markers (single and semicolon-
+    separated compound forms) and any already-rendered ``(Source: ...)`` /
+    ``(Sources: ...)`` labels, then tidies the whitespace and punctuation those
+    removals leave behind. Provenance is unaffected: the grounding gate consumes
+    the un-stripped text separately (it parses the markers for its citation
+    score), and full source details still render in the 'Sources & Citations'
+    expander. Idempotent, so it is safe to re-apply on reload/legacy history.
     """
+    if not text:
+        return text
     import re
 
-    _item_re = re.compile(r"^\s*Doc:\s*(.+?),\s*Chunk\s*\d+\s*$")
-
-    def _repl(match):
-        inner = match.group(1)
-        titles = []
-        for part in inner.split(";"):
-            item = _item_re.match(part)
-            if not item:
-                return match.group(0)  # not a citation marker -> leave verbatim
-            titles.append(_format_human_title(item.group(1).strip()))
-        if not titles:
-            return match.group(0)
-        if len(titles) == 1:
-            return f"*(Source: {titles[0]})*"
-        return "*(Sources: " + "; ".join(titles) + ")*"
-
-    return re.sub(r"\[\s*(Doc:[^\]\n]+?(?:\s*;\s*Doc:[^\]\n]+?)*)\s*\]", _repl, text or "")
+    # Raw citation markers — the grounding pipeline keeps these; we only hide them.
+    text = re.sub(r"\[Doc:[^\]\n]*?\]", "", text, flags=re.IGNORECASE)
+    # Already-rendered human labels, e.g. *(Source: X)* / *(Sources: X; Y)*.
+    # The colon is required so legitimate prose like "(source of strength)" survives.
+    text = re.sub(r"\*{0,2}\(Sources?:[^)]*\)\*{0,2}", "", text, flags=re.IGNORECASE)
+    # Tidy artifacts left by the removals above.
+    text = re.sub(r"[ \t]{2,}", " ", text)        # collapse runs of spaces
+    text = re.sub(r" +([,.;:!?])", r"\1", text)     # space before punctuation
+    text = re.sub(r"\(\s*\)", "", text)              # empty parentheses
+    text = re.sub(r"[ \t]+(\n)", r"\1", text)       # trailing spaces at line end
+    text = re.sub(r"\n{3,}", "\n\n", text)          # collapse excess blank lines
+    return text.strip()
 
 
 def _stream_into_slot(slot, token_iter, refresh_chars: int = 35) -> str:
@@ -1515,7 +1560,7 @@ def _render_rag_interface() -> None:
         with st.chat_message(msg["role"]):
             if msg["role"] == "assistant":
                 with st.expander("💬 Assistant Response", expanded=True):
-                    st.markdown(msg["content"])
+                    st.markdown(_clean_for_display(msg["content"]))
             else:
                 st.markdown(msg["content"])
             if msg.get("citations"):
@@ -1779,12 +1824,24 @@ def _render_rag_interface() -> None:
                     advisor_role = _get_ui_copy(selected_audience)["advisor_role"]
                     tail_note = (
                         f"\nRespond now as the {advisor_role}: speak directly and personally "
-                        "to the person asking, with genuine warmth and care, while remaining "
-                        "strictly grounded in the Authorized Context above."
+                        "to the person asking, with genuine warmth and care."
                     )
+                    # Faith contexts get a deterministic scripture guarantee: scan the
+                    # retrieved chunks for labelled Bible references, rank them against
+                    # the question, and direct the model to quote the winner verbatim.
+                    # Fail-open to the soft audience-prompt rule on any error or miss.
+                    scripture_block = ""
+                    if (selected_audience or "").strip().lower() == "christian":
+                        try:
+                            from app.rag.scripture import build_scripture_directive
+
+                            scripture_block = build_scripture_directive(rows, prompt_input)
+                        except Exception as exc:
+                            logger.warning("Scripture directive skipped: %s", exc)
                     prompt = (
                         f"Recent Conversation History:\n{conv_history_text}\n\n"
                         f"Authorized Context:\n{context}{shared_memory_block}\n\n"
+                        f"{scripture_block}"
                         f"Current Question: {prompt_input}\n{tail_note}\nAnswer:"
                     )
                     return {
@@ -1892,14 +1949,25 @@ def _render_rag_interface() -> None:
                     # placeholder slot so the polished answer can replace them once
                     # streaming ends (no raw [Doc: ...] markers persist in the bubble).
                     answer_slot = st.empty()
-                    raw_streamed = _stream_into_slot(
-                        answer_slot,
-                        chat_completion_stream_sync(
-                            result["prompt"],
-                            temperature=0.5,
-                            system_prompt=result.get("system_prompt"),
-                        ),
-                    )
+                    if is_chat_backend_ready():
+                        raw_streamed = _stream_into_slot(
+                            answer_slot,
+                            chat_completion_stream_sync(
+                                result["prompt"],
+                                temperature=0.5,
+                                system_prompt=result.get("system_prompt"),
+                            ),
+                        )
+                    else:
+                        # Backend unconfigured: the LLM layer would otherwise stream
+                        # "[Local Mock Response for]: <prompt fragment>..." placeholder
+                        # gibberish — suppress it instead of passing it off as an answer.
+                        raw_streamed = ""
+                        answer_slot.error(
+                            "⚠️ **LLM backend unavailable** — no chat model/API key resolved. "
+                            "Check `.env` (`OPENAI_API_KEY` / `AZURE_OPENAI_*` / `LLM_CHAT_MODEL`) "
+                            "and restart the app. Mock placeholder output was suppressed."
+                        )
                     response_text = raw_streamed
                     citations = result["rows"]
                     _output_governance = evaluate_rag_response(
@@ -1917,10 +1985,10 @@ def _render_rag_interface() -> None:
                         )
                     else:
                         response_text = _output_governance.sanitized_text
-                    # Final polished render over the raw streamed tokens: citation
-                    # markers humanized and any governance sanitization applied.
-                    response_text = _format_citations_display(response_text, citations)
-                    answer_slot.markdown(response_text)
+                    # Conversational view: hide inline source annotations so the prose
+                    # reads naturally. `response_text` keeps its [Doc:] markers and is
+                    # passed unchanged to the grounding gate below, which parses them.
+                    answer_slot.markdown(_clean_for_display(response_text))
                     try:
                         # Account for the full instruction surface: the user-turn blob
                         # plus the system-role persona payload sent alongside it.
@@ -2006,10 +2074,11 @@ def _render_rag_interface() -> None:
                         human_title = _format_human_title(row.get("title", ""))
                         st.markdown(f"- **[{idx}] {human_title}** ({score_str})")
                         st.caption(row["content"][:250] + "...")
-        response_text = _format_citations_display(response_text, citations)
+        # Store clean conversational text for replay. Provenance lives in the
+        # per-message citations (rendered in the Sources expander), not inline.
         st.session_state.messages.append({
             "role": "assistant",
-            "content": response_text,
+            "content": _clean_for_display(response_text),
             "citations": citations,
             "sql": sql_query,
         })

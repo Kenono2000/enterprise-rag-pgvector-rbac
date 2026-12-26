@@ -97,7 +97,7 @@ def test_query_with_legacy_header_when_require_google_false(monkeypatch):
                 "similarity": 0.88,
             }
         ]
-        mock_llm.return_value = "Follow the standards."
+        mock_llm.return_value = "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
 
         response = client.post(
             "/api/v1/query",
@@ -106,7 +106,7 @@ def test_query_with_legacy_header_when_require_google_false(monkeypatch):
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Follow the standards."
+        assert data["answer"] == "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
         assert len(data["citations"]) == 1
         assert data["citations"][0]["document_id"] == "doc1"
         assert data["authorized_roles_evaluated"] == ["engineer"]
@@ -132,7 +132,7 @@ def test_query_with_verified_google_token(monkeypatch):
                 "similarity": 0.95,
             }
         ]
-        mock_llm.return_value = "Q3 margins were 24%."
+        mock_llm.return_value = "Q3 margins were 24%. [Doc: Q3 Financial Audit, Chunk 0]"
 
         response = client.post(
             "/api/v1/query",
@@ -141,7 +141,7 @@ def test_query_with_verified_google_token(monkeypatch):
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Q3 margins were 24%."
+        assert data["answer"] == "Q3 margins were 24%. [Doc: Q3 Financial Audit, Chunk 0]"
         assert data["confidence_score"] == 0.95
         assert data["authorized_roles_evaluated"] == ["finance_executive"]
 
@@ -164,7 +164,7 @@ def test_query_with_thinking_budget_zero(monkeypatch):
                 "similarity": 0.88,
             }
         ]
-        mock_llm.return_value = "Follow the standards."
+        mock_llm.return_value = "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
 
         response = client.post(
             "/api/v1/query",
@@ -173,7 +173,7 @@ def test_query_with_thinking_budget_zero(monkeypatch):
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Follow the standards."
+        assert data["answer"] == "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
 
 
 def test_query_with_thinking_budget_high(monkeypatch):
@@ -194,7 +194,7 @@ def test_query_with_thinking_budget_high(monkeypatch):
                 "similarity": 0.88,
             }
         ]
-        mock_llm.return_value = "Follow the standards."
+        mock_llm.return_value = "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
 
         response = client.post(
             "/api/v1/query",
@@ -203,7 +203,7 @@ def test_query_with_thinking_budget_high(monkeypatch):
         )
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Follow the standards."
+        assert data["answer"] == "Follow the standards. [Doc: Engineering Standards, Chunk 0]"
 
 
 def test_query_thinking_budget_rejected_above_max(monkeypatch):

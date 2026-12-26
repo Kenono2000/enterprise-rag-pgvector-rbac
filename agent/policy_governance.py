@@ -397,17 +397,35 @@ class GroundingGuardrail(_BaseGroundingGuardrail):
     `quality_gate.rag_guardrails.GroundingGuardrail` and adds `prompts.json` lookup.
     """
 
+    # Marker emitted by quality_gate's assemble_prefix_cached_prompt between the
+    # static context block and the turn-specific question. Tail directives (e.g. a
+    # deterministic scripture mandatory-quote block) are injected immediately
+    # before it so they stay attention-proximate to the question while leaving the
+    # hashed STATIC prefix byte-identical, preserving KV prefix-cache reuse.
+    _QUESTION_MARKER = "\n\nUSER QUESTION: "
+
+    @classmethod
+    def resolve_audience(cls, audience_type: Optional[str] = None) -> str:
+        """Resolve the effective audience persona key.
+
+        Single source of truth for audience resolution: an explicit argument wins,
+        otherwise the ``RAG_AUDIENCE_TYPE`` environment variable is consulted,
+        falling back to ``"default"``. Result is always trimmed and lower-cased.
+        """
+        resolved = (
+            audience_type
+            if audience_type is not None
+            else os.getenv("RAG_AUDIENCE_TYPE", "default")
+        )
+        key = (resolved or "").strip().lower()
+        return key or "default"
+
     @classmethod
     def build_system_prompt(cls, audience_type: Optional[str] = None) -> str:
         prompts_path = Path(__file__).with_name("prompts.json")
         prompts = json.loads(prompts_path.read_text(encoding="utf-8"))
         base_prompt = prompts["grounding_system_prompt"]
-        resolved_audience = (
-            audience_type
-            if audience_type is not None
-            else os.getenv("RAG_AUDIENCE_TYPE", "default")
-        )
-        audience_key = (resolved_audience or "default").strip().lower()
+        audience_key = cls.resolve_audience(audience_type)
         audience_extra = prompts.get("audience_prompts", {}).get(audience_key, "")
         if audience_extra:
             return f"{base_prompt}\n\n{audience_extra}"
@@ -419,11 +437,32 @@ class GroundingGuardrail(_BaseGroundingGuardrail):
         context_chunks_text: str,
         user_question: str,
         audience_type: Optional[str] = None,
+        tail_directive: Optional[str] = None,
     ) -> dict:
-        """Assemble a deterministic prefix-first prompt using `prompts.json`."""
+        """Assemble a deterministic prefix-first prompt using `prompts.json`.
+
+        ``tail_directive`` is injected immediately before the user-question segment
+        (dynamic tail), so ``prefix_hash`` — computed over the static system+context
+        prefix only — is unchanged whether or not a directive is present.
+
+        If the upstream marker is ever absent (quality_gate format drift), the
+        directive falls back to an appended tail rather than being dropped: a lost
+        mandatory-quote directive would silently violate the grounding contract.
+        """
         system_prefix = cls.build_system_prompt(audience_type=audience_type)
-        return cls.assemble_prefix_cached_prompt(
+        bundle = cls.assemble_prefix_cached_prompt(
             context_chunks_text=context_chunks_text,
             user_question=user_question,
             system_prefix=system_prefix,
         )
+        directive = (tail_directive or "").strip()
+        if directive:
+            prompt = bundle["prompt"]
+            marker_pos = prompt.find(cls._QUESTION_MARKER)
+            if marker_pos != -1:
+                bundle["prompt"] = (
+                    prompt[:marker_pos] + "\n\n" + directive + prompt[marker_pos:]
+                )
+            else:  # pragma: no cover - defensive fallback on upstream format drift
+                bundle["prompt"] = f"{prompt}\n\n{directive}"
+        return bundle

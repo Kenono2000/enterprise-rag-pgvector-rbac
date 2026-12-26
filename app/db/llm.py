@@ -167,6 +167,19 @@ def get_active_chat_model() -> str:
     return _get_chat_model_or_deployment()
 
 
+def is_chat_backend_ready() -> bool:
+    """True when a real chat backend resolves (False => mock-placeholder mode).
+
+    Callers that must never surface the '[Local Mock Response for]' placeholder
+    text (e.g. the Streamlit chat UI) gate on this before invoking completions.
+    """
+    try:
+        client, _ = _get_sync_chat_client_and_model(None)
+        return client is not None
+    except Exception:  # noqa: BLE001 - any config error means "not ready"
+        return False
+
+
 def get_active_embedding_model() -> str:
     """Return the resolved embedding model or deployment name for the active backend."""
     return _get_embedding_model_or_deployment()

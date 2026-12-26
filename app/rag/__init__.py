@@ -5,11 +5,13 @@ Consolidates Context Engineering primitives for Zero-Trust RAG retrieval.
 
 from app.rag.context import ContextAssembler, ContextAssemblyResult, assemble_context
 from app.rag.evaluator import RAGTriadEvaluator, RAGTriadScore
+from app.rag.scripture import build_faith_scripture_tail
 
 __all__ = [
     "ContextAssemblyResult",
     "ContextAssembler",
     "assemble_context",
+    "build_faith_scripture_tail",
     "RAGTriadScore",
     "RAGTriadEvaluator",
 ]

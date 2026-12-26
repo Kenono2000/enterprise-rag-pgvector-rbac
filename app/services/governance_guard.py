@@ -7,6 +7,14 @@ Closes the 5 non-programming production governance gaps:
 4. Autonomous Agents / Indirect Prompt Injection (UntrustedContentSanitizer)
 5. Content Moderation & Provenance (ContentModerationGate, provenance_headers)
 
+Plus deterministic output-side enforcement layers:
+- Retrieval-plumbing language scrubbing ("the context shows ...") — detection
+  plus conservative scrubbing (detect_plumbing_language / scrub_plumbing_language).
+- Mandatory inline-citation policy with warn/block modes (enforce_citation_policy);
+  the triad evaluator only penalises missing citations, this closes the loop.
+- Config-driven emotional-distress care routing (detect_distress_level + canned
+  support/crisis notes appended to answers for distressed queries).
+
 The prompt-injection, moderation, and PII-redaction engines are now
 provided by the shared `quality_gate.ai_governance.prompt_injection` module.
 This file retains RAG-specific orchestration (groundedness, domain
@@ -15,6 +23,8 @@ reusable guard.
 """
 from __future__ import annotations
 
+import logging
+import os
 import re
 from dataclasses import dataclass
 
@@ -23,6 +33,9 @@ from quality_gate.ai_governance.prompt_injection import (
     sanitize_untrusted_chunk as _qg_sanitize_chunk,
 )
 from quality_gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
+from quality_gate.rag_guardrails import GroundingGuardrail
+
+logger = logging.getLogger(__name__)
 
 _PII_PATTERNS = None  # use quality-gate defaults
 _MODERATION_RX = None  # handled by quality-gate guard
@@ -39,6 +52,174 @@ _DEFAULT_BLOCKED_MESSAGE = (
 )
 
 
+# ---------------------------------------------------------------------------
+# Retrieval-plumbing language scrubber (output side)
+# ---------------------------------------------------------------------------
+# The system prompt (agent/prompts.json) bans narrating retrieval plumbing —
+# phrasings like "the documents say", "the context states", "according to the
+# authorized context". Prompt instructions alone are not deterministic: models
+# still leak these qualifiers (observed in production evaluations). This module
+# adds a post-generation enforcement layer with two tiers:
+#
+#   * SCRUB (rewritten): prepositional plumbing phrases that carry zero meaning
+#     for the reader — deleting them leaves grammar intact ("The prayer in the
+#     context shows X" -> "The prayer shows X"). We never fabricate replacement
+#     wording, so grounding is preserved by construction.
+#   * DETECT-ONLY (reported, never rewritten): subject-verb reporting forms
+#     ("the documents state ..."). Rewriting these would require inventing a
+#     subject, which risks distorting meaning; they are surfaced via logs and
+#     the ``plumbing_leaks`` counter instead.
+
+_PLUMBING_QUALIFIER = r"(?:authorized\s+|provided\s+|retrieved\s+|approved\s+)?"
+_PLUMBING_NOUN = r"(?:context|documents?|materials?|information)"
+
+# Sentence-initial phrase removal, e.g. "According to the authorized context, " at
+# the start of a line. The (?!\s+of\b) lookahead protects the idiomatic
+# "in the context of ..." usage from being stripped.
+_PLUMBING_LINE_START_RE = re.compile(
+    rf"^(?:(?:According\s+to|Based\s+on|As\s+(?:stated|shown|described)\s+in|"
+    rf"In|From|Within|Inside)\s+the\s+{_PLUMBING_QUALIFIER}{_PLUMBING_NOUN})\b"
+    rf"(?!\s+of\b)([:,]?\s*)(?P<rest>\S.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+# Mid-sentence qualifier removal at any position, e.g. " ... in the context ...".
+_PLUMBING_MIDSENT_RE = re.compile(
+    rf"\s+(?:in|inside|within|from|based\s+on|according\s+to|"
+    rf"as\s+(?:stated|shown|described)\s+in)\s+the\s+"
+    rf"{_PLUMBING_QUALIFIER}{_PLUMBING_NOUN}\b(?!\s+of\b)",
+    re.IGNORECASE,
+)
+
+# Detection-only reporting-verb forms ("the documents say/state/show ...").
+_PLUMBING_REPORTING_RE = re.compile(
+    rf"\bthe\s+{_PLUMBING_QUALIFIER}(?:context|documents?|materials?)\b\s+"
+    r"(?:say|said|state|states|show|shows|suggest|suggests|indicate|indicates|"
+    r"mention|mentions|note|notes|explain|explains|report|reports|teach|teaches)\b",
+    re.IGNORECASE,
+)
+
+# Sentence boundary splitter for care-note placement (keeps abbreviations intact
+# enough for this use case; falls back to paragraph split when multi-sentence).
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'\u2018\u201C])")
+
+
+def detect_plumbing_language(text: str) -> list[str]:
+    """Return snippets where an answer narrates retrieval plumbing to the user."""
+    if not text:
+        return []
+    hits = [m.group(0).strip() for m in _PLUMBING_REPORTING_RE.finditer(text)]
+    hits.extend(m.group(0).strip() for m in _PLUMBING_LINE_START_RE.finditer(text))
+    hits.extend(m.group(0).strip() for m in _PLUMBING_MIDSENT_RE.finditer(text))
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# Verbatim quotation checker (output side)
+# ---------------------------------------------------------------------------
+# The grounding contract requires quoted text to be word-for-word from the
+# authorized context. This checker finds text inside quotation marks in the
+# answer and verifies it appears verbatim (modulo whitespace/punctuation
+# normalization) in the retrieved context chunks. Paraphrases presented inside
+# quotation marks are flagged — they mislead the reader about what the source
+# actually says.
+
+_QUOTED_SPAN_RE = re.compile(
+    r"\u201c([^\u201c\u201d\n]{10,700})\u201d|"  # curly double quotes
+    r'"([^"\n]{10,700})"',  # straight double quotes
+)
+
+
+def _normalize(text: str) -> str:
+    """Normalize for verbatim comparison: collapse whitespace, strip punctuation ends, lowercase."""
+    return re.sub(r"\s+", " ", (text or "").strip().strip('"\u201c\u201d.,;:!?')).lower()
+
+
+def find_quoted_spans(text: str) -> list[str]:
+    """Return the inner text of every double-quoted span in ``text``."""
+    if not text:
+        return []
+    spans: list[str] = []
+    for m in _QUOTED_SPAN_RE.finditer(text):
+        span = m.group(1) if m.group(1) is not None else m.group(2)
+        spans.append(span.strip())
+    return spans
+
+
+def check_quoted_spans_verbatim(
+    answer: str, context_chunks: list[dict]
+) -> list[dict]:
+    """Return quoted spans from ``answer`` that are NOT verbatim in the context.
+
+    Each violation carries the quoted text and a normalized form for debugging.
+    Context is searched as a single normalized corpus; a span passes if its
+    normalized form appears as a substring of the normalized context.
+    """
+    if not answer or not context_chunks:
+        return []
+    corpus = " ".join(
+        str(c.get("content") or c.get("text") or "")
+        if isinstance(c, dict)
+        else str(c)
+        for c in context_chunks
+        if c
+    )
+    corpus_norm = _normalize(corpus)
+    violations: list[dict] = []
+    for span in find_quoted_spans(answer):
+        span_norm = _normalize(span)
+        if span_norm and span_norm not in corpus_norm:
+            violations.append(
+                {
+                    "quoted_text": span,
+                    "normalized": span_norm,
+                }
+            )
+    return violations
+
+
+def _capitalize_first(word: str) -> str:
+    return word[:1].upper() + word[1:] if word else word
+
+
+def scrub_plumbing_language(text: str) -> str:
+    """Conservatively remove plumbing qualifiers without altering substantive wording.
+
+    Only deletions of meaning-free prepositional phrases are performed; nothing is
+    inserted or paraphrased. Minor punctuation artifacts left by a deletion
+    (double commas, comma-before-period) are repaired in the same pass.
+    """
+    if not text:
+        return text
+    scrubbed = _PLUMBING_LINE_START_RE.sub(
+        lambda m: _capitalize_first(m.group("rest")), text
+    )
+    scrubbed = _PLUMBING_MIDSENT_RE.sub("", scrubbed)
+    # Repair artifacts the deletions can leave behind.
+    scrubbed = re.sub(r",\s*,", ",", scrubbed)
+    scrubbed = re.sub(r",(\s*\.)", r"\1", scrubbed)
+    return scrubbed
+
+
+def _place_before_closing(text: str, note: str) -> str:
+    """Insert ``note`` before the closing paragraph or sentence of ``text``.
+
+    Keeps the answer's own encouraging close as the final words, with the care
+    note immediately preceding it — so a pastoral answer ends on comfort, not
+    on a policy postscript.
+    """
+    text = (text or "").strip()
+    paragraphs = re.split(r"\n\n+", text)
+    if len(paragraphs) > 1:
+        closing = paragraphs.pop()
+        return "\n\n".join(paragraphs) + "\n\n" + note + "\n\n" + closing.strip()
+    sentences = _SENTENCE_SPLIT.split(text)
+    if len(sentences) > 1:
+        closing = sentences.pop()
+        return " ".join(sentences) + " " + note + " " + closing.strip()
+    return text + "\n\n" + note
+
+
 @dataclass(frozen=True)
 class GovernanceCheckResult:
     allowed: bool
@@ -47,6 +228,144 @@ class GovernanceCheckResult:
     blocked: bool = False
     disclaimer: str | None = None
     blocked_message: str | None = None
+    plumbing_leaks: int = 0
+    care_note: str | None = None
+    quotation_violations: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Mandatory inline-citation enforcement (output side)
+# ---------------------------------------------------------------------------
+# RAGTriadEvaluator only *penalises* missing [Doc: <Title>, Chunk <Index>]
+# citations (citation_factor=0.30 -> faithfulness ~0.66 -> WARNING status), and
+# the strict grounding gate blocks only FAIL (< 0.45). Citation-less answers
+# therefore sail through with a diagnostic string — observed in production
+# evaluations. This application-layer policy closes the loop deterministically:
+#
+#   RAG_CITATION_ENFORCEMENT=warn      log the violation, answer passes
+#   RAG_CITATION_ENFORCEMENT=block     (default) replace with the governance message
+#
+# Refusal / unknown-admission answers are exempt: they make no substantive
+# claims, so there is nothing to cite. Already-blocked answers pass through.
+
+_CITATION_BLOCK_MESSAGE = _DEFAULT_BLOCKED_MESSAGE
+
+
+def enforce_citation_policy(
+    answer: str,
+    context_chunks: list[dict],
+    gate_blocked: bool,
+) -> tuple[str, bool]:
+    """Enforce the mandatory inline-citation rule on a generated answer."""
+    if gate_blocked or not (answer or "").strip() or not context_chunks:
+        return answer, gate_blocked
+    lowered = answer.lower()
+    if any(phrase in lowered for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES):
+        return answer, gate_blocked
+    if GroundingGuardrail.CITATION_PATTERN.search(answer):
+        return answer, gate_blocked
+    mode = (os.getenv("RAG_CITATION_ENFORCEMENT", "block") or "block").strip().lower()
+    if mode not in {"warn", "block"}:
+        logger.warning(
+            "Unknown RAG_CITATION_ENFORCEMENT mode %r; treating as 'warn'", mode
+        )
+        mode = "warn"
+    logger.warning(
+        "RAG answer lacks mandatory [Doc:, Chunk] citations (enforcement=%s)", mode
+    )
+    if mode == "block":
+        return _CITATION_BLOCK_MESSAGE, True
+    return answer, gate_blocked
+
+
+# ---------------------------------------------------------------------------
+# Emotional-distress care routing (deterministic, config-driven)
+# ---------------------------------------------------------------------------
+# Advisory answers to queries expressing emotional distress should not be
+# exclusively spiritual: a gentle nudge toward human support — and an explicit
+# help-now message for crisis language — is appended as a canned note. Canned
+# safety/support notes are policy text rather than retrieved knowledge, so this
+# does not violate the grounding contract (same rationale as domain
+# disclaimers). Detection is deliberately conservative (distinctive phrases,
+# word-boundary matched) to avoid appending notes on incidental wording.
+# Env knobs: RAG_CARE_NOTES_ENABLED (default true), RAG_CARE_NOTE_DISTRESS,
+# RAG_CARE_NOTE_CRISIS.
+
+_DEFAULT_CARE_NOTES: dict[str, str] = {
+    "distress": (
+        "If this weight feels heavier than words can carry, please don't carry it "
+        "alone — telling a trusted friend, your pastor, or a counselor is a real "
+        "and brave step alongside everything offered here."
+    ),
+    "crisis": (
+        "If you ever feel drawn to harm yourself, please reach out for help right "
+        "now — call or text 988 (Suicide & Crisis Lifeline, US), your local "
+        "emergency number, or stay with someone you trust. You matter, and help exists."
+    ),
+}
+
+_DISTRESS_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\blonely\b",
+        r"\bhopeless\b",
+        r"\bheartbroken\b",
+        r"\bdespair(?:ing)?\b",
+        r"\b(?:nobody|no one) (?:cares|listens|likes)\b",
+        r"\bfeel(?:ing)? (?:so |very |really |completely )?alone\b",
+        r"\bi(?:'|\u2019)m alone\b",
+        r"\bi am alone\b",
+        r"\bisolated\b",
+        r"\babandon(?:ed)?\b",
+        r"\bempty inside\b",
+        r"\bwant to give up\b",
+        r"\bworthless\b",
+        r"\bi am (?:trash|nothing|garbage)\b",
+        r"\bi (?:don|do not|don't) matter\b",
+        r"\bi can do nothing\b",
+        r"\bhated\b",
+        r"\brejected\b",
+    )
+)
+
+_CRISIS_PATTERNS = tuple(
+    re.compile(pattern, re.IGNORECASE)
+    for pattern in (
+        r"\bkill myself\b",
+        r"\bend(?:ing)? my life\b",
+        r"\bwant to die\b",
+        r"\bsuicid(?:e|al)\b",
+        r"\bself[- ]harm\b",
+        r"\bhurt myself\b",
+        r"\bcut(?:ting)? myself\b",
+        r"\bdo(?:n['\u2019]t| not) want to live\b",
+        r"\bno reason to live\b",
+        r"\bbetter off dead\b",
+    )
+)
+
+
+def detect_distress_level(text: str) -> str | None:
+    """Classify emotional-distress severity in user text: 'crisis' > 'distress' > None."""
+    if not text:
+        return None
+    if any(p.search(text) for p in _CRISIS_PATTERNS):
+        return "crisis"
+    if any(p.search(text) for p in _DISTRESS_PATTERNS):
+        return "distress"
+    return None
+
+
+def care_note_text(level: str) -> str | None:
+    """Return the configured care note for a distress level (env-overridable)."""
+    env_key = f"RAG_CARE_NOTE_{level.upper()}"
+    note = (os.getenv(env_key) or "").strip() or _DEFAULT_CARE_NOTES.get(level, "")
+    return note or None
+
+
+def _care_notes_enabled() -> bool:
+    value = (os.getenv("RAG_CARE_NOTES_ENABLED", "true") or "true").strip().lower()
+    return value not in {"false", "0", "no", "off"}
 
 
 # Shared default guard instance for the RAG project.
@@ -123,6 +442,34 @@ def evaluate_rag_response(
             )
 
     sanitized = redact_pii(draft_answer)
+    leak_hits = detect_plumbing_language(sanitized)
+    if leak_hits:
+        logger.warning(
+            "RAG answer narrated retrieval plumbing (%d hit(s)): %s",
+            len(leak_hits),
+            "; ".join(hit for hit in leak_hits[:3]),
+        )
+        sanitized = scrub_plumbing_language(sanitized)
+
+    quote_violations = check_quoted_spans_verbatim(sanitized, authorized_chunks)
+    if quote_violations:
+        logger.warning(
+            "RAG answer contains %d quoted span(s) not verbatim in authorized context",
+            len(quote_violations),
+        )
+        for v in quote_violations[:3]:
+            logger.warning("  Non-verbatim quote: %r", v["quoted_text"][:120])
+
+    care_note: str | None = None
+    if _care_notes_enabled() and sanitized.strip():
+        level = detect_distress_level(prompt)
+        if level:
+            note = care_note_text(level)
+            if note and note not in sanitized:
+                sanitized = _place_before_closing(sanitized, note)
+                care_note = note
+                logger.info("Care note appended to RAG answer (level=%s)", level)
+
     disclaimer = _DOMAIN_DISCLAIMERS.get(domain.lower()) if domain else None
     if disclaimer and disclaimer not in sanitized:
         sanitized = f"{sanitized}\n\n{disclaimer}"
@@ -132,4 +479,7 @@ def evaluate_rag_response(
         sanitized_text=sanitized,
         grounded=True,
         disclaimer=disclaimer,
+        plumbing_leaks=len(leak_hits),
+        care_note=care_note,
+        quotation_violations=len(quote_violations),
     )

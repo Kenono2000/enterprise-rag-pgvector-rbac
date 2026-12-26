@@ -99,7 +99,10 @@ def test_main_query_routes_to_azure_when_configured(monkeypatch):
                 "similarity": 0.96,
             }
         ]
-        mock_llm.return_value = "Azure hybrid search is functional."
+        expected_answer = (
+            "Azure hybrid search is functional. [Doc: Azure Architecture Reference, Chunk 0]"
+        )
+        mock_llm.return_value = expected_answer
 
         response = client.post(
             "/api/v1/query",
@@ -109,7 +112,7 @@ def test_main_query_routes_to_azure_when_configured(monkeypatch):
 
         assert response.status_code == 200
         data = response.json()
-        assert data["answer"] == "Azure hybrid search is functional."
+        assert data["answer"] == expected_answer
         assert len(data["citations"]) == 1
         assert data["citations"][0]["document_id"] == "azure-doc-1"
         assert mock_azure_search.called
