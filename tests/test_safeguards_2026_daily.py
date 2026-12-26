@@ -531,5 +531,6 @@ def test_auth_decorator_fail_closed_and_langgraph_sdk_audit(monkeypatch):
     resp = client.get("/api/v1/documents")
     assert resp.status_code == 401
 
-    lock_text = (Path(__file__).resolve().parents[1] / "audit" / "uv.lock").read_text(encoding="utf-8")
+    lock_path = Path(__file__).resolve().parents[1] / "audit" / "uv.lock"
+    lock_text = lock_path.read_text(encoding="utf-8")
     assert 'name = "langgraph-sdk"' in lock_text

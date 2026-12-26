@@ -61,6 +61,7 @@ def mock_db(monkeypatch):
     monkeypatch.setattr(
         "app.memory.store.DatabaseManager.configure_iterative_scan", AsyncMock(return_value=None)
     )
+    monkeypatch.setattr("app.memory.store.generate_embedding", AsyncMock(return_value=None))
     return fake_conn
 
 

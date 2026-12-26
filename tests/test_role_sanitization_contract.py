@@ -296,6 +296,8 @@ class TestRestLegacyHeaderPathsShareContract:
         with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
             "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
         ) as mock_search, patch(
+            "app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock
+        ) as mock_hybrid, patch(
             "app.main.chat_completion", new_callable=AsyncMock
         ) as mock_chat, patch(
             "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
@@ -304,6 +306,7 @@ class TestRestLegacyHeaderPathsShareContract:
         ):
             mock_emb.return_value = [0.1] * 1536
             mock_search.return_value = []
+            mock_hybrid.return_value = []
             mock_chat.return_value = "mock answer"
             mock_limit.return_value = (True, 0, 50000, True, None)
 
@@ -314,17 +317,20 @@ class TestRestLegacyHeaderPathsShareContract:
             assert body["authorized_roles_evaluated"] == ["engineer"]
 
     def test_api_rag_query_drops_malicious_header_roles(self, client):
-        with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
-            "app.api.rag.DatabaseManager.secure_search", new_callable=AsyncMock
+        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
+            "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
         ) as mock_search, patch(
-            "app.api.rag.chat_completion", new_callable=AsyncMock
+            "app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock
+        ) as mock_hybrid, patch(
+            "app.main.chat_completion", new_callable=AsyncMock
         ) as mock_chat, patch(
-            "app.api.rag.DatabaseManager.check_token_limit", new_callable=AsyncMock
+            "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
         ) as mock_limit, patch(
-            "app.api.rag.DatabaseManager.record_token_consumption", new_callable=AsyncMock
+            "app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock
         ):
             mock_emb.return_value = [0.1] * 1536
             mock_search.return_value = []
+            mock_hybrid.return_value = []
             mock_chat.return_value = "mock answer"
             mock_limit.return_value = (True, 0, 50000, True, None)
 
