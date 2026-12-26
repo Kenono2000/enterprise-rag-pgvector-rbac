@@ -179,6 +179,13 @@ _ISSUE_PATH_RE = re.compile(
 )
 
 
+_ISSUE_MARKER_RE = re.compile(
+    r"\b(?:X-Content-Type-Options|Referrer-Policy|trace_http_requests|"
+    r"test_health_emits_security_headers_case_insensitive|security headers?)\b",
+    re.IGNORECASE,
+)
+
+
 def _is_test_file_path(path: str) -> bool:
     norm = (path or "").replace("\\", "/").lower()
     name = norm.rsplit("/", 1)[-1]
