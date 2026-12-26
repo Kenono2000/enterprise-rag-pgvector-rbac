@@ -33,7 +33,7 @@ from quality_gate.ai_governance.prompt_injection import (
     sanitize_untrusted_chunk as _qg_sanitize_chunk,
 )
 from quality_gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
-from quality_gate.rag_guardrails import GroundingGuardrail
+from quality_gate.rag_guardrails import GroundingGuardrail, extract_keywords
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,244 @@ def find_quoted_spans(text: str) -> list[str]:
     return spans
 
 
+def find_chunk_for_span(
+    span: str, context_chunks: list[dict]
+) -> tuple[str, int] | None:
+    """Return ``(title, chunk_index)`` of the chunk containing ``span`` verbatim."""
+    span_norm = _normalize(span)
+    if not span_norm:
+        return None
+    for c in context_chunks or []:
+        if not isinstance(c, dict):
+            continue
+        content = str(c.get("content") or c.get("text") or "")
+        if span_norm in _normalize(content):
+            return (
+                str(c.get("title") or c.get("document_id") or "Document"),
+                int(c.get("chunk_index") or 0),
+            )
+    return None
+
+
+def attach_quote_citations(answer: str, context_chunks: list[dict]) -> tuple[str, int]:
+    """Attach ``[Doc: ...]`` to verbatim quoted spans that lack one.
+
+    Deterministic verse-level repair: only quotes that appear verbatim in an
+    authorized chunk are cited, so a missing citation on grounded Scripture is
+    fixed before the full-answer citation policy can block the response.
+    """
+    if not answer or not context_chunks:
+        return answer, 0
+    text = answer
+    added = 0
+    for span in find_quoted_spans(answer):
+        match = find_chunk_for_span(span, context_chunks)
+        if not match:
+            continue
+        title, idx = match
+        citation = f" [Doc: {title}, Chunk {idx}]"
+        for opener, closer in (("\u201c", "\u201d"), ('"', '"')):
+            pattern = re.escape(opener + span + closer) + r"(?!\s*\[Doc:)"
+            new_text, n = re.subn(
+                pattern,
+                lambda m, cit=citation: m.group(0) + cit,
+                text,
+                count=1,
+            )
+            if n > 0:
+                text = new_text
+                added += n
+                break
+    return text, added
+
+
+def focus_distress_scripture_quotes(
+    answer: str, prompt: str, context_chunks: list[dict]
+) -> tuple[str, int]:
+    """Shorten long, shame-heavy Scripture quotes for distress/guilt queries.
+
+    Only quotes that appear verbatim in an authorized chunk are shortened, and
+    the replacement is itself an exact verbatim excerpt, so grounding and
+    quotation checks remain intact. Non-distress prompts are left untouched.
+    """
+    if not answer or not prompt or not context_chunks:
+        return answer, 0
+    if detect_distress_level(prompt) != "distress" and detect_distress_level(prompt) != "crisis":
+        return answer, 0
+    try:
+        from app.rag.scripture import focus_scripture_text
+    except Exception:  # noqa: BLE001 - optional repair must never break governance
+        return answer, 0
+    text = answer
+    changed = 0
+    for span in find_quoted_spans(answer):
+        if not find_chunk_for_span(span, context_chunks):
+            continue
+        focused = focus_scripture_text(span, prompt)
+        if not focused or focused == span:
+            continue
+        if len(focused.split()) >= len(span.split()):
+            continue
+        for opener, closer in (("\u201c", "\u201d"), ('"', '"')):
+            pattern = re.escape(opener + span + closer)
+            new_text, n = re.subn(
+                pattern,
+                lambda m, replacement=focused: opener + replacement + closer,
+                text,
+                count=1,
+            )
+            if n > 0:
+                text = new_text
+                changed += n
+                break
+    return text, changed
+
+
+def attach_scripture_references(
+    answer: str, context_chunks: list[dict]
+) -> tuple[str, int]:
+    """Add a book chapter:verse reference to grounded quotes that omit it.
+
+    The citation policy requires both an inline ``[Doc: ...]`` citation and the
+    user-facing Scripture reference when the authorized chunk supplies one. This
+    repair only acts on verbatim quotes matched to a chunk with a labelled
+    reference; ambiguous/unlabelled text is left alone rather than guessed.
+    """
+    if not answer or not context_chunks:
+        return answer, 0
+    try:
+        from app.rag.scripture import find_scripture_candidates
+    except Exception:  # noqa: BLE001 - optional repair must never break governance
+        return answer, 0
+
+    text = answer
+    added = 0
+    for span in find_quoted_spans(answer):
+        span_match = find_chunk_for_span(span, context_chunks)
+        if not span_match:
+            continue
+        title, idx = span_match
+        chunk = None
+        for c in context_chunks:
+            if not isinstance(c, dict):
+                continue
+            c_title = str(c.get("title") or c.get("document_id") or "Document")
+            try:
+                c_idx = int(c.get("chunk_index") or 0)
+            except (TypeError, ValueError):
+                c_idx = 0
+            if c_title == title and c_idx == idx:
+                chunk = c
+                break
+        if chunk is None:
+            continue
+        span_norm = _normalize(span)
+        ref = None
+        for cand in find_scripture_candidates([chunk]):
+            full_norm = _normalize(cand.get("full_text") or cand.get("text") or "")
+            if span_norm and full_norm and (
+                span_norm in full_norm or full_norm in span_norm
+            ):
+                ref = cand.get("ref")
+                break
+        if not ref:
+            continue
+        for opener, closer in (("\u201c", "\u201d"), ('"', '"')):
+            pattern = re.compile(
+                re.escape(opener + span + closer) + r"(?:\s*\[Doc:[^\]]+\])?"
+            )
+            match = pattern.search(text)
+            if not match:
+                continue
+            # Check the surrounding sentence for an existing reference.
+            sentence_start = max(
+                text.rfind(".", 0, match.start()),
+                text.rfind("!", 0, match.start()),
+                text.rfind("?", 0, match.start()),
+                text.rfind("\n", 0, match.start()),
+            ) + 1
+            trailing = re.search(r"[.!?](?=\s|$)|\n", text[match.end() :])
+            sentence_end = (
+                match.end() + trailing.end() if trailing else len(text)
+            )
+            sentence_norm = (
+                text[sentence_start:sentence_end]
+                .replace("\u2013", "-")
+                .replace("\u2014", "-")
+                .lower()
+            )
+            ref_norm = ref.replace("\u2013", "-").lower()
+            if ref_norm in sentence_norm:
+                break
+            insert_at = match.end()
+            text = text[:insert_at] + f" \u2014 {ref}" + text[insert_at:]
+            added += 1
+            break
+    return text, added
+
+
+def attach_paraphrase_citations(
+    answer: str, context_chunks: list[dict]
+) -> tuple[str, int]:
+    """Attach ``[Doc: ...]`` to uncited sentences that paraphrase a chunk.
+
+    Complements verbatim quote citation: a Scripture paraphrase or allusion
+    (e.g. "a broken and contrite heart is not despised by God") gets cited when
+    it has strong keyword overlap with an authorized chunk. Low-overlap prose
+    is left untouched, and sentences already carrying a citation are skipped.
+    """
+    if not answer or not context_chunks:
+        return answer, 0
+    chunk_tokens: list[tuple[str, int, set[str]]] = []
+    for c in context_chunks:
+        if not isinstance(c, dict):
+            continue
+        content = str(c.get("content") or c.get("text") or "")
+        tokens = {t.strip(".-_") for t in extract_keywords(content)} - {""}
+        if not tokens:
+            continue
+        chunk_tokens.append(
+            (
+                str(c.get("title") or c.get("document_id") or "Document"),
+                int(c.get("chunk_index") or 0),
+                tokens,
+            )
+        )
+    if not chunk_tokens:
+        return answer, 0
+
+    parts = re.split(r"((?<=[.!?])\s+|\n+)", answer)
+    added = 0
+    for i in range(0, len(parts), 2):
+        sentence = parts[i]
+        if not sentence.strip() or GroundingGuardrail.CITATION_PATTERN.search(sentence):
+            continue
+        sent_tokens = {t.strip(".-_") for t in extract_keywords(sentence)} - {""}
+        if len(sent_tokens) < 4:
+            continue
+        best: tuple[float, int, str, int] | None = None
+        for title, idx, tokens in chunk_tokens:
+            overlap = len(sent_tokens & tokens)
+            ratio = overlap / len(sent_tokens)
+            if overlap < 4 or ratio < 0.5:
+                continue
+            candidate = (ratio, overlap, title, idx)
+            if best is None or candidate[:2] > best[:2]:
+                best = candidate
+        if best is None:
+            continue
+        _, _, title, idx = best
+        citation = f"[Doc: {title}, Chunk {idx}]"
+        body = sentence.rstrip()
+        trailing = sentence[len(body):]
+        if body and body[-1] in ".!?":
+            parts[i] = f"{body[:-1]} {citation}{body[-1]}{trailing}"
+        else:
+            parts[i] = f"{body} {citation}{trailing}"
+        added += 1
+    return "".join(parts), added
+
+
 def check_quoted_spans_verbatim(
     answer: str, context_chunks: list[dict]
 ) -> list[dict]:
@@ -176,6 +414,34 @@ def check_quoted_spans_verbatim(
                 }
             )
     return violations
+
+
+_CONTRADICTORY_ENCOURAGEMENT_SUBS = (
+    (
+        re.compile(r"\bnot giving up and refusing to press on\b", re.IGNORECASE),
+        "not giving up and continuing to press on",
+    ),
+    (
+        re.compile(r"\bnot giving up and refusing to keep going\b", re.IGNORECASE),
+        "not giving up and continuing to keep going",
+    ),
+    (
+        re.compile(r"\bnot giving up and refusing to move forward\b", re.IGNORECASE),
+        "not giving up and continuing to move forward",
+    ),
+)
+
+
+def repair_contradictory_encouragement(text: str) -> tuple[str, int]:
+    """Repair known double-negative encouragement phrases that invert meaning."""
+    if not text:
+        return text, 0
+    out = text
+    repairs = 0
+    for pattern, replacement in _CONTRADICTORY_ENCOURAGEMENT_SUBS:
+        out, n = pattern.subn(replacement, out)
+        repairs += n
+    return out, repairs
 
 
 def _capitalize_first(word: str) -> str:
@@ -262,6 +528,11 @@ def enforce_citation_policy(
     lowered = answer.lower()
     if any(phrase in lowered for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES):
         return answer, gate_blocked
+    # Verse-level repair first: attach citations to verbatim quoted Scripture
+    # and strongly matching paraphrases so an otherwise grounded answer is not
+    # blocked for a missing citation.
+    answer, _ = attach_quote_citations(answer, context_chunks)
+    answer, _ = attach_paraphrase_citations(answer, context_chunks)
     if GroundingGuardrail.CITATION_PATTERN.search(answer):
         return answer, gate_blocked
     mode = (os.getenv("RAG_CITATION_ENFORCEMENT", "block") or "block").strip().lower()
@@ -294,8 +565,9 @@ def enforce_citation_policy(
 _DEFAULT_CARE_NOTES: dict[str, str] = {
     "distress": (
         "If this weight feels heavier than words can carry, please don't carry it "
-        "alone — telling a trusted friend, your pastor, or a counselor is a real "
-        "and brave step alongside everything offered here."
+        "alone — please reach out today to a trusted friend, your pastor, or a "
+        "qualified counselor; that is a real and brave step alongside everything "
+        "offered here."
     ),
     "crisis": (
         "If you ever feel drawn to harm yourself, please reach out for help right "
@@ -325,6 +597,15 @@ _DISTRESS_PATTERNS = tuple(
         r"\bi can do nothing\b",
         r"\bhated\b",
         r"\brejected\b",
+        r"\b(?:my )?life (?:is|was|has been) (?:ruined|wrecked|destroyed|over)\b",
+        r"\bi(?:'|\u2019)?ve ruined (?:everything|my life|it all)\b",
+        r"\bi have ruined (?:everything|my life|it all)\b",
+        r"\bi (?:ruined|wrecked|destroyed) (?:everything|my life|it all)\b",
+        r"\bi(?:'|\u2019)?ve messed (?:up )?(?:everything|my life|it all)\b",
+        r"\bi have messed (?:up )?(?:everything|my life|it all)\b",
+        r"\bi (?:messed up) (?:everything|my life|it all)\b",
+        r"\b(?:made|done) (?:so )?many mistakes\b",
+        r"\b(?:everything|my life) (?:is|was) (?:ruined|wrecked|destroyed)\b",
     )
 )
 
@@ -354,6 +635,19 @@ def detect_distress_level(text: str) -> str | None:
     if any(p.search(text) for p in _DISTRESS_PATTERNS):
         return "distress"
     return None
+
+
+_HUMAN_SUPPORT_POINTER_RE = re.compile(
+    r"\b(?:pastor|minister|priest|clergy|counsel(?:or|lor|ing)|therapist|"
+    r"mental health professional|trusted (?:christian )?friend|"
+    r"someone you trust|someone you can trust|crisis (?:line|lifeline)|988)\b",
+    re.IGNORECASE,
+)
+
+
+def has_human_support_pointer(text: str) -> bool:
+    """Return True when an answer already points the person to human support."""
+    return bool(text and _HUMAN_SUPPORT_POINTER_RE.search(text))
 
 
 def care_note_text(level: str) -> str | None:
@@ -442,6 +736,12 @@ def evaluate_rag_response(
             )
 
     sanitized = redact_pii(draft_answer)
+    sanitized, contradiction_repairs = repair_contradictory_encouragement(sanitized)
+    if contradiction_repairs:
+        logger.info(
+            "Repaired %d contradictory encouragement phrase(s) in RAG answer",
+            contradiction_repairs,
+        )
     leak_hits = detect_plumbing_language(sanitized)
     if leak_hits:
         logger.warning(
@@ -466,9 +766,16 @@ def evaluate_rag_response(
         if level:
             note = care_note_text(level)
             if note and note not in sanitized:
-                sanitized = _place_before_closing(sanitized, note)
-                care_note = note
-                logger.info("Care note appended to RAG answer (level=%s)", level)
+                if has_human_support_pointer(sanitized):
+                    logger.info(
+                        "Care note skipped: answer already includes a human-support "
+                        "pointer (level=%s)",
+                        level,
+                    )
+                else:
+                    sanitized = _place_before_closing(sanitized, note)
+                    care_note = note
+                    logger.info("Care note appended to RAG answer (level=%s)", level)
 
     disclaimer = _DOMAIN_DISCLAIMERS.get(domain.lower()) if domain else None
     if disclaimer and disclaimer not in sanitized:

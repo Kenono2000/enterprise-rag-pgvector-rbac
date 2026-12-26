@@ -78,6 +78,7 @@ import time
 
 from app.db import DatabaseManager
 from app.db.llm import (
+    chat_completion,
     chat_completion_stream_sync,
     generate_embedding,
     get_active_chat_model,
@@ -1987,6 +1988,40 @@ def _render_rag_interface() -> None:
                         )
                     response_text = raw_streamed
                     citations = result["rows"]
+                    from agent.quality_control import SecretScanner
+                    from app.rag.answer_improver import apply_answer_improvement
+                    from app.rag.evaluator import RAGTriadEvaluator
+                    from app.services.governance_guard import enforce_citation_policy
+
+                    response_text, _ui_triad, _ui_gate_blocked = (
+                        RAGTriadEvaluator.enforce_grounding_gate(
+                            question=prompt_input,
+                            answer=response_text,
+                            context_chunks=citations,
+                        )
+                    )
+                    response_text, _ui_gate_blocked = enforce_citation_policy(
+                        response_text, citations, _ui_gate_blocked
+                    )
+
+                    def _sanitize_ui_regen(text: str) -> str:
+                        return PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+                            PromptInjectionSanitizer.strip_invisible_chars(
+                                SecretScanner.redact_secrets(text)
+                            )
+                        )
+
+                    response_text = run_async(
+                        apply_answer_improvement(
+                            response_text,
+                            citations,
+                            prompt_input,
+                            chat_completion,
+                            gate_blocked=_ui_gate_blocked,
+                            threshold=0.90,
+                            sanitize_fn=_sanitize_ui_regen,
+                        )
+                    )
                     _output_governance = evaluate_rag_response(
                         prompt=prompt_input,
                         draft_answer=response_text,

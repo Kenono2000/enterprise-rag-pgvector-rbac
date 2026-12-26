@@ -1,7 +1,13 @@
 """Offline tests for app/rag/answer_improver.py."""
 
+import pytest
 
-from app.rag.answer_improver import improve_answer, improve_answer_to_threshold
+from app.rag.answer_improver import (
+    apply_answer_improvement,
+    improve_answer,
+    improve_answer_to_threshold,
+    regeneration_prompt,
+)
 
 PHILIPPIANS_TEXT = (
     "Not that I speak in regard to need, for I have learned in whatever state "
@@ -104,3 +110,94 @@ def test_improve_to_threshold_passes_when_good():
     result = improve_answer_to_threshold(answer, CHUNKS, prompt="contentment", threshold=0.90)
     assert result.score_after >= 0.90
     assert not result.needs_regeneration
+
+
+@pytest.mark.asyncio
+async def test_apply_answer_improvement_skips_chat_when_deterministic_is_enough():
+    answer = f'He wrote, "{PHILIPPIANS_TEXT}" [Doc: Philippians, Chunk 0]'
+    calls = []
+
+    async def _chat(prompt: str) -> str:
+        calls.append(prompt)
+        return "should not be used"
+
+    out = await apply_answer_improvement(
+        answer, CHUNKS, "contentment", _chat
+    )
+    assert out
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_apply_answer_improvement_accepts_better_expanded_distress_answer():
+    short = (
+        "Please reach out to a pastor, a trusted Christian friend, or a qualified "
+        "counselor. You are not alone."
+    )
+    sentence = (
+        "You are not alone in this painful moment, and reaching out to a pastor, "
+        "a trusted Christian friend, or a qualified counselor is a brave next step. "
+    )
+    expanded = ("Expanded pastoral care. " + sentence * 12).strip()
+    calls = []
+
+    async def _chat(prompt: str) -> str:
+        calls.append(prompt)
+        return expanded
+
+    out = await apply_answer_improvement(
+        short,
+        [],
+        "i have done so many mistakes and my life was ruined.",
+        _chat,
+    )
+    assert len(calls) == 1
+    assert "Expanded pastoral care." in out
+    assert len(out.split()) > len(short.split())
+
+
+@pytest.mark.asyncio
+async def test_apply_answer_improvement_keeps_current_when_regeneration_worse():
+    short = (
+        "Please reach out to a pastor, a trusted Christian friend, or a qualified "
+        "counselor. You are not alone."
+    )
+
+    async def _chat(prompt: str) -> str:
+        return "God is near."
+
+    out = await apply_answer_improvement(
+        short,
+        [],
+        "i have done so many mistakes and my life was ruined.",
+        _chat,
+    )
+    assert "trusted Christian friend" in out
+    assert out != "God is near."
+
+
+@pytest.mark.asyncio
+async def test_apply_answer_improvement_gate_blocked_skips_chat():
+    calls = []
+
+    async def _chat(prompt: str) -> str:
+        calls.append(prompt)
+        return "never"
+
+    answer = "blocked output"
+    assert await apply_answer_improvement(
+        answer, [], "q", _chat, gate_blocked=True
+    ) == answer
+    assert calls == []
+
+
+def test_regeneration_prompt_includes_grounding_and_length_rules():
+    result = improve_answer_to_threshold(
+        "short", [], prompt="i am very lonely", threshold=0.90
+    )
+    prompt = regeneration_prompt(result, "i am very lonely", [])
+    assert "4-6 short paragraphs" in prompt
+    assert "paraphrase or allusion" in prompt
+    assert "human-support pointer" in prompt
+    assert "How are you feeling right now?" in prompt
+    assert "I'm here for you" in prompt

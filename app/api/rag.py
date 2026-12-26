@@ -56,7 +56,7 @@ from app.db.llm import (
 from app.db.manager import DatabaseManager
 from app.observability import tracer
 from app.rag import ContextAssembler, RAGTriadEvaluator, build_faith_scripture_tail
-from app.rag.answer_improver import improve_answer_to_threshold, regeneration_prompt
+from app.rag.answer_improver import apply_answer_improvement
 from app.rag.runtime import api_rate_limiter, api_token_breaker
 from app.services.governance_guard import (
     enforce_citation_policy,
@@ -300,31 +300,22 @@ async def _apply_answer_improvement(
     If ``gate_blocked`` is True, the answer was already replaced by the
     grounding gate's safe refusal and is returned unchanged.
     """
-    if gate_blocked:
-        return answer_text
-
-    result = improve_answer_to_threshold(answer_text, rows, question, threshold=0.90)
-    if not result.needs_regeneration:
-        return result.improved
-
-    # Deterministic fixes weren't enough — ask the model to regenerate with
-    # explicit instructions about what to correct.
-    regen_prompt = regeneration_prompt(result, question, rows)
-    try:
-        regen_answer = await chat_completion(regen_prompt)
-        regen_sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+    def _sanitize_regen(text: str) -> str:
+        return PromptInjectionSanitizer.neutralize_exfiltration_markdown(
             PromptInjectionSanitizer.strip_invisible_chars(
-                SecretScanner.redact_secrets(regen_answer)
+                SecretScanner.redact_secrets(text)
             )
         )
-        result2 = improve_answer_to_threshold(
-            regen_sanitized, rows, question, threshold=0.90
-        )
-        if result2.score_after > result.score_after:
-            return result2.improved
-    except Exception as exc:  # pragma: no cover - regeneration failure should not break the request
-        logger.warning("Answer regeneration failed: %s", exc)
-    return result.improved
+
+    return await apply_answer_improvement(
+        answer_text,
+        rows,
+        question,
+        chat_completion,
+        gate_blocked=gate_blocked,
+        threshold=0.90,
+        sanitize_fn=_sanitize_regen,
+    )
 
 
 async def _record_evaluation_safe(

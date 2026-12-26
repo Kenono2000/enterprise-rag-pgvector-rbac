@@ -67,6 +67,112 @@ _QUOTED_RES = (
 
 _QUOTE_PROXIMITY_CHARS = 80
 
+# Focused pastoral excerpts: long passages can bury a mercy/grace promise under
+# shame-heavy language (e.g. Ephesians 2:1-5 opens with "dead in transgressions",
+# "disobedient", and "deserving of wrath"). For distress/guilt queries we keep
+# the mandatory quotation short and focused while preserving verbatim wording.
+MAX_FOCUSED_VERSE_WORDS = 45
+_MERCY_FOCUS_RE = re.compile(
+    r"\b(?:mercy|mercies|grace|gracious|love|loved|loving|compassion|compassions|"
+    r"forgive|forgiveness|forgiven|cleanse|restore|restoration|heal|healing|hope|"
+    r"alive|saved|salvation|peace|comfort|comforts|kindness|faithful|"
+    r"not despise|contrite|broken spirit)\b",
+    re.IGNORECASE,
+)
+_HARSH_PASTORAL_RE = re.compile(
+    r"\b(?:wrath|disobedient|disobedience|deserving|condemn|condemned|"
+    r"condemnation|punish|punished|punishment|eternal fire|children of wrath)\b",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_distress(question: str) -> bool:
+    """Best-effort distress check without importing the governance layer."""
+    if not question:
+        return False
+    try:
+        from app.services.governance_guard import detect_distress_level
+
+        return bool(detect_distress_level(question))
+    except Exception:  # noqa: BLE001 - selection must never fail on this hint
+        return bool(_THEME_EXPANSIONS[0][0].search(question))
+
+
+def _best_verbatim_window(
+    sentence: str, question: str, max_words: int = MAX_FOCUSED_VERSE_WORDS
+) -> str:
+    """Return a verbatim contiguous word window of at most ``max_words``."""
+    words = sentence.split()
+    if len(words) <= max_words:
+        return sentence
+    q_tokens = _token_set(question)
+    q_expanded = _expand_query_tokens(question)
+    distress = _looks_like_distress(question)
+
+    def _word_weight(word: str) -> int:
+        toks = _token_set(word)
+        weight = 0
+        if toks & q_tokens:
+            weight += 2
+        if toks & q_expanded:
+            weight += 1
+        if distress:
+            weight += 2 * len(_MERCY_FOCUS_RE.findall(word))
+            weight -= 3 * len(_HARSH_PASTORAL_RE.findall(word))
+        return weight
+
+    weights = [_word_weight(w) for w in words]
+    best_start = 0
+    best_total: int | None = None
+    for start in range(0, len(words) - max_words + 1):
+        total = sum(weights[start : start + max_words])
+        if best_total is None or total > best_total:
+            best_total, best_start = total, start
+    excerpt = " ".join(words[best_start : best_start + max_words]).strip()
+    return excerpt.strip(",;: ")
+
+
+def focus_scripture_text(
+    text: str, question: str = "", ref: Optional[str] = None
+) -> str:
+    """Shorten a long verse quotation to a focused, verbatim excerpt.
+
+    The return value is always an exact word-for-word slice of ``text`` (modulo
+    collapsed whitespace), so quotation-grounding checks remain satisfied. Short
+    passages (<= MAX_FOCUSED_VERSE_WORDS) are returned unchanged. Long passages
+    are reduced to the sentence that best fits the question/theme; for
+    distress/guilt queries the mercy/grace sentence is preferred and shame-heavy
+    sentences are avoided.
+    """
+    tidy = _tidy(text)
+    if not tidy or len(tidy.split()) <= MAX_FOCUSED_VERSE_WORDS:
+        return tidy
+
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", tidy) if s.strip()]
+    if len(sentences) > 1:
+        q_tokens = _token_set(question)
+        q_expanded = _expand_query_tokens(question)
+        distress = _looks_like_distress(question)
+
+        def _sentence_score(idx_sentence: Tuple[int, str]) -> Tuple[int, int, int]:
+            idx, sentence = idx_sentence
+            toks = _token_set(sentence)
+            score = len(q_tokens & toks) * 2 + len(q_expanded & toks)
+            if distress:
+                score += 2 * len(_MERCY_FOCUS_RE.findall(sentence))
+                score -= 3 * len(_HARSH_PASTORAL_RE.findall(sentence))
+            word_count = len(sentence.split())
+            # Prefer sentences that fit the cap, then later (often resolution)
+            # sentences over earlier problem-focused ones.
+            fits = 1 if word_count <= MAX_FOCUSED_VERSE_WORDS else 0
+            return score, fits, idx
+
+        chosen = max(enumerate(sentences), key=_sentence_score)[1]
+        if len(chosen.split()) <= MAX_FOCUSED_VERSE_WORDS:
+            return chosen
+        return _best_verbatim_window(chosen, question)
+    return _best_verbatim_window(tidy, question)
+
 
 def _tidy(text: str) -> str:
     return " ".join((text or "").split())
@@ -175,6 +281,7 @@ def find_scripture_candidates(chunks: List[Dict[str, Any]]) -> List[Dict[str, An
                 {
                     "ref": ref,
                     "text": text,
+                    "full_text": text,
                     "context": context,
                     "doc_title": title,
                     "chunk_index": chunk_index,
@@ -209,23 +316,142 @@ def _token_set(text: str) -> set:
     return tokens
 
 
+# Pastoral theme expansion: people describe guilt, ruin, and distress in everyday
+# words ("mistakes", "ruined", "messed up") that scripture verses rarely use
+# verbatim. Expanding the query into the vocabulary of restoration/mercy
+# passages lets selection prefer a genuinely relevant verse instead of falling
+# back to retrieval order (which can surface an unrelated passage).
+_THEME_EXPANSIONS: Tuple[Tuple[re.Pattern, frozenset], ...] = (
+    (
+        re.compile(
+            r"\b(?:mistakes?|wrong(?:s|doing)?|guilt(?:y)?|fail(?:ed|ure|ures)?|"
+            r"regret|repent(?:ance)?|ashamed|shame|ruin(?:ed)?|wrecked|destroyed|"
+            r"messed up|unworthy|sin(?:s|ned)?|broken)\b",
+            re.IGNORECASE,
+        ),
+        frozenset(
+            {
+                "forgive", "forgiveness", "forgiven", "confess", "confession",
+                "mercy", "mercies", "grace", "compassion", "compassions",
+                "cleanse", "clean", "restore", "restoration", "repent",
+                "repentance", "sin", "sins", "transgressions", "iniquity",
+                "faithful", "new", "morning", "hope", "heal", "healing",
+                "contrite", "broken", "spirit", "sacrifice", "sacrifices",
+                "despise", "despised", "condemn", "condemnation", "condemned",
+                "remove", "blot", "wash",
+            }
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:lonely|alone|abandoned|isolated|rejected|left out)\b",
+            re.IGNORECASE,
+        ),
+        frozenset(
+            {
+                "solitary", "fatherless", "near", "comfort", "comforts",
+                "never", "leave", "forsake", "help", "uphold", "cares",
+            }
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:afraid|fear(?:ful)?|anxious|anxiety|worried|worry|panic)\b",
+            re.IGNORECASE,
+        ),
+        frozenset(
+            {
+                "fear", "afraid", "peace", "anxious", "cast", "care", "cares",
+                "trust", "strength", "refuge", "help", "heart",
+            }
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:grief|grieving|mourn(?:ing)?|sad|sorrow|heartbroken|"
+            r"died|death|loss|lost)\b",
+            re.IGNORECASE,
+        ),
+        frozenset(
+            {
+                "comfort", "comforts", "mourn", "weep", "weeping", "sorrow",
+                "sorrows", "brokenhearted", "heal", "heals", "near", "tears",
+                "restore",
+            }
+        ),
+    ),
+    (
+        re.compile(
+            r"\b(?:hopeless|despair(?:ing)?|give up|worthless|empty)\b",
+            re.IGNORECASE,
+        ),
+        frozenset(
+            {
+                "hope", "hopes", "despair", "courage", "strength", "weary",
+                "faint", "renew", "wait", "trust", "help",
+            }
+        ),
+    ),
+)
+
+
+def _expand_query_tokens(question: str) -> set:
+    """Map emotional/pastoral language in the query to scripture theme tokens."""
+    text = question or ""
+    expanded = set()
+    for pattern, terms in _THEME_EXPANSIONS:
+        if pattern.search(text):
+            expanded.update(terms)
+    return expanded
+
+
 def select_most_relevant_verse(
     chunks: List[Dict[str, Any]], question: str
 ) -> Optional[Dict[str, Any]]:
-    """Pick the candidate whose verse+context best overlaps the question's keywords."""
+    """Pick the candidate whose verse+context best matches the question.
+
+    Direct keyword overlap is weighted twice as heavily as expanded pastoral
+    theme terms. When the question has meaningful tokens but no candidate
+    matches either directly or thematically, return ``None`` rather than forcing
+    an unrelated verse onto the person.
+    """
     candidates = find_scripture_candidates(chunks)
     if not candidates:
         return None
     q_tokens = _token_set(question)
+    q_expanded = _expand_query_tokens(question)
+    distress = _looks_like_distress(question)
 
-    def _sort_key(cand: Dict[str, Any]):
+    focused_candidates: List[Dict[str, Any]] = []
+    for cand in candidates:
+        full_text = cand.get("full_text") or cand["text"]
+        focused = focus_scripture_text(full_text, question, cand.get("ref"))
+        enriched = dict(cand)
+        enriched["full_text"] = full_text
+        enriched["text"] = focused
+        enriched["excerpted"] = focused != _tidy(full_text)
+        focused_candidates.append(enriched)
+
+    def _score(cand: Dict[str, Any]) -> int:
         cand_tokens = _token_set(
             f"{cand['text']} {cand.get('context', '')} {cand['doc_title']}"
         )
-        overlap = len(q_tokens & cand_tokens)
-        return (-overlap, cand["source_rank"])
+        direct = len(q_tokens & cand_tokens)
+        thematic = len(q_expanded & cand_tokens)
+        score = direct * 2 + thematic
+        if distress:
+            score -= 2 * len(_HARSH_PASTORAL_RE.findall(cand["text"]))
+            if len(cand["text"].split()) > MAX_FOCUSED_VERSE_WORDS:
+                score -= 2
+        return score
 
-    return min(candidates, key=_sort_key)
+    scored = [(cand, _score(cand)) for cand in focused_candidates]
+    best_cand, best_score = min(
+        scored, key=lambda item: (-item[1], item[0]["source_rank"])
+    )
+    if q_tokens and best_score == 0:
+        return None
+    return best_cand
 
 
 # Citation labels that source documents sometimes tack onto quoted verse text,
@@ -273,12 +499,26 @@ def build_scripture_directive(chunks: List[Dict[str, Any]], question: str) -> st
     if not best:
         return ""
     text = _strip_embedded_scripture_label(best["text"])
+    citation = f"Doc: {best['doc_title']}, Chunk {best['chunk_index']}"
+    excerpt_rule = ""
+    if best.get("excerpted"):
+        excerpt_rule = (
+            "This is a focused, mercy/grace-focused excerpt of the passage, not the full "
+            "verse range: quote ONLY this excerpt verbatim (do not expand it to the longer "
+            "passage or add surrounding wrath/judgment lines) and name the reference exactly "
+            f"as shown ({best['ref']}).\n"
+        )
     return (
-        "Most Relevant Scripture (mandatory): quote this verse verbatim in your reply "
-        "and name its reference exactly as shown.\n"
-        "If the quoted text already names the reference inline, do not repeat it.\n"
-        f"\"{text}\" — {best['ref']} "
-        f"[Doc: {best['doc_title']}, Chunk {best['chunk_index']}]\n\n"
+        "Most Relevant Scripture (mandatory): quote this verse verbatim in your reply, "
+        "name its reference exactly as shown, and place the inline citation "
+        f"[{citation}] at the end of the sentence carrying the quotation "
+        "(immediately after the closing quotation mark, before any '— Book N:N').\n"
+        + excerpt_rule
+        + "If the quoted text already names the reference inline, do not repeat it.\n"
+        "Every other substantive claim drawn from the authorized context must also end "
+        "with its own [Doc: <Title>, Chunk <Index>] citation; do not present ungrounded "
+        "encouragement, application, or doctrinal claims as if they came from the context.\n"
+        f"\"{text}\" — {best['ref']} [{citation}]\n\n"
     )
 
 

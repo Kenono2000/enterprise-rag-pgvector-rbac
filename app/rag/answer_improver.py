@@ -4,38 +4,58 @@ app/rag/answer_improver.py
 Deterministic post-processing pipeline that raises RAG answers to the 4.0+
 quality bar by applying every governance check we've built:
 
+  0. Contradictory double-negative encouragement repair
   1. Plumbing-language scrubbing ("the context shows ...")
   2. Verbatim quotation enforcement — non-verbatim quoted spans lose their
      quotation marks (paraphrases must not masquerade as quotes)
-  3. Inline-citation injection — verbatim quotes get [Doc: <Title>, Chunk N]
-     appended; answers with zero citations overall get a citation deficit flag
-  4. Closing-quote repair — unterminated double quotes are closed
-  5. Distress care-note routing (appended before the closing sentence)
+  3. Closing-quote repair — unterminated double quotes are closed
+  4. Inline-citation injection — verbatim quotes, verbatim text windows, and
+     strong paraphrases/allusions get [Doc: <Title>, Chunk N] appended
+  5. Distress care-note routing (appended before the closing sentence, unless
+     the answer already includes a human-support pointer)
+  6. Brevity check for distress/emotionally weighty prompts — short answers are
+     penalised and flagged for expansion
 
 Non-deterministic fixes (rewriting a paraphrase into verbatim scripture,
-inventing citations where none exist) are reported as `needs_regeneration`
-so the caller can route to the model again.
+inventing citations where none exist, expanding a terse answer) are reported as
+`needs_regeneration` so the caller can route to the model again.
 
-All steps are pure functions over strings + chunk dicts; no LLM calls.
+All steps in `improve_answer` are pure functions over strings + chunk dicts.
+`apply_answer_improvement` is the shared orchestrator used by the API routers,
+MCP gateway, and Streamlit UI: it injects the chat-completion callback so the
+module itself still makes no network or LLM calls.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from app.services.governance_guard import (
     _place_before_closing,
+    attach_paraphrase_citations,
+    attach_quote_citations,
     check_quoted_spans_verbatim,
     detect_distress_level,
     detect_plumbing_language,
+    find_chunk_for_span,
     find_quoted_spans,
+    has_human_support_pointer,
+    repair_contradictory_encouragement,
     scrub_plumbing_language,
 )
 
+logger = logging.getLogger(__name__)
+
 _CURLY_OPEN = "\u201c"
 _CURLY_CLOSE = "\u201d"
+
+# Emotionally weighty/distress queries need a developed pastoral response rather
+# than a terse reply. Answers below this threshold are flagged for expansion and
+# penalised in the deterministic quality score so regeneration can win.
+MIN_DISTRESS_ANSWER_WORDS = 180
 
 
 # ---------------------------------------------------------------------------
@@ -68,18 +88,7 @@ def _find_chunk_for_span(
     span: str, chunks: List[Dict[str, Any]]
 ) -> Optional[Tuple[str, int]]:
     """Return (title, chunk_index) of the chunk containing ``span`` verbatim."""
-    span_norm = " ".join(span.split()).lower().strip(_CURLY_OPEN + _CURLY_CLOSE + '".;:!?')
-    for c in chunks or []:
-        content = str(c.get("content") or c.get("text") or "")
-        content_norm = (
-            " ".join(content.split()).lower().strip(_CURLY_OPEN + _CURLY_CLOSE + '".;:!?')
-        )
-        if span_norm and span_norm in content_norm:
-            return (
-                str(c.get("title") or c.get("document_id") or "Document"),
-                int(c.get("chunk_index") or 0),
-            )
-    return None
+    return find_chunk_for_span(span, chunks)
 
 
 def _has_any_citation(answer: str) -> bool:
@@ -135,20 +144,26 @@ def _unterminated_quote_count(text: str) -> int:
     return balance
 
 
-def _score(answer: str, chunks: List[Dict[str, Any]]) -> float:
+def _score(answer: str, chunks: List[Dict[str, Any]], prompt: str = "") -> float:
     """Heuristic 0..1 score for the answer's governance quality.
 
-    Components (equal weight):
+    Components:
       * no plumbing language
       * no non-verbatim quoted spans
       * at least one inline citation (if context exists)
       * no unterminated quotes
+      * adequate developed length for distress/emotionally weighty prompts
     """
     score = 1.0
     plumbing = bool(detect_plumbing_language(answer))
     quotes = bool(check_quoted_spans_verbatim(answer, chunks))
     cites = _has_any_citation(answer)
     unterminated = _unterminated_quote_count(answer) > 0
+    too_brief_for_distress = bool(
+        prompt
+        and detect_distress_level(prompt)
+        and len((answer or "").split()) < MIN_DISTRESS_ANSWER_WORDS
+    )
 
     if plumbing:
         score -= 0.25
@@ -158,6 +173,8 @@ def _score(answer: str, chunks: List[Dict[str, Any]]) -> float:
         score -= 0.25
     if unterminated:
         score -= 0.15
+    if too_brief_for_distress:
+        score -= 0.25
     return round(max(0.0, min(1.0, score)), 3)
 
 
@@ -181,6 +198,13 @@ def improve_answer(
     citations_added = 0
     quotes_demoted = 0
     care_note_appended = False
+
+    # --- Step 0: repair contradictory double-negative encouragement ----
+    text, contradiction_repairs = repair_contradictory_encouragement(text)
+    if contradiction_repairs:
+        changes.append(
+            f"Repaired {contradiction_repairs} contradictory encouragement phrase(s)"
+        )
 
     # --- Step 1: scrub plumbing language --------------------------------
     leak_hits = detect_plumbing_language(text)
@@ -213,28 +237,13 @@ def improve_answer(
         changes.append("Closed unterminated quotation mark(s)")
 
     # --- Step 4: inject citations for verbatim quotes --------------------
-    remaining_spans = find_quoted_spans(text)
-    for span in remaining_spans:
-        match = _find_chunk_for_span(span, chunks)
-        if match:
-            title, idx = match
-            citation = f" [Doc: {title}, Chunk {idx}]"
-            # Insert citation immediately after the closing quote of this span.
-            for opener, closer in ((_CURLY_OPEN, _CURLY_CLOSE), ('"', '"')):
-                pattern = re.escape(opener + span + closer) + r"(?!\s*\[Doc:)"
-                new_text, n = re.subn(
-                    pattern,
-                    lambda m, cit=citation: m.group(0) + cit,
-                    text,
-                    count=1,
-                )
-                if n > 0:
-                    text = new_text
-                    citations_added += 1
-                    changes.append(
-                        f"Added citation to verbatim quote: {span[:60]}..."
-                    )
-                    break
+    before_quote_citations = text
+    text, quote_citations = attach_quote_citations(text, chunks)
+    if quote_citations:
+        citations_added += quote_citations
+        for span in find_quoted_spans(before_quote_citations):
+            if _find_chunk_for_span(span, chunks):
+                changes.append(f"Added citation to verbatim quote: {span[:60]}...")
 
     # --- Step 4.5: inject citations for verbatim text (no quotes needed) ---
     # Find spans of 8+ words in the answer that match a chunk verbatim and
@@ -242,45 +251,53 @@ def improve_answer(
     # quotation marks but still matches the source.
     sentences = re.split(r"(?<=[.!?])\s+", text)
     for sentence in sentences:
+        if "[Doc:" in sentence:
+            continue
         words = sentence.split()
         if len(words) < 8:
             continue
-        # Try sliding windows of 8+ words
+        cited = False
         for window_size in range(min(len(words), 20), 7, -1):
             for start in range(0, len(words) - window_size + 1):
                 window = " ".join(words[start : start + window_size])
-                # Skip if this window is already inside a citation
-                if "[Doc:" in sentence:
-                    break
                 match = _find_chunk_for_span(window, chunks)
-                if match:
-                    title, idx = match
-                    citation = f" [Doc: {title}, Chunk {idx}]"
-                    if citation not in sentence:
-                        text = text.replace(window, window + citation, 1)
-                        citations_added += 1
-                        changes.append(
-                            f"Added citation to verbatim text: {window[:60]}..."
-                        )
+                if not match:
+                    continue
+                title, idx = match
+                citation = f" [Doc: {title}, Chunk {idx}]"
+                if citation in sentence:
+                    cited = True
                     break
-            else:
-                continue
-            break
+                text = text.replace(window, window + citation, 1)
+                citations_added += 1
+                changes.append(f"Added citation to verbatim text: {window[:60]}...")
+                cited = True
+                break
+            if cited:
+                break
+
+    # --- Step 4.6: cite uncited paraphrases/allusions to context --------
+    text, paraphrase_citations = attach_paraphrase_citations(text, chunks)
+    if paraphrase_citations:
+        citations_added += paraphrase_citations
+        changes.append(
+            f"Added citations to {paraphrase_citations} paraphrased claim(s)/allusion(s)"
+        )
 
     # --- Step 5: care note for distressed queries ------------------------
-    level = detect_distress_level(prompt) if prompt else None
-    if level and text.strip():
+    distress_level = detect_distress_level(prompt) if prompt else None
+    if distress_level and text.strip():
         from app.services.governance_guard import care_note_text
 
-        note = care_note_text(level)
-        if note and note not in text:
+        note = care_note_text(distress_level)
+        if note and note not in text and not has_human_support_pointer(text):
             text = _place_before_closing(text, note)
             care_note_appended = True
-            changes.append(f"Appended {level} care note")
+            changes.append(f"Appended {distress_level} care note")
 
     improved = text.strip()
-    score_before = _score(original, chunks)
-    score_after = _score(improved, chunks)
+    score_before = _score(original, chunks, prompt)
+    score_after = _score(improved, chunks, prompt)
 
     # --- Needs regeneration (non-deterministic) ---------------------------
     needs_regeneration: List[str] = []
@@ -295,6 +312,13 @@ def improve_answer(
         needs_regeneration.append(
             "Quoted spans still not verbatim — model should rewrite as verbatim "
             "or demote to paraphrase without quotation marks."
+        )
+    if distress_level and len(improved.split()) < MIN_DISTRESS_ANSWER_WORDS:
+        needs_regeneration.append(
+            f"Answer is too brief ({len(improved.split())} words) for an emotionally "
+            "weighty or distress-filled question — expand to 4-6 short paragraphs "
+            "(roughly 200-300 words) with empathy, grounded Scripture/context, "
+            "concrete next steps, and a gentle close, without padding or repetition."
         )
 
     return ImproveResult(
@@ -364,6 +388,31 @@ def regeneration_prompt(
         "- If you cannot verify a quote verbatim, demote it to plain-text "
         "paraphrase without quotation marks."
     )
+    lines.append(
+        "- For emotionally weighty or distress-filled questions, do not give a "
+        "terse reply: write 4-6 short paragraphs (roughly 200-300 words) with "
+        "empathy, grounded Scripture/context, concrete next steps, and a gentle "
+        "close. Never pad with repetition or include ungrounded claims."
+    )
+    lines.append(
+        "- Do not introduce biblical illustrations, narratives, or examples not "
+        "present in the authorized context; cite any paraphrase or allusion to "
+        "Scripture with its [Doc: <Title>, Chunk <Index>] citation or omit it."
+    )
+    lines.append(
+        "- Use gentle, non-shaming language, avoid contradictory double "
+        "negatives, and include one human-support pointer (pastor, trusted "
+        "friend, or qualified counselor) for distress without duplicating the "
+        "care note."
+    )
+    lines.append(
+        "- Write like a warm, caring friend who is present with the person: "
+        "include a brief empathic reflection, a gentle invitational question "
+        "where natural (e.g., \"How are you feeling right now?\" or \"Would you "
+        "be willing to tell me more about what happened?\"), and a plain "
+        "reassurance such as \"I'm here for you\" — without implying you replace "
+        "human support."
+    )
     lines.append("")
     lines.append("## Authorized context")
     for c in chunks or []:
@@ -376,6 +425,75 @@ def regeneration_prompt(
     lines.append("")
     lines.append("Regenerate the answer now.")
     return "\n".join(lines)
+
+
+def _is_better_result(candidate: ImproveResult, current: ImproveResult) -> bool:
+    """Prefer the candidate with the higher score, then fewer unresolved issues."""
+    if candidate.score_after != current.score_after:
+        return candidate.score_after > current.score_after
+    if len(candidate.needs_regeneration) != len(current.needs_regeneration):
+        return len(candidate.needs_regeneration) < len(current.needs_regeneration)
+    if candidate.citations_added != current.citations_added:
+        return candidate.citations_added > current.citations_added
+    return False
+
+
+async def apply_answer_improvement(
+    answer_text: str,
+    chunks: List[Dict[str, Any]],
+    question: str,
+    chat_fn: Callable[[str], Awaitable[str]],
+    *,
+    gate_blocked: bool = False,
+    threshold: float = 0.90,
+    sanitize_fn: Optional[Callable[[str], str]] = None,
+) -> str:
+    """Shared improvement orchestrator: deterministic fixes, then one regen.
+
+    ``chat_fn`` is injected by each caller (API routers / MCP gateway / UI) so
+    this module stays free of network and LLM-client imports. Regeneration is
+    attempted only when deterministic fixes leave unresolved defects, and the
+    regenerated answer is accepted only if it is genuinely better.
+    """
+    if gate_blocked:
+        return answer_text
+
+    result = improve_answer_to_threshold(answer_text, chunks, question, threshold=threshold)
+    if result.changes:
+        logger.info("Answer improvement changes: %s", answer_improvement_summary(result))
+    if not result.needs_regeneration:
+        return result.improved
+
+    regen_prompt = regeneration_prompt(result, question, chunks)
+    try:
+        regen_answer = await chat_fn(regen_prompt)
+        if sanitize_fn is not None:
+            regen_answer = sanitize_fn(regen_answer)
+        result2 = improve_answer_to_threshold(
+            regen_answer, chunks, question, threshold=threshold
+        )
+        if result2.changes:
+            logger.info(
+                "Regenerated answer improvement changes: %s",
+                answer_improvement_summary(result2),
+            )
+        if _is_better_result(result2, result):
+            logger.info(
+                "Accepted regenerated answer (score %.3f -> %.3f, unresolved %d -> %d)",
+                result.score_after,
+                result2.score_after,
+                len(result.needs_regeneration),
+                len(result2.needs_regeneration),
+            )
+            return result2.improved
+        logger.info(
+            "Kept deterministic answer (candidate score %.3f vs current %.3f)",
+            result2.score_after,
+            result.score_after,
+        )
+    except Exception as exc:  # pragma: no cover - regeneration must not break request
+        logger.warning("Answer regeneration failed: %s", exc)
+    return result.improved
 
 
 def answer_improvement_summary(result: ImproveResult) -> str:

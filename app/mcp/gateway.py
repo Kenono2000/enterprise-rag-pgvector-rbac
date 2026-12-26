@@ -1162,6 +1162,7 @@ async def search_sdlc_context(
     )
 
     from app.db.llm import get_active_chat_model
+    from app.rag.answer_improver import apply_answer_improvement
     from app.rag.evaluator import RAGTriadEvaluator
 
     active_model = get_active_chat_model()
@@ -1169,6 +1170,23 @@ async def search_sdlc_context(
         question=validated.question,
         answer=sanitized_answer,
         context_chunks=rows,
+    )
+
+    def _sanitize_regen(text: str) -> str:
+        return PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(
+                SecretScanner.redact_secrets(text)
+            )
+        )
+
+    answer_text = await apply_answer_improvement(
+        answer_text,
+        rows,
+        validated.question,
+        chat_completion,
+        gate_blocked=gate_blocked,
+        threshold=0.90,
+        sanitize_fn=_sanitize_regen,
     )
     gen_ms = round((time.perf_counter() - t_start) * 1000, 2)
     tracer.record_rag_triad(
