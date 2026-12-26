@@ -14,6 +14,7 @@ Regression tests for the quality-gate hardening layer added to agent/workflow.py
 """
 
 import subprocess
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -417,3 +418,119 @@ async def test_run_red_tests_yield_pending_draft_pr(seeded_repo):
     assert "test_legacy_alpha" in (seeded_repo / "tests" / "test_legacy.py").read_text(
         encoding="utf-8"
     )
+
+
+# ---------------------------------------------------------------------------
+# 6. Security hard block: non-retryable violations roll back instead of shipping
+# ---------------------------------------------------------------------------
+
+def test_check_audit_results_hard_blocks_security_violations(tmp_path):
+    wf = make_workflow(tmp_path)
+    base_state = {
+        "stagnation_tripped": False,
+        "judge_verdict": {},
+        "attempt": 0,
+        "max_attempts": 1,
+        "payload": {},
+    }
+    # Secret leak: hard rollback even though repair budget remains available.
+    state = dict(base_state, violations=["[app/db.py] Potential secret detected: OPENAI_KEY"])
+    assert wf.check_audit_results(state) == "rollback"
+    # Protected-path tampering: likewise hard-blocked, including past max attempts.
+    state2 = dict(
+        base_state,
+        attempt=5,
+        violations=["[.env] Protected path modification blocked: '.env'"],
+    )
+    assert wf.check_audit_results(state2) == "rollback"
+    # Ordinary violations still follow the repair/continue matrix (unchanged).
+    state3 = dict(
+        base_state,
+        violations=["[x.py] Search block not found in file; patch not applied."],
+    )
+    assert wf.check_audit_results(state3) == "repair"
+    state4 = dict(state3, attempt=1)
+    assert wf.check_audit_results(state4) == "continue_with_violations"
+    # Clean state passes.
+    assert wf.check_audit_results(dict(base_state, violations=[])) == "passed"
+    # Stagnation still rolls back.
+    assert wf.check_audit_results(dict(base_state, stagnation_tripped=True)) == "rollback"
+
+
+@pytest.mark.asyncio
+async def test_run_secret_tainted_patch_rolls_back(seeded_repo):
+    wf = make_workflow(seeded_repo)
+    tainted = 'API_KEY = "sk-' + "abcdef1234567890abcdef1234567890" + '"\n'
+    result = await wf.run(make_payload(
+        910,
+        "Store provider credential",
+        "Persist the API credential constant for downstream callers.",
+        patches=[{"file_path": "sample.py", "content": tainted}],
+    ))
+    # Hard block ⇒ nothing committed, working tree restored, PR never created.
+    assert result["status"] == "rolled_back"
+    assert result["pushed"] is False
+    assert result["pull_request_url"] is None
+    assert result["approval_card"]["status"] == "rejected"
+    assert len(git(seeded_repo, "log", "--oneline").stdout.strip().splitlines()) == 1
+    assert (seeded_repo / "sample.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+# ---------------------------------------------------------------------------
+# 7. Baseline-only triage labeling (honest-signal guard)
+# ---------------------------------------------------------------------------
+
+def test_relevant_tests_executed_helper(tmp_path):
+    wf = make_workflow(tmp_path)
+    event = SimpleNamespace(
+        title="Emit headers",
+        description="Cover it in tests/test_metrics.py per the contract.",
+    )
+    wf.test_command = "python -m pytest -q tests/test_metrics.py tests/test_rag.py"
+    assert wf._relevant_tests_executed(event, []) is True  # issue path executed
+    wf.test_command = "python -m pytest -q tests/test_utilities.py tests/test_rag.py"
+    assert wf._relevant_tests_executed(event, []) is False  # unrelated baseline only
+    assert wf._relevant_tests_executed(event, ["tests/test_anything.py"]) is True
+    assert wf._relevant_tests_executed(None, []) is False
+
+
+@pytest.mark.asyncio
+async def test_run_green_baseline_labeled_baseline_only(seeded_repo):
+    wf = make_workflow(seeded_repo)
+    result = await wf.run(make_payload(
+        911,
+        "Adjust default value",
+        "Keep VALUE semantics consistent across responses.",
+        patches=[{"file_path": "sample.py", "content": "VALUE = 2\n"}],
+    ))
+    assert result["status"] == "completed"
+    summary = result["triage_summary"]["concise_summary"]
+    assert summary.startswith("baseline-only:"), summary
+    # Original wording is preserved behind the label, and the crew trace shows it too.
+    assert "All requested test targets passed" in summary
+    triager_entries = [
+        step for step in result["crew_trace"] if step.get("task_name") == "run_tests"
+    ]
+    assert triager_entries
+    assert all("baseline-only" in str(step.get("summary", "")) for step in triager_entries)
+
+
+@pytest.mark.asyncio
+async def test_run_unlabeled_when_applied_test_file_executed(seeded_repo):
+    wf = make_workflow(seeded_repo)
+    result = await wf.run(make_payload(
+        912,
+        "Introduce compute_value helper",
+        "Introduce compute_value helper in sample.py and cover it in "
+        "tests/test_helper_added.py.",
+        patches=[
+            {"file_path": "sample.py", "content": "VALUE = 2\n"},
+            {
+                "file_path": "tests/test_helper_added.py",
+                "content": "def test_helper_added_ok():\n    assert True\n",
+            },
+        ],
+    ))
+    summary = result["triage_summary"]["concise_summary"]
+    assert not summary.startswith("baseline-only:")
+    assert result["triage_summary"]["failure_category"] == "none"

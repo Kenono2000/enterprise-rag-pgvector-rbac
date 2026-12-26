@@ -2180,6 +2180,23 @@ class LangGraphSDLCWorkflow:
             for v in violations
             for tok in ("secret detected", "protected path")
         )
+        if non_retryable:
+            # Security hard-block: do NOT repair and do NOT commit. Previously this
+            # fell through to continue_with_violations, which committed tainted code
+            # and opened a live PR for human review; instead roll back every applied
+            # change so the working tree returns to its pre-patch state (finalize then
+            # reports status=rolled_back with the violations preserved on the card).
+            logger.warning("")
+            logger.warning(
+                "🛑 QUALITY GATE HARD BLOCK — non-retryable security violation(s); "
+                "rolling back all applied changes (no repair round, no commit):"
+            )
+            for v in violations:
+                lowered = v.lower()
+                if "secret detected" in lowered or "protected path" in lowered:
+                    logger.warning("   • %s", v)
+            logger.warning("")
+            return "rollback"
         can_repair = (
             not non_retryable
             and state["attempt"] < state["max_attempts"]
@@ -2201,6 +2218,29 @@ class LangGraphSDLCWorkflow:
         logger.warning("")
         return decision
 
+    def _relevant_tests_executed(
+        self, event: Optional[SDLCEvent], extra_test_files: List[str]
+    ) -> bool:
+        """True when the pytest invocation actually verified something about this
+        change: a patch-applied test file was executed, or a test path referenced by
+        the issue text appears among the configured command targets. Otherwise a green
+        run only proves the pinned baseline subset (SDLC_TEST_COMMAND) still passes —
+        which must never be presented as verification of the change itself."""
+        if extra_test_files:
+            return True
+        if event is None:
+            return False
+        issue_text = (
+            f"{getattr(event, 'title', '') or ''}\n"
+            f"{getattr(event, 'description', '') or ''}"
+        )
+        command_norm = self.test_command.replace("\\", "/").lower()
+        for mentioned in _ISSUE_PATH_RE.findall(issue_text):
+            norm = mentioned.replace("\\", "/").lower()
+            if _is_test_file_path(norm) and norm in command_norm:
+                return True
+        return False
+
     async def run_tests(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step(
             "5. run_tests",
@@ -2219,6 +2259,22 @@ class LangGraphSDLCWorkflow:
         with tracer.trace_span("sdlc.run_tests", {"attempt": state.get("attempt", 0)}):
             result = await asyncio.to_thread(self._run_tests_logic, extra_test_files)
             triage = self.triager.classify_failure(result.returncode, result.output)
+            if (
+                result.returncode == 0
+                and not self._relevant_tests_executed(
+                    state.get("event"), extra_test_files
+                )
+            ):
+                # Honest-signal guard: a green run over an unrelated baseline subset
+                # gets labeled so "All requested test targets passed" can never be
+                # mistaken for verification of this change.
+                triage = triage.model_copy(
+                    update={"concise_summary": f"baseline-only: {triage.concise_summary}"}
+                )
+                logger.info(
+                    "Triage labeled baseline-only: green run covered no issue-touched "
+                    "or patch-applied test files."
+                )
         trace = list(state.get("crew_trace") or [])
         task_out = self.crew.record_task(
             self.crew.TRIAGER,
