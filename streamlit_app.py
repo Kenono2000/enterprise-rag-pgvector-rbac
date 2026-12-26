@@ -707,14 +707,31 @@ def _render_sign_in_page() -> None:
                 st.error(f"Failed to build authorization URL: {exc}")
                 return
 
-            # Native link button opens Google OAuth in a new tab (target="_blank"):
-            # This complies with Streamlit Community Cloud iframe sandboxing (which allows popups
-            # but disallows top-frame navigation via target="_top").
-            st.link_button(
-                "🔐 Sign in with Google",
-                auth_url,
-                type="primary",
-                width="stretch",
+            # Same-tab sign-in: navigate the current window/tab to Google OAuth.
+            # Google redirects back to this app's redirect URI with the auth code,
+            # so the user stays in the same tab throughout the OAuth flow.
+            st.markdown(
+                f"""
+                <a href="{auth_url}"
+                   style="display:inline-block;width:100%;padding:0.5rem 1rem;"
+                   class="signin-button">
+                    🔐 Sign in with Google
+                </a>
+                <style>
+                .signin-button {{
+                    border:none;
+                    border-radius:0.5rem;
+                    background-color:#ff4b4b;
+                    color:white;
+                    text-align:center;
+                    text-decoration:none;
+                    font-size:1rem;
+                    font-weight:600;
+                    cursor:pointer;
+                }}
+                </style>
+                """,
+                unsafe_allow_html=True,
             )
     else:
         # Development / Permissive RBAC Simulator mode

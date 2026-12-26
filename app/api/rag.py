@@ -56,6 +56,7 @@ from app.db.llm import (
 from app.db.manager import DatabaseManager
 from app.observability import tracer
 from app.rag import ContextAssembler, RAGTriadEvaluator, build_faith_scripture_tail
+from app.rag.answer_improver import improve_answer_to_threshold, regeneration_prompt
 from app.rag.runtime import api_rate_limiter, api_token_breaker
 from app.services.governance_guard import (
     enforce_citation_policy,
@@ -284,6 +285,48 @@ def _build_generation_prompt(
     return assembly.prompt
 
 
+async def _apply_answer_improvement(
+    answer_text: str,
+    rows: List[dict],
+    question: str,
+    gate_blocked: bool = False,
+) -> str:
+    """Apply deterministic answer improvement; regenerate with targeted prompt if below threshold.
+
+    Returns the improved answer. If the score remains below threshold after
+    deterministic fixes, calls the chat model once more with a regeneration
+    prompt that lists the exact defects, then applies improvement a second time.
+
+    If ``gate_blocked`` is True, the answer was already replaced by the
+    grounding gate's safe refusal and is returned unchanged.
+    """
+    if gate_blocked:
+        return answer_text
+
+    result = improve_answer_to_threshold(answer_text, rows, question, threshold=0.90)
+    if not result.needs_regeneration:
+        return result.improved
+
+    # Deterministic fixes weren't enough — ask the model to regenerate with
+    # explicit instructions about what to correct.
+    regen_prompt = regeneration_prompt(result, question, rows)
+    try:
+        regen_answer = await chat_completion(regen_prompt)
+        regen_sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
+            PromptInjectionSanitizer.strip_invisible_chars(
+                SecretScanner.redact_secrets(regen_answer)
+            )
+        )
+        result2 = improve_answer_to_threshold(
+            regen_sanitized, rows, question, threshold=0.90
+        )
+        if result2.score_after > result.score_after:
+            return result2.improved
+    except Exception as exc:  # pragma: no cover - regeneration failure should not break the request
+        logger.warning("Answer regeneration failed: %s", exc)
+    return result.improved
+
+
 async def _record_evaluation_safe(
     caller_key: str,
     user: UserIdentity,
@@ -371,6 +414,9 @@ async def query_rag(request: RAGQueryRequest, response: Response):
         request.question,
         answer_text,
         gate_blocked
+    )
+    answer_text = await _apply_answer_improvement(
+        answer_text, rows, request.question, gate_blocked
     )
 
     p_tokens = len(prompt.split())
@@ -526,6 +572,9 @@ async def stream_rag(request: RAGQueryRequest):
             request.question,
             answer_text,
             gate_blocked
+        )
+        answer_text = await _apply_answer_improvement(
+            answer_text, rows, request.question, gate_blocked
         )
         if gate_blocked:
             guardrail_payload = json.dumps(

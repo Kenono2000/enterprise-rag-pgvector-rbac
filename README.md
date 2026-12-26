@@ -18,9 +18,18 @@
 - **Problem:** filtering vector results in Python *after* retrieval causes **recall starvation** (top-k misses valid docs) and leaks restricted data into the app/prompt.
 - **Fix:** push RBAC into the SQL pre-filter, make every default fail-closed, and guard the agents that run on top.
 ## 2. Architecture and Simple Flow
-```
-OAuth 2.0 PKCE / JWKS  →  FastAPI + FastMCP  →  PostgreSQL + pgvector  →  Hybrid RAG + grounding  →  SDLC / Incident agents
-   (stateless, signed)      (RBAC, 429s)        (in-DB RBAC pre-filter)    (citations + triad)        (budgets, HITL)
+```mermaid
+%%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
+flowchart LR
+  Auth["OAuth 2.0 PKCE / JWKS<br/>(stateless, signed)"] -->|"JWT + roles"| Gateway["FastAPI + FastMCP<br/>(RBAC, 429s)"]
+  Gateway -->|"SQL pre-filter"| DB["PostgreSQL 18 + pgvector<br/>(in-DB RBAC)"]
+  DB -->|"halfvec + tsvector"| RAG["Hybrid RAG + Grounding<br/>(citations + triad)"]
+  RAG -->|"verified context"| Agents["SDLC / Incident Agents<br/>(budgets, HITL)"]
+  style Auth fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
+  style Gateway fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
+  style DB fill:#0f1623,stroke:#10b981,color:#e2e8f0
+  style RAG fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
+  style Agents fill:#0f1623,stroke:#10b981,color:#e2e8f0
 ```
 ![Zero-Trust Enterprise AI Control Planes](images/Zero-Trust_Enterprise_AI_Control_Planes.png)
 ## 3. Core Design Decisions and Why
@@ -33,8 +42,7 @@ OAuth 2.0 PKCE / JWKS  →  FastAPI + FastMCP  →  PostgreSQL + pgvector  →  
 | **Multi-tenant isolation** | `tenant_id` + PostgreSQL RLS (`app.current_tenant_id`) | Strict tenant boundaries on every query path |
 | **Loop-scoped async pools** | Cache the pool per running event loop | Prevents `Event loop is closed` across Streamlit reruns |
 | **Strict Pydantic v2** | `extra="forbid"` on all REST/MCP/JWT models | Unknown fields rejected (422); secure by default |
-
-**The centerpiece SQL:**
+**The centerpiece SQL** (`$1 = query vector`, `$2 = user roles`, `$3 = limit`, `$4 = tenant_id`):
 ```sql
 SELECT d.document_id, d.title, c.chunk_index, c.content,
        1 - (c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)) AS similarity
@@ -45,11 +53,8 @@ WHERE d.allowed_roles ?| $2::text[]        -- RBAC enforced here, before ranking
 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
-
 ### Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE
-
 Hybrid retrieval fuses semantic (dense) and keyword (sparse) signals without leaving the database:
-
 ```sql
 -- Single-pass hybrid retrieval: dense halfvec cosine + sparse GIN tsvector,
 -- fused with Reciprocal Rank Fusion (k=60) in ONE CTE, ONE round-trip.
@@ -121,7 +126,6 @@ FULL OUTER JOIN sparse sp ON dn.chunk_id = sp.chunk_id
 ORDER BY rrf_score DESC
 LIMIT $8;                                           -- final fused top-k
 ```
-
 **Why this way:**
 - **Incompatible scales.** Cosine similarity is bounded (≈0–1 for `halfvec`), while `ts_rank` is unbounded and term-frequency dependent. A weighted sum of raw scores would let the larger-magnitude signal dominate and require constant re-calibration. RRF is **scale-free**: it fuses *ranks*, not scores — rank 1 contributes `1/(60+1)`, rank 2 contributes `1/(60+2)`, etc. — so dense and sparse results combine fairly with no cross-model tuning.
 - **One round-trip.** Both legs run in a single CTE in one query; the RBAC pre-filter (`allowed_roles ?|`) and tenant filter are applied inside each leg *before* ranking, so restricted chunks never leave PostgreSQL and the app receives one fused, ranked result set per network round-trip.
@@ -158,10 +162,10 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | How do you stop an agent looping or overspending? | Rate limit + token budgets + step cap + repeat guard + kill switch. |
 | Why HITL in SDLC? | Code patches run on an isolated branch/PR bounded by tests; high-risk files require human approval before merge. |
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
-
 ## 9. Key Numbers
 ~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **441 tests pass** · 30-case replay **1.000** · AMM maturity **86/100 (Level 4)**.
 ## 10. Quick Start
+Configure `.env` (e.g., `DATABASE_URL`, OAuth/JWKS, and embedding API keys) before starting the API/UI:
 ```bash
 pip install -r requirements.txt
 python -m pytest -q                    # 1. test suite
