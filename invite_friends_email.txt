@@ -1,0 +1,50 @@
+Subject: Test my RAG UI app - Zero-Trust Enterprise RAG with pgvector + RBAC
+
+Hi there! 👋
+
+I'd love for you to test my RAG (Retrieval-Augmented Generation) UI app and share your feedback. It's a pet project building a zero-trust enterprise RAG platform that enforces role-based access control directly inside PostgreSQL (using pgvector) before vector ranking happens.
+
+**Public URL:** https://enterprise-rag-pgvector-rbac.streamlit.app/
+
+**Test Login Credentials:**
+- Email: rag.sdlc.testuser@gmail.com
+- Password: ragsdlc2027
+
+**What the app does:**
+- Hybrid RAG search combining dense (vector) and sparse (keyword) queries in a single SQL query
+- In-DB RBAC pre-filtering so users only see documents they're authorized to access
+- Multi-tenant isolation with PostgreSQL RLS
+- Role-based access control enforced at the database level
+- Token budget management and governance features
+- SDLC/incident agents with HITL boundaries
+
+**What to test (feel free to explore, but here are some ideas):**
+1. Log in with the test credentials and navigate the sidebar menus
+2. Try different role combinations (viewer, editor, admin, etc.)
+3. Search for documents using the RAG interface
+4. Check the "Quality Gate Context" selector in the sidebar
+5. Look at the token budget & managed limit display
+6. Try the "New Chat" and "Sign out" functions
+7. If you're curious about the tech, check out the "Christian" context vs other contexts
+
+**Important notes:**
+- The app uses Google OAuth under the hood, but the test credentials work in a development mode
+- Session timeout is 15 minutes of inactivity / 12 hours maximum
+- Token consumption is tracked and has managed limits
+- All access is logged for audit purposes
+
+**Feedback wanted:**
+- What works well?
+- What's confusing or broken?
+- Any bugs or edge cases you encounter?
+- Is the UI intuitive?
+- What features would you add or improve?
+
+The app is at https://enterprise-rag-pgvector-rbac.streamlit.app/ - just log in with the credentials above and poke around!
+
+Thanks in advance for helping test it. Even 10-15 minutes of exploration and feedback would be really valuable.
+
+Best regards,
+Ken (the developer)
+
+P.S. The source code is open source if you're curious: https://github.com/Kenono2000/enterprise-rag-pgvector-rbac

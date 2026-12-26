@@ -345,7 +345,7 @@ def _clear_auth() -> None:
         "authenticated", "id_token", "access_token", "refresh_token",
         "token_exp", "token_iat", "auth_time", "login_time", "last_activity",
         "user_sub", "user_email", "user_name", "user_picture", "app_roles",
-        "_cookie_to_set",
+        "_cookie_to_set", "messages",
     ]:
         st.session_state.pop(key, None)
     st.session_state["_cookie_to_clear"] = True
@@ -354,6 +354,27 @@ def _clear_auth() -> None:
 
 def _is_authenticated() -> bool:
     return bool(st.session_state.get("authenticated"))
+
+
+def _clear_chat_history_from_db(caller_key: str) -> None:
+    """Persist an empty chat history checkpoint so the conversation is cleared
+    even after a session restart or database restart."""
+    thread_id = f"chat_history:{caller_key}"
+    try:
+        run_async(
+            asyncio.wait_for(
+                DatabaseManager.save_workflow_checkpoint(
+                    thread_id=thread_id,
+                    checkpoint_id="latest",
+                    checkpoint_payload={"messages": []},
+                    metadata={"caller_id": caller_key, "action": "auto_cleared_idle_timeout"},
+                    checkpoint_ns="advisory_chat",
+                ),
+                timeout=10.0,
+            )
+        )
+    except Exception as exc:
+        logger.warning("Could not auto-clear chat history in DB: %s", exc)
 
 
 def _check_session_lifecycle() -> bool:
@@ -369,11 +390,16 @@ def _check_session_lifecycle() -> bool:
     now = _time.time()
     last_act = st.session_state.get("last_activity", now)
     login_t = st.session_state.get("login_time", now)
+    caller_key = st.session_state.get(
+        "user_email"
+    ) or st.session_state.get("user_sub") or "anonymous"
 
     # 1. Inactivity Timeout Check (SOC-2 / HIPAA mandate)
     if now - last_act > IDLE_TIMEOUT_SECONDS:
         logger.warning("Session terminated: user idle for > 15 minutes.")
         _clear_auth()
+        # Also clear the persisted chat history so it doesn't survive a session restart
+        _clear_chat_history_from_db(caller_key)
         st.session_state["session_expired_reason"] = "idle_timeout"
         st.rerun()
         return False
