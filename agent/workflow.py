@@ -91,6 +91,44 @@ _ISSUE_STOPWORDS = {
 }
 
 
+def _issue_markers(*texts: str) -> List[str]:
+    """Extract distinctive markers for idempotency pre-flight checks."""
+    joined = " ".join(t or "" for t in texts)
+    markers: List[str] = []
+    patterns = [
+        r"X-Content-Type-Options",
+        r"Referrer-Policy",
+        r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*",
+        r"test_[A-Za-z0-9_]+",
+        r"[A-Za-z_][A-Za-z0-9_]*",
+    ]
+    for pattern in patterns:
+        for raw in re.findall(pattern, joined):
+            term = raw.strip().lower()
+            if len(term) < 3 or term in _ISSUE_STOPWORDS:
+                continue
+            if term not in markers and len(markers) < 40:
+                markers.append(term)
+    return markers
+
+
+def _tree_contains_all_markers(markers: List[str]) -> bool:
+    if not markers:
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "grep", "-n", "-I", "-E", "--", "|".join(re.escape(m) for m in markers)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+
+
 def _issue_terms(*texts: str) -> List[str]:
     """Extract lowercase search terms (words, routes, quoted paths) from issue text."""
     joined = " ".join(t or "" for t in texts)
@@ -109,6 +147,8 @@ def _issue_terms(*texts: str) -> List[str]:
     for raw in re.findall(r"[A-Za-z_][A-Za-z0-9_./-]*", joined):
         _add(raw)
     return terms
+
+
 
 
 def _select_file_excerpt(
