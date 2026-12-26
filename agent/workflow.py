@@ -26,7 +26,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple, TypedDict
+from typing import Any, Dict, List, Literal, NotRequired, Optional, Tuple, TypedDict
 from urllib import request
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -238,6 +238,132 @@ def _requirement_coverage_violations(
                 f"{', '.join(mentioned_paths)} but none of those files is modified."
             )
     return violations
+
+
+# ---------------------------------------------------------------------------
+# Quality-gate hardening helpers (P0: destructive-shrink guard, idempotency
+# pre-flight marker extraction) — pure functions, unit-testable in isolation.
+# ---------------------------------------------------------------------------
+
+_REMOVAL_INTENT_RE = re.compile(
+    r"\b(?:remove|removing|removes|removed|delete|deleting|deletes|deleted"
+    r"|drop|drops|dropping|rename|renames|renaming|migrat\w*|refactor\w*"
+    r"|upgrade|upgrades|upgrading)\b",
+    re.IGNORECASE,
+)
+
+
+def _top_level_symbol_names(tree: ast.AST) -> set:
+    """Names of module-level functions/classes (sync, async, and class defs)."""
+    names = set()
+    for node in getattr(tree, "body", []) or []:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.add(node.name)
+    return names
+
+
+def destructive_shrink_violation(
+    file_path: str, old_text: str, new_text: str
+) -> Optional[str]:
+    """Guard against silent whole-file replacement destruction.
+
+    Returns a violation message when ``new_text`` drops top-level symbols that
+    exist in ``old_text`` AND either removes any ``test_*`` symbol or shrinks
+    the file below the 40% line threshold. Small refactors that drop nothing
+    (or only non-test helpers with minimal shrinkage) pass through. Syntax
+    errors are intentionally ignored here — callers validate syntax separately.
+    """
+    try:
+        old_tree = ast.parse(old_text)
+        new_tree = ast.parse(new_text)
+    except SyntaxError:
+        return None
+    removed = sorted(_top_level_symbol_names(old_tree) - _top_level_symbol_names(new_tree))
+    if not removed:
+        return None
+    old_lines = old_text.count("\n") + 1
+    new_lines = new_text.count("\n") + 1
+    shrink = 0.0 if old_lines <= 0 else max(0.0, 1.0 - (new_lines / old_lines))
+    tests_removed = [name for name in removed if name.startswith("test_")]
+    if tests_removed or shrink >= 0.4:
+        preview = ", ".join(removed[:6]) + ("…" if len(removed) > 6 else "")
+        return (
+            f"[{file_path}] Destructive shrink: whole-file replacement removes "
+            f"{len(removed)} existing top-level symbol(s) ({preview}) and shrinks the "
+            f"file by {shrink:.0%}; patch not applied. Use search/replace snippets or "
+            "a unified diff for incremental edits instead."
+        )
+    return None
+
+
+_MARKER_PATTERNS = (
+    # Hyphenated header/config-key style tokens (X-Content-Type-Options, no-referrer)
+    r"\b[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+\b",
+    # Dotted identifier chains (app.main.DatabaseManager.secure_search)
+    r"\b[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\b",
+    # snake_case identifiers, including leading underscore (_prepare_issue_context)
+    r"\b_?[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b",
+)
+_MARKER_FILE_EXT_RE = re.compile(
+    r"\.(?:py|md|ya?ml|toml|json|txt|env|lock|ini|cfg)$", re.IGNORECASE
+)
+_MAX_IDEMPOTENCY_MARKERS = 24
+_MIN_IDEMPOTENCY_MARKERS = 3
+
+
+def issue_markers(*texts: str) -> List[str]:
+    """Extract distinctive structural markers from issue text for idempotency
+    pre-flight.
+
+    Only high-signal shapes are captured (hyphenated keys, dotted chains,
+    snake_case identifiers); stopwords, short/generic tokens, and file paths
+    are excluded so the pre-flight never guesses from prose alone. Matching is
+    case-sensitive against the tree; uncertainty fails open (never skips work).
+    """
+    joined = " ".join(text or "" for text in texts)
+    markers: List[str] = []
+    seen: set = set()
+    for pattern in _MARKER_PATTERNS:
+        for raw in re.findall(pattern, joined):
+            term = raw.strip(".-")
+            lowered = term.lower()
+            if len(term) < 6 or lowered in _ISSUE_STOPWORDS or lowered in seen:
+                continue
+            if _MARKER_FILE_EXT_RE.search(term):
+                continue
+            seen.add(lowered)
+            markers.append(term)
+            if len(markers) >= _MAX_IDEMPOTENCY_MARKERS:
+                return markers
+    return markers
+
+
+def tree_contains_all_markers(markers: List[str], root: Path) -> bool:
+    """True only if every marker occurs in at least one tracked file under
+    ``root`` (fixed-string ``git grep``).
+
+    Fails open — returns False on tooling errors, timeouts, or outside a git
+    repository — so the pre-flight can never wrongly skip real work.
+    """
+    if not markers:
+        return False
+    for marker in markers:
+        try:
+            proc = subprocess.run(  # noqa: S603
+                ["git", "grep", "-q", "-F", "-I", "--", marker],  # noqa: S607
+                cwd=str(root),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=30,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if proc.returncode != 0:
+            # rc==1 → marker genuinely absent; rc>=2 → tooling error. Both
+            # fail open (do not skip).
+            return False
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -1244,6 +1370,15 @@ class AgentState(TypedDict):
     pr_url: Optional[str]
     pushed: bool
     git_error: Optional[str]
+    # Quality-gate hardening channels:
+    # - preflight_skip: idempotency pre-flight decided the requested change already exists
+    # - already_present_files: patches whose identity-replacement target content was found
+    #   verbatim in the tree (evidence for no_change_needed resolution)
+    # - outcome_status: terminal disposition set by finalize() ("no_change_needed",
+    #   "blocked_pre_commit_integrity"); consumed by run() for response status mapping
+    preflight_skip: NotRequired[bool]
+    already_present_files: NotRequired[List[str]]
+    outcome_status: NotRequired[Optional[str]]
 
 
 # ---------------------------------------------------------------------------
@@ -1591,7 +1726,17 @@ class LangGraphSDLCWorkflow:
         workflow.add_node("finalize", self.finalize)
 
         workflow.set_entry_point("initialize")
-        workflow.add_edge("initialize", "propose_patches")
+        # Idempotency pre-flight: when initialize determined the requested change is
+        # already present verbatim in the tracked tree, bypass the LLM propose/audit/
+        # test cycles entirely and jump straight to the terminal synthesis chain.
+        workflow.add_conditional_edges(
+            "initialize",
+            self.route_after_initialize,
+            {
+                "propose": "propose_patches",
+                "already_implemented": "synthesize_hermes_skill",
+            },
+        )
         workflow.add_edge("propose_patches", "apply_patches")
 
         if self.parallel_verify_enabled:
@@ -1643,6 +1788,12 @@ class LangGraphSDLCWorkflow:
 
         return workflow.compile(checkpointer=self.checkpointer)
 
+    @staticmethod
+    def route_after_initialize(state: AgentState) -> str:
+        """Route initialize → propose_patches normally, or skip LLM cycles when the
+        idempotency pre-flight found the requested change already implemented."""
+        return "already_implemented" if state.get("preflight_skip") else "propose"
+
     async def initialize(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("1. initialize", "Parsing event, checking policy, resolving active branch")
         event = parse_github_webhook(state["payload"])
@@ -1692,15 +1843,34 @@ class LangGraphSDLCWorkflow:
                 self.root, f"{event.title} {event.description}"
             )
 
+        preflight = self._idempotency_preflight(event)
+        init_trace: List[Dict[str, Any]] = []
+        if preflight["skip"]:
+            task_out = self.crew.record_task(
+                self.crew.ARCHITECT,
+                "idempotency_preflight",
+                (
+                    f"Idempotency preflight: all {len(preflight['markers'])} distinctive "
+                    "marker(s) from the issue already exist in the repository tree; "
+                    "skipping LLM propose/audit/test cycles."
+                ),
+                status="completed",
+            )
+            init_trace.append(task_out.model_dump())
+
         return {
             "event": event,
             "branch": branch,
+            "patches": [],
             "file_snapshots": {},
             "applied_files": [],
             "rolled_back": False,
             "recalled_skills": recalled,
             "approval_card": None,
-            "crew_trace": [],
+            "violations": [],
+            "crew_trace": init_trace,
+            "preflight_skip": preflight["skip"],
+            "already_present_files": [],
             "hermes_skill": None,
             "hermes_trajectory": None,
             "patch_history_hashes": [],
@@ -1710,6 +1880,38 @@ class LangGraphSDLCWorkflow:
             "error": None,
             "pushed": False,
         }
+
+    def _idempotency_preflight(self, event: SDLCEvent) -> Dict[str, Any]:
+        """Deterministic pre-check: is the requested change already implemented?
+
+        Extracts distinctive structural markers from the issue text and only
+        skips the LLM cycles when ALL of the following hold:
+        - enabled via SDLC_IDEMPOTENCY_PREFLIGHT (default true; kill switch),
+        - at least ``_MIN_IDEMPOTENCY_MARKERS`` distinctive markers extracted,
+        - no removal/refactor-intent verbs in the issue text (those imply work
+          even when tokens already exist),
+        - every marker found via fixed-string git grep in the tracked tree.
+
+        Fails open everywhere: uncertainty never skips real work.
+        """
+        if os.getenv("SDLC_IDEMPOTENCY_PREFLIGHT", "true").lower() != "true":
+            return {"skip": False, "markers": []}
+        issue_text = (
+            f"{getattr(event, 'title', '') or ''}\n"
+            f"{getattr(event, 'description', '') or ''}"
+        )
+        markers = issue_markers(issue_text)
+        if len(markers) < _MIN_IDEMPOTENCY_MARKERS or _REMOVAL_INTENT_RE.search(issue_text):
+            return {"skip": False, "markers": markers}
+        skip = tree_contains_all_markers(markers, self.root)
+        if skip:
+            logger.info(
+                "Idempotency preflight: all %d distinctive marker(s) already present in "
+                "tree (issue=%s); short-circuiting to no_change_needed.",
+                len(markers),
+                str(getattr(event, "issue_id", "?")),
+            )
+        return {"skip": skip, "markers": markers}
 
     async def propose_patches(self, state: AgentState) -> Dict[str, Any]:
         _log_sdlc_step("2. propose_patches", "Calling LLM to propose patches")
@@ -1777,8 +1979,11 @@ class LangGraphSDLCWorkflow:
         if state.get("attempt", 0) > 0 and snapshots:
             self._rollback_patches_logic(snapshots)
         applied_files: List[str] = []
+        already_present: List[str] = []
         with tracer.trace_span("sdlc.apply_patches", {"patch_count": len(patches)}):
-            apply_violations = self._apply_patches_logic(patches, snapshots, applied_files)
+            apply_violations = self._apply_patches_logic(
+                patches, snapshots, applied_files, already_present
+            )
         if apply_violations:
             logger.warning("")
             logger.warning(
@@ -1791,6 +1996,9 @@ class LangGraphSDLCWorkflow:
         return {
             "file_snapshots": snapshots,
             "applied_files": applied_files,
+            "already_present_files": (
+                list(state.get("already_present_files") or []) + already_present
+            ),
             # Merge apply-time violations with any audit violations already in
             # state so they survive across apply → audit → repair → apply cycles.
             "violations": list(state.get("violations") or []) + apply_violations,
@@ -2349,6 +2557,33 @@ class LangGraphSDLCWorkflow:
         if violations:
             logger.info("   ⚠️  %d quality gate violation(s) recorded for review.", len(violations))
         logger.info("")
+
+        if state.get("preflight_skip"):
+            # Idempotency pre-flight short-circuit: the requested change already exists
+            # verbatim in the tracked tree (see _idempotency_preflight). Exit cleanly
+            # without touching git, LLM cycles, or PR machinery.
+            logger.info("📋 SDLC OUTCOME — status=no_change_needed | idempotency preflight")
+            card = ApprovalCard(
+                risk_tier="low_risk",
+                status="auto_approved",
+                affected_files=[],
+                high_risk_files=[],
+                patch_sha256=self._compute_patches_sha256([]),
+                reason=(
+                    "Idempotency preflight: distinctive markers from the issue already "
+                    "exist in the repository tree; skipped LLM propose/audit/repair "
+                    "cycles and committed nothing (status=no_change_needed)."
+                ),
+            )
+            return {
+                "outcome_status": "no_change_needed",
+                "status": "no_change_needed",
+                "approval_card": card.model_dump(),
+                "pushed": False,
+                "pr_url": None,
+                "git_error": None,
+            }
+
         priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
@@ -2395,6 +2630,15 @@ class LangGraphSDLCWorkflow:
             card_reason = (
                 f"High-risk files modified ({', '.join(high_risk_files)}); awaiting human "
                 "approval."
+            )
+        elif test_failed:
+            # P0 hardening: a red pytest gate must never be auto-approved. Escalate
+            # the approval card and force the PR into draft so a broken state cannot
+            # slip through a merge by accident.
+            card_status = "pending_human_approval"
+            card_reason = (
+                "Automated test gate is RED; commit retained for human review and PR "
+                "opened as DRAFT: " + (review_text or "see PR body for details.")
             )
         elif review_text:
             card_status = "auto_approved"
@@ -2469,12 +2713,65 @@ class LangGraphSDLCWorkflow:
             # Only stage files whose patch actually applied; never sweep unrelated
             # pre-existing working-tree edits into the automated commit.
             if not applied_files:
+                present = list(state.get("already_present_files") or [])
+                patch_paths = {
+                    (p.file_path if hasattr(p, "file_path") else p.get("file_path", ""))
+                    for p in (state.get("patches") or [])
+                }
+                patch_paths.discard("")
+                if present and patch_paths and set(present) >= patch_paths:
+                    # Every proposed patch was an identity replacement over content
+                    # already verbatim present: the work is done. This is a clean
+                    # idempotent resolution, not a failure.
+                    logger.info(
+                        "All %d proposed patch(es) matched verbatim-present content; "
+                        "resolving as no_change_needed.",
+                        len(present),
+                    )
+                    card.reason = (
+                        "Every proposed patch was an identity replacement over content "
+                        "already present in the target files; nothing left to change "
+                        "(status=no_change_needed)."
+                    )
+                    return {
+                        "outcome_status": "no_change_needed",
+                        "status": "no_change_needed",
+                        "approval_card": card.model_dump(),
+                        "pushed": False,
+                        "pr_url": None,
+                        "git_error": None,
+                    }
                 return {
                     "status": "no_changes",
                     "approval_card": card.model_dump(),
                     "pushed": False,
                     "pr_url": None,
                     "git_error": "No file changes were applied by the patches (nothing to commit).",
+                }
+            integrity_problems = self._pre_commit_integrity_check(applied_files)
+            if integrity_problems:
+                # Last-resort deterministic safety net: the post-apply tree is broken
+                # (syntax corruption, or a split-brain where test-file patches landed
+                # while their production-code patches were rejected). Do NOT commit;
+                # leave the changes uncommitted in the working tree for inspection.
+                card.status = "rejected"
+                card.reason = (
+                    "Pre-commit integrity check failed; changes were NOT committed and "
+                    "remain uncommitted in the working tree for inspection: "
+                    + "; ".join(integrity_problems)
+                )
+                logger.error(
+                    "Pre-commit integrity gate blocked commit (issue=%s): %s",
+                    str(event.issue_id),
+                    "; ".join(integrity_problems),
+                )
+                return {
+                    "outcome_status": "blocked_pre_commit_integrity",
+                    "status": "blocked_pre_commit_integrity",
+                    "approval_card": card.model_dump(),
+                    "pushed": False,
+                    "pr_url": None,
+                    "git_error": "; ".join(integrity_problems),
                 }
             self._git("add", "--", *applied_files)
             diff_check = subprocess.run(
@@ -2508,6 +2805,7 @@ class LangGraphSDLCWorkflow:
                     violations=list(violations),
                     test_summary=test_summary,
                     affected_files=affected_files,
+                    draft=bool(test_failed),
                 )
                 if pushed
                 else None
@@ -2565,6 +2863,7 @@ class LangGraphSDLCWorkflow:
         patches: List[PatchProposal],
         snapshots: Optional[Dict[str, Optional[str]]] = None,
         applied_files: Optional[List[str]] = None,
+        already_present: Optional[List[str]] = None,
     ) -> List[str]:
         """Apply patches and return a list of non-fatal application violations."""
         violations: List[str] = []
@@ -2596,6 +2895,18 @@ class LangGraphSDLCWorkflow:
                     violations.append(msg)
                     continue
                 if search_norm == replace_norm:
+                    if search_norm in existing:
+                        # Identity patch over verbatim-present content: the requested
+                        # end-state already exists. Record as an already-implemented
+                        # signal (idempotent resolution) instead of a blocking violation.
+                        if already_present is not None and patch.file_path not in already_present:
+                            already_present.append(patch.file_path)
+                        logger.info(
+                            "[%s] Identity patch: target block already verbatim present; "
+                            "recorded as already-implemented (no violation).",
+                            patch.file_path,
+                        )
+                        continue
                     msg = (
                         f"[{patch.file_path}] No-op patch: replace is identical to search; "
                         "patch not applied."
@@ -2655,6 +2966,15 @@ class LangGraphSDLCWorkflow:
                         logger.warning(msg)
                         violations.append(msg)
                         continue
+                existing_text = target.read_text(encoding="utf-8") if target.exists() else ""
+                if existing_text:
+                    shrink_msg = destructive_shrink_violation(
+                        patch.file_path, existing_text, patch.content or ""
+                    )
+                    if shrink_msg:
+                        logger.warning(shrink_msg)
+                        violations.append(shrink_msg)
+                        continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(patch.content, encoding="utf-8")
                 if applied_files is not None and patch.file_path not in applied_files:
@@ -2713,6 +3033,55 @@ class LangGraphSDLCWorkflow:
                     target.write_text(orig_content, encoding="utf-8")
             except Exception as exc:
                 logger.warning("Rollback failed for %s: %s", rel_path, exc)
+
+    def _pre_commit_integrity_check(self, applied_files: List[str]) -> List[str]:
+        """Last-resort deterministic safety net executed before automating git add/commit.
+
+        Verifies the post-apply working-tree state of every applied file:
+        1. Python files must parse — catches corruption from partial patch application;
+        2. Applied test files must be re-runnable and green — catches split-brain states
+           where a test-file patch landed while its production-code patch was rejected
+           (e.g. tests referencing symbols that were never inserted → AttributeError).
+
+        Returns a list of problem descriptions; empty list means safe to commit.
+        """
+        problems: List[str] = []
+        rel_paths = sorted({str(path).replace("\\", "/") for path in applied_files})
+        for rel in rel_paths:
+            target = (self.root / Path(rel)).resolve()
+            if not target.exists():
+                problems.append(f"[{rel}] Applied file missing on disk at commit time.")
+                continue
+            if target.suffix.lower() == ".py":
+                try:
+                    ast.parse(target.read_text(encoding="utf-8"))
+                except (SyntaxError, UnicodeDecodeError) as exc:
+                    lineno = getattr(exc, "lineno", "?")
+                    problems.append(f"[{rel}] Post-apply parse failure (line {lineno}): {exc}")
+        test_files = [rel for rel in rel_paths if _is_test_file_path(rel)]
+        if test_files:
+            cmd = [sys.executable, "-m", "pytest", "-q", "--no-header", *test_files]
+            try:
+                res = subprocess.run(  # noqa: S603
+                    cmd,
+                    cwd=str(self.root),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=min(max(self.test_timeout_seconds, 60.0), 300.0),
+                )
+            except subprocess.TimeoutExpired:
+                problems.append("[pre-commit] pytest rerun of applied test files timed out.")
+            except OSError as exc:
+                problems.append(f"[pre-commit] pytest rerun could not start: {exc}")
+            else:
+                if res.returncode != 0:
+                    tail = [ln for ln in (res.stdout + res.stderr).splitlines() if ln.strip()]
+                    problems.append(
+                        f"[pre-commit] Applied test files are RED (rc={res.returncode}): "
+                        + " | ".join(tail[-4:])
+                    )
+        return problems
 
     def _run_tests_logic(
         self,
@@ -2781,6 +3150,7 @@ class LangGraphSDLCWorkflow:
         violations: Optional[List[str]] = None,
         test_summary: str = "",
         affected_files: Optional[List[str]] = None,
+        draft: bool = False,
     ) -> Optional[str]:
         token = os.getenv("GITHUB_TOKEN")
         if not token:
@@ -2812,7 +3182,7 @@ class LangGraphSDLCWorkflow:
                 lines.append("\n### Test Failures")
                 lines.append(f"- {test_summary}")
             violation_section = "\n".join(lines)
-        body = json.dumps({
+        pr_payload: Dict[str, Any] = {
             "title": f"Agent Resolution: {event.title}",
             "head": branch,
             "base": "main",
@@ -2820,7 +3190,14 @@ class LangGraphSDLCWorkflow:
                 f"Automated patch proposed by SDLC Agent for Issue #{event.issue_id}.\n\n"
                 f"{event.description}{violation_section}"
             ),
-        }).encode("utf-8")
+        }
+        if draft:
+            pr_payload["draft"] = True
+            pr_payload["body"] = (
+                "⚠️ **Draft PR** — automated gates reported failures/violations for this "
+                "change; do not merge until resolved.\n\n" + pr_payload["body"]
+            )
+        body = json.dumps(pr_payload).encode("utf-8")
         req = request.Request(
             f"https://api.github.com/repos/{repo_slug}/pulls",
             data=body,
@@ -2907,6 +3284,10 @@ class LangGraphSDLCWorkflow:
                 status_str = "rolled_back"
             elif final_state.get("stagnation_tripped"):
                 status_str = "failed"
+            elif final_state.get("outcome_status") == "no_change_needed":
+                status_str = "no_change_needed"
+            elif final_state.get("outcome_status") == "blocked_pre_commit_integrity":
+                status_str = "blocked_pre_commit_integrity"
             elif approval and approval.get("status") == "pending_human_approval":
                 status_str = "pending_approval"
             elif approval and approval.get("status") == "rejected":
