@@ -10,8 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from app.rag.scripture import build_scripture_directive, select_most_relevant_verse
+from app.rag.scripture import (
+    MAX_FOCUSED_VERSE_WORDS,
+    build_scripture_directive,
+    focus_scripture_text,
+    select_most_relevant_verse,
+)
 from app.services.governance_guard import (
+    check_quoted_spans_verbatim,
     detect_distress_level,
     enforce_citation_policy,
     evaluate_rag_response,
@@ -205,6 +211,114 @@ def test_developed_distress_answer_not_flagged_for_brevity():
     assert not any("too brief" in item.lower() for item in result.needs_regeneration)
 
 
+EPHESIANS_LONG = _row(
+    "Ephesians 2",
+    '"As for you, you were dead in your transgressions and sins, in which you used '
+    "to live when you followed the ways of this world and of the ruler of the kingdom "
+    "of the air, the spirit who is now at work in those who are disobedient. All of us "
+    "also lived among them at one time, gratifying the cravings of our flesh and "
+    "following its desires and thoughts. Like the rest, we were by nature deserving of "
+    "wrath. But because of his great love for us, God, who is rich in mercy, made us "
+    'alive with Christ even when we were dead in transgressions—it is by grace you '
+    'have been saved." (Ephesians 2:1-5).',
+    0,
+)
+EPHESIANS_QUOTE = EPHESIANS_LONG["content"].split('"', 2)[1]
+
+
+def test_distress_query_focuses_long_ephesians_passage_on_mercy_excerpt():
+    best = select_most_relevant_verse(
+        [EPHESIANS_LONG],
+        "i have done so many mistakes and my life was ruined.",
+    )
+    assert best is not None
+    assert best["ref"] == "Ephesians 2:1-5"
+    assert best["excerpted"] is True
+    assert "rich in mercy" in best["text"]
+    assert "by grace you have been saved" in best["text"]
+    assert "wrath" not in best["text"].lower()
+    assert "disobedient" not in best["text"].lower()
+    assert len(best["text"].split()) <= MAX_FOCUSED_VERSE_WORDS
+
+    directive = build_scripture_directive(
+        [EPHESIANS_LONG],
+        "i have done so many mistakes and my life was ruined.",
+    )
+    assert "focused" in directive.lower()
+    assert "do not expand" in directive.lower()
+    assert "Ephesians 2:1-5" in directive
+    assert "deserving of wrath" not in directive
+    assert "[Doc: Ephesians 2, Chunk 0]" in directive
+
+
+def test_focus_scripture_text_keeps_short_passages_unchanged():
+    short = "The Lord is near to the brokenhearted"
+    assert focus_scripture_text(short, "i feel broken") == short
+
+
+def test_distress_answer_trims_long_shame_heavy_quote_and_adds_reference_and_citation():
+    answer = (
+        "I’m sorry you are carrying so much pain. "
+        f"“{EPHESIANS_QUOTE}”\n\n"
+        "God is rich in mercy, and you do not have to carry this alone. Please reach "
+        "out to a pastor, a trusted Christian friend, or a qualified counselor."
+    )
+    out, blocked = enforce_citation_policy(
+        answer,
+        [EPHESIANS_LONG],
+        False,
+        prompt="i have done so many mistakes and my life was ruined.",
+    )
+    assert not blocked
+    assert "deserving of wrath" not in out.lower()
+    assert "disobedient" not in out.lower()
+    assert "rich in mercy" in out
+    assert "Ephesians 2:1-5" in out
+    assert "[Doc: Ephesians 2, Chunk 0]" in out
+    assert check_quoted_spans_verbatim(out, [EPHESIANS_LONG]) == []
+
+
+def test_quoted_scripture_without_reference_gets_reference_repaired():
+    chunks = [
+        {
+            "title": "Psalm 51",
+            "chunk_index": 0,
+            "content": (
+                '"The sacrifices of God are a broken spirit; a broken and a contrite '
+                'heart, O God, You will not despise" (Psalm 51:17).'
+            ),
+        }
+    ]
+    answer = (
+        "“The sacrifices of God are a broken spirit; a broken and a contrite heart, "
+        "O God, You will not despise.”"
+    )
+    out, blocked = enforce_citation_policy(
+        answer, chunks, False, prompt="What does Psalm 51:17 mean?"
+    )
+    assert not blocked
+    assert "[Doc: Psalm 51, Chunk 0]" in out
+    assert "— Psalm 51:17" in out
+
+
+def test_answer_improver_focuses_distress_quote_and_adds_reference():
+    from app.rag.answer_improver import improve_answer
+
+    answer = (
+        f"“{EPHESIANS_QUOTE}” Please reach out to a pastor or counselor. "
+        "You are not alone, and I am here for you."
+    )
+    result = improve_answer(
+        answer,
+        [EPHESIANS_LONG],
+        prompt="i have done so many mistakes and my life was ruined.",
+    )
+    assert "deserving of wrath" not in result.improved.lower()
+    assert "rich in mercy" in result.improved
+    assert "Ephesians 2:1-5" in result.improved
+    assert "[Doc: Ephesians 2, Chunk 0]" in result.improved
+
+
 def test_enforce_citation_policy_repairs_verbatim_quote_citation():
     chunks = [
         {
@@ -274,3 +388,11 @@ def test_prompts_include_citation_inference_and_human_support_guidance():
     assert "How are you feeling right now?" in christian
     assert "tell me more about what happened" in christian.lower()
     assert "I'm here for you" in christian
+    assert "book chapter:verse reference" in base
+    assert "book chapter:verse reference" in christian
+    assert "roughly 45 words or fewer" in base
+    assert "roughly 45 words or fewer" in christian
+    assert "mercy/grace-focused" in base
+    assert "mercy/grace-focused" in christian
+    assert "never expand" in base
+    assert "do not expand" in christian

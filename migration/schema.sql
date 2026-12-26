@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS token_managed_limits (
     caller_id VARCHAR(128) NOT NULL UNIQUE,
     max_budget_tokens BIGINT NOT NULL DEFAULT 50000,
     current_tokens BIGINT NOT NULL DEFAULT 0,
-    enforce_limit BOOLEAN NOT NULL DEFAULT TRUE,
+    enforce_limit BOOLEAN NOT NULL DEFAULT FALSE,
     is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
     tier VARCHAR(32) NOT NULL DEFAULT 'standard',
     reset_interval VARCHAR(32) NOT NULL DEFAULT 'cumulative',
@@ -188,6 +188,9 @@ CREATE TABLE IF NOT EXISTS token_managed_limits (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Default managed-limit enforcement is OFF; callers can opt in explicitly.
+ALTER TABLE token_managed_limits ALTER COLUMN enforce_limit SET DEFAULT FALSE;
 
 -- Trigger for token_managed_limits updated_at
 DO $$
@@ -380,9 +383,9 @@ ON CONFLICT (chunk_id) DO NOTHING;
 -- Managed Token Limits Seed
 INSERT INTO token_managed_limits (caller_id, max_budget_tokens, current_tokens, enforce_limit, is_blocked)
 VALUES 
-    ('global', 100000, 0, TRUE, FALSE),
-    ('anonymous', 25000, 0, TRUE, FALSE),
-    ('legacy-header-user', 50000, 0, TRUE, FALSE)
+    ('global', 100000, 0, FALSE, FALSE),
+    ('anonymous', 25000, 0, FALSE, FALSE),
+    ('legacy-header-user', 50000, 0, FALSE, FALSE)
 ON CONFLICT (caller_id) DO NOTHING;
 
 -- ============================================================================

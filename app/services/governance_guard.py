@@ -228,7 +228,7 @@ def focus_distress_scripture_quotes(
             pattern = re.escape(opener + span + closer)
             new_text, n = re.subn(
                 pattern,
-                lambda m, replacement=focused: opener + replacement + closer,
+                lambda m, replacement=focused, o=opener, c=closer: o + replacement + c,
                 text,
                 count=1,
             )
@@ -521,6 +521,7 @@ def enforce_citation_policy(
     answer: str,
     context_chunks: list[dict],
     gate_blocked: bool,
+    prompt: str = "",
 ) -> tuple[str, bool]:
     """Enforce the mandatory inline-citation rule on a generated answer."""
     if gate_blocked or not (answer or "").strip() or not context_chunks:
@@ -528,10 +529,14 @@ def enforce_citation_policy(
     lowered = answer.lower()
     if any(phrase in lowered for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES):
         return answer, gate_blocked
-    # Verse-level repair first: attach citations to verbatim quoted Scripture
+    # Pastoral repair first: for distress/guilt prompts, shorten long or
+    # shame-heavy Scripture quotations to focused mercy/grace excerpts.
+    answer, _ = focus_distress_scripture_quotes(answer, prompt, context_chunks)
+    # Verse-level repair next: attach citations to verbatim quoted Scripture
     # and strongly matching paraphrases so an otherwise grounded answer is not
     # blocked for a missing citation.
     answer, _ = attach_quote_citations(answer, context_chunks)
+    answer, _ = attach_scripture_references(answer, context_chunks)
     answer, _ = attach_paraphrase_citations(answer, context_chunks)
     if GroundingGuardrail.CITATION_PATTERN.search(answer):
         return answer, gate_blocked

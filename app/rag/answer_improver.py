@@ -37,11 +37,13 @@ from app.services.governance_guard import (
     _place_before_closing,
     attach_paraphrase_citations,
     attach_quote_citations,
+    attach_scripture_references,
     check_quoted_spans_verbatim,
     detect_distress_level,
     detect_plumbing_language,
     find_chunk_for_span,
     find_quoted_spans,
+    focus_distress_scripture_quotes,
     has_human_support_pointer,
     repair_contradictory_encouragement,
     scrub_plumbing_language,
@@ -236,6 +238,13 @@ def improve_answer(
     if quote_closed:
         changes.append("Closed unterminated quotation mark(s)")
 
+    # --- Step 3.5: focus long, shame-heavy quotes for distress prompts ---
+    text, focused_quotes = focus_distress_scripture_quotes(text, prompt, chunks)
+    if focused_quotes:
+        changes.append(
+            f"Focused {focused_quotes} long/shame-heavy Scripture quote(s) on mercy"
+        )
+
     # --- Step 4: inject citations for verbatim quotes --------------------
     before_quote_citations = text
     text, quote_citations = attach_quote_citations(text, chunks)
@@ -244,6 +253,11 @@ def improve_answer(
         for span in find_quoted_spans(before_quote_citations):
             if _find_chunk_for_span(span, chunks):
                 changes.append(f"Added citation to verbatim quote: {span[:60]}...")
+    text, ref_repairs = attach_scripture_references(text, chunks)
+    if ref_repairs:
+        changes.append(
+            f"Added {ref_repairs} missing Scripture reference(s) to grounded quotes"
+        )
 
     # --- Step 4.5: inject citations for verbatim text (no quotes needed) ---
     # Find spans of 8+ words in the answer that match a chunk verbatim and
@@ -412,6 +426,20 @@ def regeneration_prompt(
         "be willing to tell me more about what happened?\"), and a plain "
         "reassurance such as \"I'm here for you\" — without implying you replace "
         "human support."
+    )
+    lines.append(
+        "- Whenever you quote or paraphrase Scripture and the authorized context "
+        "supplies a book chapter:verse reference, name that reference in the "
+        "answer (for example, \"Ephesians 2:4-5\") in addition to the inline "
+        "[Doc: <Title>, Chunk <Index>] citation."
+    )
+    lines.append(
+        "- For acute guilt, shame, or distress, keep Scripture quotations short "
+        "and mercy/grace-focused (roughly 45 words or fewer). Never lead with or "
+        "emphasize wrath, judgment, or shame-heavy wording; if a longer passage "
+        "mixes mercy with wrath/judgment language, quote only the focused "
+        "mercy/grace excerpt and do not expand the Most Relevant Scripture "
+        "excerpt."
     )
     lines.append("")
     lines.append("## Authorized context")

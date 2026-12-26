@@ -1199,7 +1199,7 @@ class DatabaseManager:
                         caller_id, max_budget_tokens, current_tokens,
                     enforce_limit, is_blocked, updated_at
                     )
-                    VALUES ($1, $2, $3, TRUE, FALSE, CURRENT_TIMESTAMP)
+                    VALUES ($1, $2, $3, FALSE, FALSE, CURRENT_TIMESTAMP)
                     ON CONFLICT (caller_id) DO UPDATE
                     SET current_tokens = (
                         token_managed_limits.current_tokens + EXCLUDED.current_tokens
@@ -1276,7 +1276,7 @@ class DatabaseManager:
             else:
                 current_tokens = 0
                 max_budget = int(default_budget_limit)
-                enforce = True
+                enforce = False
                 is_blocked = False
 
             if is_blocked:
@@ -1362,7 +1362,7 @@ class DatabaseManager:
                 cid,
             )
             cur_limit = int(existing["max_budget_tokens"]) if existing else 50000
-            cur_enforce = bool(existing["enforce_limit"]) if existing else True
+            cur_enforce = bool(existing["enforce_limit"]) if existing else False
             cur_blocked = bool(existing["is_blocked"]) if existing else False
             cur_tokens = int(existing["current_tokens"]) if existing else 0
 

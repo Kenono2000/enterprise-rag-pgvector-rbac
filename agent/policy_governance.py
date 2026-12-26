@@ -29,7 +29,7 @@ class TokenCircuitBreaker:
         self,
         max_tokens_per_request: int = 8000,
         max_tokens_per_issue: int = 50000,
-        enforce_limit: bool = True,
+        enforce_limit: bool = False,
     ):
         self.max_tokens_per_request = max_tokens_per_request
         self.max_tokens_per_issue = max_tokens_per_issue
@@ -45,7 +45,7 @@ class TokenCircuitBreaker:
         # Deterministic ~4 chars/token heuristic bounded by word count
         return max(len(text.split()), (len(text) + 3) // 4)
 
-    def set_enforce_limit(self, caller_key: Optional[str] = None, enforce: bool = True) -> None:
+    def set_enforce_limit(self, caller_key: Optional[str] = None, enforce: bool = False) -> None:
         """Toggle whether token consumption limits are strictly enforced or advisory."""
         if caller_key is None:
             self.enforce_limit = enforce

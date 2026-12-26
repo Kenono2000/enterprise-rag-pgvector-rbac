@@ -400,7 +400,9 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
-    answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
+    answer_text, gate_blocked = enforce_citation_policy(
+        answer_text, rows, gate_blocked, prompt=request.question
+    )
     answer_text, gate_blocked = _apply_output_governance(
         request.question,
         answer_text,
@@ -558,7 +560,9 @@ async def stream_rag(request: RAGQueryRequest):
             answer=sanitized,
             context_chunks=rows,
         )
-        answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
+        answer_text, gate_blocked = enforce_citation_policy(
+        answer_text, rows, gate_blocked, prompt=request.question
+    )
         answer_text, gate_blocked = _apply_output_governance(
             request.question,
             answer_text,

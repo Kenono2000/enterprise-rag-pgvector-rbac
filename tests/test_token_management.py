@@ -21,6 +21,18 @@ client = TestClient(app)
 # In-Memory TokenCircuitBreaker Unit Tests
 # ---------------------------------------------------------------------------
 
+def test_circuit_breaker_managed_limit_enforcement_disabled_by_default():
+    """Managed-limit enforcement defaults to OFF until explicitly enabled."""
+    breaker = TokenCircuitBreaker(max_tokens_per_request=500, max_tokens_per_issue=200)
+    caller = "test-user-default"
+
+    assert breaker.is_enforce_limit(caller) is False
+    allowed, _rem, err = breaker.check_and_consume(caller, 300)
+    assert allowed is True
+    assert err is None
+    assert breaker.is_blocked(caller) is False
+
+
 def test_circuit_breaker_enforce_limit_toggle():
     """Verify option to turn off limit enforcement (enforce_limit=False)."""
     breaker = TokenCircuitBreaker(

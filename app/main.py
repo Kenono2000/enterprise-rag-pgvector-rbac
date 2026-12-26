@@ -1041,7 +1041,9 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
-    answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
+    answer_text, gate_blocked = enforce_citation_policy(
+        answer_text, rows, gate_blocked, prompt=request.question
+    )
     answer_text, gate_blocked = _apply_output_governance(
         request.question,
         answer_text,
@@ -1289,7 +1291,9 @@ async def query_rag_stream(request: RAGQueryRequest):
             answer=sanitized_stream_answer,
             context_chunks=rows,
         )
-        answer_text, gate_blocked = enforce_citation_policy(answer_text, rows, gate_blocked)
+        answer_text, gate_blocked = enforce_citation_policy(
+        answer_text, rows, gate_blocked, prompt=request.question
+    )
         answer_text, gate_blocked = _apply_output_governance(
             request.question,
             answer_text,
@@ -1676,7 +1680,7 @@ async def configure_token_limit(request: TokenLimitUpdateRequest):
             "max_budget_tokens": (
                 request.max_budget_tokens or api_token_breaker.max_tokens_per_issue
             ),
-            "enforce_limit": request.enforce_limit if request.enforce_limit is not None else True,
+            "enforce_limit": request.enforce_limit if request.enforce_limit is not None else False,
             "is_blocked": request.is_blocked if request.is_blocked is not None else False,
             "storage": "memory_fallback",
         }

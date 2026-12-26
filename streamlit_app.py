@@ -998,7 +998,7 @@ def _render_user_header() -> None:
             limit_info["current_tokens"]
         ) if limit_info else st.session_state.get("token_usage_cached", 0)
         max_tok = int(limit_info["max_budget_tokens"]) if limit_info else 50000
-        enforce = bool(limit_info["enforce_limit"]) if limit_info else True
+        enforce = bool(limit_info["enforce_limit"]) if limit_info else False
         blocked = bool(limit_info["is_blocked"]) if limit_info else False
 
         pct = min(1.0, cur_tok / max(1, max_tok))
@@ -2001,7 +2001,10 @@ def _render_rag_interface() -> None:
                         )
                     )
                     response_text, _ui_gate_blocked = enforce_citation_policy(
-                        response_text, citations, _ui_gate_blocked
+                        response_text,
+                        citations,
+                        _ui_gate_blocked,
+                        prompt=prompt_input,
                     )
 
                     def _sanitize_ui_regen(text: str) -> str:
