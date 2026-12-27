@@ -491,7 +491,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 21,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_recall\",\n    \"arguments\": {\n      \"query\": \"FastMCP HTTP\",\n      \"top_k\": 5,\n      \"scope\": \"all\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 21,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_recall\",\n    \"arguments\": {\n      \"query\": \"FastMCP HTTP\",\n      \"top_k\": 5,\n      \"scope\": \"all\",\n      \"ef_search\": null\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
