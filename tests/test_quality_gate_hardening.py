@@ -13,6 +13,7 @@ Regression tests for the quality-gate hardening layer added to agent/workflow.py
    requests resolve as no_change_needed instead of burning repair cycles.
 """
 
+import shutil
 import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -45,23 +46,32 @@ def _commit_all(root):
     )
 
 
-@pytest.fixture()
-def seeded_repo(tmp_path):
-    """A committed sandbox repo exercising all hardened paths."""
-    git(tmp_path, "init")
-    (tmp_path / "value.py").write_text(
+@pytest.fixture(scope="module")
+def _seeded_repo_template(tmp_path_factory):
+    """Build the committed sandbox template once per module for fast isolated copies."""
+    root = tmp_path_factory.mktemp("seeded_repo_template")
+    git(root, "init")
+    (root / "value.py").write_text(
         "VALUE = 1\ndef compute_value():\n    return VALUE\n", encoding="utf-8"
     )
-    (tmp_path / "sample.py").write_text("VALUE = 1\n", encoding="utf-8")
-    (tmp_path / "tests").mkdir()
-    (tmp_path / "tests" / "test_legacy.py").write_text(
+    (root / "sample.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (root / "tests").mkdir()
+    (root / "tests" / "test_legacy.py").write_text(
         "def test_legacy_alpha():\n    assert True\n\n\n"
         "def test_legacy_beta():\n    assert True\n\n\n"
         "def test_legacy_gamma():\n    assert True\n",
         encoding="utf-8",
     )
-    _commit_all(tmp_path)
-    return tmp_path
+    _commit_all(root)
+    return root
+
+
+@pytest.fixture()
+def seeded_repo(tmp_path, _seeded_repo_template):
+    """An isolated copy of the committed sandbox repo exercising all hardened paths."""
+    dest = tmp_path / "repo"
+    shutil.copytree(_seeded_repo_template, dest)
+    return dest
 
 
 def make_workflow(sandbox_root, test_command='python -c "assert True"', **kwargs):
@@ -516,8 +526,17 @@ async def test_run_green_baseline_labeled_baseline_only(seeded_repo):
 
 
 @pytest.mark.asyncio
-async def test_run_unlabeled_when_applied_test_file_executed(seeded_repo):
+async def test_run_unlabeled_when_applied_test_file_executed(seeded_repo, monkeypatch):
     wf = make_workflow(seeded_repo)
+    integrity_calls = []
+
+    def _stub_integrity(applied_files):
+        integrity_calls.append(sorted(applied_files))
+        return []
+
+    # Real pytest rerun is smoke-tested in test_pre_commit_integrity_check_catches_split_brain;
+    # stub it here to isolate the baseline-only triage labeling assertion.
+    monkeypatch.setattr(wf, "_pre_commit_integrity_check", _stub_integrity)
     result = await wf.run(make_payload(
         912,
         "Introduce compute_value helper",
@@ -531,6 +550,7 @@ async def test_run_unlabeled_when_applied_test_file_executed(seeded_repo):
             },
         ],
     ))
+    assert integrity_calls == [["sample.py", "tests/test_helper_added.py"]]
     summary = result["triage_summary"]["concise_summary"]
     assert not summary.startswith("baseline-only:")
     assert result["triage_summary"]["failure_category"] == "none"

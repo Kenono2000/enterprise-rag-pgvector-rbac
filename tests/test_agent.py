@@ -400,10 +400,31 @@ async def test_pro_cross_model_judge_subagent():
 
 
 @pytest.mark.asyncio
-async def test_production_rollback_judge_healing_and_hitl(tmp_path, seeded_agent_git_repo):
+async def test_production_rollback_judge_healing_and_hitl(tmp_path, monkeypatch):
     assert PolicyEngine.verify_schema_drift(ApprovalCard, {"reason"}) == []
 
-    shutil.copytree(seeded_agent_git_repo, tmp_path, dirs_exist_ok=True)
+    # Fake git subprocess calls in this multi-phase unit test (real git is smoke-tested in
+    # test_langgraph_workflow_execution) while keeping python test_command invocations real.
+    real_run = subprocess.run
+    current_branch = ["main"]
+
+    def _fake_git_run(cmd, *args, **kwargs):
+        if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "git":
+            git_args = list(cmd[1:])
+            if git_args[:2] == ["rev-parse", "--abbrev-ref"]:
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=current_branch[0] + "\n", stderr=""
+                )
+            if git_args[:2] == ["diff", "--cached"] and "--quiet" in git_args:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+            if git_args and git_args[0] == "checkout":
+                current_branch[0] = git_args[-1]
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return real_run(cmd, *args, **kwargs)
+
+    monkeypatch.setattr("agent.workflow.subprocess.run", _fake_git_run)
+    (tmp_path / "value.py").write_text("VALUE = 1\n", encoding="utf-8")
 
     # 1. Secret leak triggers immediate atomic rollback restoring value.py to VALUE = 1
     bad_secret_payload = {
