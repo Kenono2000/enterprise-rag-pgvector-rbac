@@ -587,12 +587,31 @@ def _parsed_production_asts() -> tuple[tuple[pathlib.Path, ast.AST], ...]:
     )
 
 
+@functools.lru_cache(maxsize=1)
+def _production_call_sites() -> tuple[
+    tuple[tuple[pathlib.Path, int, str], ...],
+    tuple[tuple[pathlib.Path, int, tuple[str, str]], ...],
+]:
+    """Walk cached production ASTs once to collect direct and attribute calls."""
+    direct_calls: list[tuple[pathlib.Path, int, str]] = []
+    attr_calls: list[tuple[pathlib.Path, int, tuple[str, str]]] = []
+    for path, tree in _parsed_production_asts():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name):
+                direct_calls.append((path, node.lineno, node.func.id))
+            elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
+                attr_calls.append((path, node.lineno, (node.func.value.id, node.func.attr)))
+    return tuple(direct_calls), tuple(attr_calls)
+
+
 def test_no_dynamic_execution_call_sites_in_production_source():
     """No eval()/exec()/__import__() or builtin compile() calls in production code.
 
-    Reuses ``_parsed_production_asts()`` for ``PRODUCTION_SOURCE_DIRS`` so those
-    modules are not re-parsed, and delegates all remaining repo ``*.py`` files
-    to ``quality_gate``'s ``scan_file``.
+    Reuses ``_production_call_sites()`` for ``PRODUCTION_SOURCE_DIRS`` so those
+    modules are walked only once per session, and delegates all remaining repo
+    ``*.py`` files to ``quality_gate``'s ``scan_file``.
     """
     violations = []
     # Check non-production directories via quality-gate's scan_file (skipping prod dirs
@@ -611,19 +630,17 @@ def test_no_dynamic_execution_call_sites_in_production_source():
             for ln, construct, _ in scan_file(path):
                 violations.append(f"{path}:{ln} {construct}")
 
-    # Check cached production ASTs against both baseline and RAG-specific rules.
+    # Check cached production call sites against both baseline and RAG-specific rules.
     extra_violations = []
-    for path, tree in _parsed_production_asts():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name) and node.func.id in BANNED_CALLS:
-                    violations.append(f"{path}:{node.lineno} {node.func.id}")
-                elif isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name):
-                    pair = (node.func.value.id, node.func.attr)
-                    if pair in BANNED_ATTR_CALLS:
-                        violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}")
-                    if pair in RAG_FORBIDDEN_ATTRIBUTE_CALLS:
-                        extra_violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
+    direct_calls, attr_calls = _production_call_sites()
+    for path, lineno, name in direct_calls:
+        if name in BANNED_CALLS:
+            violations.append(f"{path}:{lineno} {name}")
+    for path, lineno, pair in attr_calls:
+        if pair in BANNED_ATTR_CALLS:
+            violations.append(f"{path}:{lineno} {pair[0]}.{pair[1]}")
+        if pair in RAG_FORBIDDEN_ATTRIBUTE_CALLS:
+            extra_violations.append(f"{path}:{lineno} {pair[0]}.{pair[1]}()")
     assert not violations, f"Dynamic execution call sites found: {violations}"
     assert not extra_violations, f"Forbidden attribute calls found: {extra_violations}"
 
@@ -638,14 +655,12 @@ def test_no_forbidden_attribute_calls_in_production_source():
         {("os", "system"), ("pickle", "loads")}
         | RAG_FORBIDDEN_ATTRIBUTE_CALLS
     )
-    violations = []
-    for path, tree in _parsed_production_asts():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                if isinstance(node.func.value, ast.Name):
-                    pair = (node.func.value.id, node.func.attr)
-                    if pair in forbidden:
-                        violations.append(f"{path}:{node.lineno} {pair[0]}.{pair[1]}()")
+    _, attr_calls = _production_call_sites()
+    violations = [
+        f"{path}:{lineno} {pair[0]}.{pair[1]}()"
+        for path, lineno, pair in attr_calls
+        if pair in forbidden
+    ]
     assert not violations, f"Forbidden attribute calls found: {violations}"
 
 

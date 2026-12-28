@@ -25,6 +25,7 @@ import os
 import posixpath
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -1019,18 +1020,17 @@ class RuffStandardsGate:
             return []
 
         findings: List[QualityFinding] = []
+        ruff_cmd = self._resolve_ruff_cmd()
         try:
             proc = subprocess.run(  # noqa: S603
                 [
-                    sys.executable,
-                    "-m",
-                    "ruff",
+                    *ruff_cmd,
                     "check",
                     "--select",
                     self.select,
                     "--output-format",
                     "json",
-                    *py_paths
+                    *py_paths,
                 ],
                 capture_output=True,
                 encoding="utf-8",
@@ -1064,7 +1064,7 @@ class RuffStandardsGate:
 
             if self.check_format:
                 fmt = subprocess.run(  # noqa: S603
-                    [sys.executable, "-m", "ruff", "format", "--check", *py_paths],
+                    [*ruff_cmd, "format", "--check", *py_paths],
                     capture_output=True,
                     encoding="utf-8",
                     errors="replace",
@@ -1093,6 +1093,19 @@ class RuffStandardsGate:
                 )
             )
         return findings
+
+    @staticmethod
+    def _resolve_ruff_cmd() -> List[str]:
+        """Prefer the direct ruff binary beside sys.executable or on PATH."""
+        exe_dir = Path(sys.executable).resolve().parent
+        for name in ("ruff.exe", "ruff"):
+            candidate = exe_dir / name
+            if candidate.is_file():
+                return [str(candidate)]
+        found = shutil.which("ruff")
+        if found:
+            return [found]
+        return [sys.executable, "-m", "ruff"]
 
 
 class QualityProofAttestation(BaseModel):
