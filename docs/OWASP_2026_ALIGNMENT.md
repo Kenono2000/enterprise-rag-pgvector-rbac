@@ -69,7 +69,10 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
    agent authority with JIT synthesis (AgentGuard/CapProof pattern, arXiv 2612.36688/2612.28569).
    Target: staged epic after Batch-3.
 4. **MCP stale-authority gate**: invalidate cached approvals/ratings when a tool's manifest hash
-   changes ("The Name Is Not the Tool", arXiv 2612.25397). Target: Batch-3.
+   changes ("The Name Is Not the Tool", arXiv 2612.25397). **Done in Batch-3** —
+   `app/mcp/stale_authority.py` `StaleAuthorityGate` binds tool authority to manifest hash;
+   manifest drift invalidates cached authority decisions; `authorize_mcp_tool()` combines ACL
+   + stale check.
 5. **Memory consolidation** with auditable contradiction supersession (deletion-with-receipts).
 6. **SKILL.md provenance scanner** (already on quality-gate backlog; externally justified by Data
    Security v2 Part 4).
@@ -81,4 +84,6 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
 8. **Multi-agent taint firewall** (ASI07): MASIF-style opaque references so taint survives
    handoffs (arXiv 2612.37946). Target: post-Batch-3.
 9. **Data-minimization detail levels** (Part 2/LLM02): consent-gated L1/L3/L5-style tiering.
-   Target: Batch-3.
+   **Done in Batch-3** — `app/rag/data_minimization.py` `DataMinimizer` with `ConsentLevel`
+   (NONE/L1/L3/L5), secret redaction + truncation at L3/L5; `minimize_for_consent()` applied
+   at retrieval time before context assembly.

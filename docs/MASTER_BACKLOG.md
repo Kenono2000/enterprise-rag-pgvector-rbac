@@ -33,6 +33,14 @@ decisions are kept so nothing dangles.
 | #7 Guardrail-metrics change-point monitor (+routing-volume note) | `app/change_point_monitor.py` — `ChangePointMonitor` (rolling-window mean-shift detection for composite_score, faithfulness, attribution_vs_endorsement, gate_blocked, endorsement_flags_count) and `RoleVolumeMonitor` (per-role query-volume anomaly detection per SECURITY.md annex); tests in `tests/test_change_point_monitor.py` |
 | MCP gateway auth enforcement — unauthenticated MCP requests rejected with 401 | `app/main.py` — `_MCPAuthMiddleware` on `mcp_http_app` when `REQUIRE_GOOGLE_AUTH=true` |
 
+## ✅ Completed this session (Batch 3)
+
+| Item | Where it landed |
+|---|---|
+| #3 MCP stale-authority gate (§D-4, arXiv 2612.25397) | `app/mcp/stale_authority.py` — `StaleAuthorityGate` binds tool authority to manifest hash; manifest drift invalidates cached authority decisions ("The Name Is Not the Tool"); `authorize_mcp_tool()` combines ACL + stale check; tests in `tests/test_mcp_stale_authority.py` |
+| #4 Consent-gated data-minimization tiers (§D-9) | `app/rag/data_minimization.py` — `DataMinimizer` with L1/L3/L5 tiers, `ConsentLevel.from_str()`, secret redaction + truncation at L3/L5; tests in `tests/test_data_minimization.py` |
+| #6 Semantic response cache w/ poisoning defenses | `app/rag/semantic_cache.py` — `SemanticResponseCache` keyed by query+roles+tenant, re-validates against grounding gate before serve, expires by sensitivity class, LRU eviction; tests in `tests/test_semantic_cache.py` |
+
 ---
 
 
@@ -55,10 +63,10 @@ decisions are kept so nothing dangles.
 |---|---|---|---|---|---|
 | 1 | ~~Mutation lab for RAG & SDLC pipelines~~ | research | rag+qg | M | 13 | **done** — Batch 2 #1 |
 | 2 | ~~Shielded RAG: attribution-vs-endorsement dimension (§D-7)~~ | research | rag | S–M | 12 | **done** — Batch 2 #2 |
-| 3 | MCP stale-authority gate (§D-4, arXiv 2612.25397) | research | rag+qg | M | 12 |
-| 4 | Consent-gated data-minimization tiers (§D-9) | innovation | rag | M | 12 |
+| 3 | ~~MCP stale-authority gate (§D-4, arXiv 2612.25397)~~ | research | rag+qg | M | 12 | **done** — Batch 3 #3 |
+| 4 | ~~Consent-gated data-minimization tiers (§D-9)~~ | innovation | rag | M | 12 | **done** — Batch 3 #4 |
 | 5 | Provenance-grounded action authorization — staged epic (§D-3) | research | qg+rag | L | 12 |
-| 6 | Semantic response cache w/ poisoning defenses | innovation | rag | M | 11 |
+| 6 | ~~Semantic response cache w/ poisoning defenses~~ | innovation | rag | M | 11 | **done** — Batch 3 #6 |
 | 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
 | 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
 | 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
