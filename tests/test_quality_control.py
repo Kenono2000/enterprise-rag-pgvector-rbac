@@ -118,3 +118,62 @@ def test_quality_proof_attestation_model():
     assert proof.passed is True
     assert "PEP8-Ruff" in proof.standards
 
+
+def test_run_ruff_gate_wiring_regression(tmp_path, monkeypatch):
+    """Regression: the SDLC audit must call the real ``RuffStandardsGate.inspect_paths``.
+
+    Historically ``audit_patches`` called a non-existent
+    ``RuffStandardsGate().evaluate(...)`` whose ``AttributeError`` was swallowed
+    by a broad ``except``, so ruff never ran in the graph. The corrected
+    wiring lives in ``agent.workflow._run_ruff_gate``: it passes on-disk paths
+    to ``inspect_paths`` and surfaces only BLOCKING findings as violations;
+    WARNING/INFO findings (including RUFF-MISSING when ruff is not installed)
+    are skipped so they never trip the repair loop.
+    """
+    from types import SimpleNamespace
+
+    from agent import quality_control as qc
+    from agent.workflow import _run_ruff_gate
+
+    seen_paths: list = []
+
+    def fake_inspect_paths(self, paths):
+        seen_paths.extend(paths)
+        return [
+            SimpleNamespace(
+                severity=Severity.BLOCKING,
+                line=3,
+                file_path="bad.py",
+                rule_id="RUFF-F821",
+                message="undefined name 'x'",
+            ),
+            SimpleNamespace(
+                severity=Severity.WARNING,
+                line=1,
+                file_path="bad.py",
+                rule_id="RUFF-E501",
+                message="line too long",
+            ),
+            SimpleNamespace(
+                severity=Severity.INFO,
+                line=0,
+                file_path="bad.py",
+                rule_id="RUFF-MISSING",
+                message="ruff not installed",
+            ),
+        ]
+
+    monkeypatch.setattr(qc.RuffStandardsGate, "inspect_paths", fake_inspect_paths)
+
+    (tmp_path / "bad.py").write_text("x = 1\n", encoding="utf-8")
+    violations = _run_ruff_gate(tmp_path, [SimpleNamespace(file_path="bad.py")])
+    assert seen_paths, "inspect_paths must actually be invoked"
+    assert len(violations) == 1, "only the BLOCKING finding may surface as a violation"
+    assert violations[0].startswith("[blocking]")
+    assert "RUFF-F821" in violations[0]
+
+    # Missing files and empty patch lists short-circuit without running ruff.
+    assert _run_ruff_gate(tmp_path, [SimpleNamespace(file_path="missing.py")]) == []
+    assert _run_ruff_gate(tmp_path, []) == []
+    assert seen_paths == [str((tmp_path / "bad.py").resolve())]
+

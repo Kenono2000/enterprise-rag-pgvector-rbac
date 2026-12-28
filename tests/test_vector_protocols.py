@@ -92,19 +92,14 @@ async def test_pgvector_adapter_delegation():
         mock_search.assert_awaited_once()
 
 
-def test_badger_lsm_checkpointer_aliases():
-    """Verify BadgerSaver and BadgerLSMCheckpointSaver alias LangGraph crash-resilient
-    checkpointers."""
-    from agent import BadgerLSMCheckpointSaver as BLSMSaver
-    from agent import BadgerSaver as BSaver
-    from agent.workflow import (
-        BadgerLSMCheckpointSaver,
-        BadgerSaver,
-        PostgresCheckpointSaver,
-    )
+def test_postgres_checkpointer_alias():
+    """PostgresSaver is the canonical alias for the crash-resilient
+    PostgresCheckpointSaver (the decorative BadgerSaver/BadgerLSMCheckpointSaver
+    aliases were removed — no BadgerLSM backend exists)."""
+    from agent import PostgresSaver
+    from agent.workflow import PostgresCheckpointSaver
+    from agent.workflow import PostgresSaver as WfPostgresSaver
 
-    assert BadgerSaver is PostgresCheckpointSaver
-    assert BadgerLSMCheckpointSaver is PostgresCheckpointSaver
-    assert BSaver is PostgresCheckpointSaver
-    assert BLSMSaver is PostgresCheckpointSaver
+    assert PostgresSaver is PostgresCheckpointSaver
+    assert WfPostgresSaver is PostgresCheckpointSaver
 

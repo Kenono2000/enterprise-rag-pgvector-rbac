@@ -46,6 +46,25 @@ from app.observability import tracer
 logger = logging.getLogger("agent.workflow")
 
 
+class _NoRedirectHandler(request.HTTPRedirectHandler):
+    """Fail-closed redirect policy for credentialed API calls.
+
+    A 3xx response must never replay our Authorization header (or any
+    credential-bearing request) to a redirected hop - literal-IP/redirect SSRF
+    class (CVE-2026-159632). Returning None from ``redirect_request`` makes
+    urllib raise ``HTTPError`` on any 3xx; callers already treat that as a
+    graceful PR-creation failure instead of following the redirect.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+def _no_redirect_opener():
+    """Build a urllib opener that refuses to follow redirects."""
+    return request.build_opener(_NoRedirectHandler)
+
+
 def _log_sdlc_step(step: str, detail: str = "", attempt: Optional[int] = None) -> None:
     """Emit a structured, scannable SDLC progress line via the logger.
 
@@ -1653,8 +1672,45 @@ class PostgresCheckpointSaver(MemorySaver):
 
 
 PostgresSaver = PostgresCheckpointSaver
-BadgerSaver = PostgresCheckpointSaver
-BadgerLSMCheckpointSaver = PostgresCheckpointSaver
+
+
+def _run_ruff_gate(root: Path, patches: List[PatchProposal]) -> List[str]:
+    """Run the Ruff standards gate over patched files resolved under ``root``.
+
+    Returns violation strings for BLOCKING ruff findings only (F/S/E9-class
+    code-quality and security issues). WARNING/INFO findings — including
+    RUFF-MISSING when ruff is not installed — are logged and skipped so
+    cosmetic issues and missing-ruff environments never trip the repair loop.
+
+    Historical note: the SDLC audit previously called a non-existent
+    ``RuffStandardsGate.evaluate`` method; the resulting AttributeError was
+    swallowed by a broad ``except``, so ruff silently never ran in the graph.
+    This helper is the corrected wiring against the real ``inspect_paths``
+    API (regression-tested in tests/test_quality_control.py).
+    """
+    file_paths = [
+        str((root / patch.file_path).resolve())
+        for patch in patches
+        if (root / patch.file_path).exists()
+    ]
+    if not file_paths:
+        return []
+    from agent.quality_control import RuffStandardsGate
+
+    violations: List[str] = []
+    try:
+        findings = RuffStandardsGate().inspect_paths(file_paths)
+    except Exception as exc:
+        logger.debug("RuffStandardsGate unavailable in audit_patches: %s", exc)
+        return violations
+    for rf in findings:
+        severity_value = getattr(rf.severity, "value", str(rf.severity))
+        if severity_value != "blocking":
+            logger.debug("ruff finding skipped (severity=%s): %s", severity_value, rf.rule_id)
+            continue
+        loc = f":{rf.line}" if getattr(rf, "line", None) else ""
+        violations.append(f"[blocking] [{rf.file_path}{loc}] {rf.rule_id}: {rf.message}")
+    return violations
 
 
 # ---------------------------------------------------------------------------
@@ -2037,12 +2093,9 @@ class LangGraphSDLCWorkflow:
                 _add_violation(gap)
 
         with tracer.trace_span("sdlc.audit_patches", {"attempt": state.get("attempt", 0)}):
-            patch_files: Dict[str, str] = {}
             for patch in state["patches"]:
                 is_fragment = patch.search is not None
                 effective_content = patch.replace if is_fragment else patch.content
-                if not is_fragment:
-                    patch_files[patch.file_path] = patch.content
                 gate_text = (
                     textwrap.dedent(effective_content or "")
                     if is_fragment
@@ -2058,17 +2111,11 @@ class LangGraphSDLCWorkflow:
                     if is_fragment and v.startswith("Syntax error in"):
                         continue
                     _add_violation(f"[{patch.file_path}] {v}")
-            try:
-                from agent.quality_control import RuffStandardsGate
-
-                ruff_findings = RuffStandardsGate().evaluate(patch_files)
-                for rf in ruff_findings:
-                    loc = f":{rf.line}" if getattr(rf, "line", None) else ""
-                    _add_violation(
-                        f"[{rf.severity.value}] [{rf.file_path}{loc}] {rf.rule_id}: {rf.message}"
-                    )
-            except Exception as exc:
-                logger.debug("RuffStandardsGate skipped in audit_patches: %s", exc)
+            # Ruff standards gate over the applied files on disk (corrected
+            # wiring: previously called a non-existent .evaluate() whose
+            # AttributeError was swallowed, so ruff never actually ran).
+            for violation in _run_ruff_gate(self.root, state["patches"]):
+                _add_violation(violation)
             verdict = await self.judge.evaluate_diff(
                 state["patches"],
                 requirements=state["event"].title if state.get("event") else "",
@@ -3261,7 +3308,9 @@ class LangGraphSDLCWorkflow:
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         )
         try:
-            with request.urlopen(req, timeout=15) as resp:  # noqa: S310
+            # Fail-closed redirects: never replay the GitHub bearer token to a
+            # redirected hop (CVE-2026-159632 class).
+            with _no_redirect_opener().open(req, timeout=15) as resp:  # noqa: S310
                 pr_url = json.loads(resp.read().decode())["html_url"]
                 logger.info("Created GitHub PR %s for branch '%s'.", pr_url, branch)
                 return pr_url

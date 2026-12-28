@@ -6,8 +6,6 @@ Forwards to the consolidated agent package.
 from agent import (
     ApprovalCard,
     AutonomyMaturityEvaluator,
-    BadgerLSMCheckpointSaver,
-    BadgerSaver,
     CrewAgentSpec,
     CrewTaskOutput,
     CrossModelJudgeSubagent,
@@ -60,8 +58,6 @@ __all__ = [
     "HermesSkillSynthesizer",
     "PostgresCheckpointSaver",
     "PostgresSaver",
-    "BadgerSaver",
-    "BadgerLSMCheckpointSaver",
     "compact_agent_context",
     "FactoryReadinessReport",
     "AutonomyMaturityEvaluator",

@@ -13,8 +13,6 @@ from agent.parser import SDLCEvent, parse_github_webhook, verify_github_signatur
 from agent.workflow import (
     ApprovalCard,
     AutonomyMaturityEvaluator,
-    BadgerLSMCheckpointSaver,
-    BadgerSaver,
     CrewAgentSpec,
     CrewTaskOutput,
     CrossModelJudgeSubagent,
@@ -59,8 +57,6 @@ __all__ = [
     "HermesSkillSynthesizer",
     "PostgresCheckpointSaver",
     "PostgresSaver",
-    "BadgerSaver",
-    "BadgerLSMCheckpointSaver",
     "compact_agent_context",
     "FactoryReadinessReport",
     "AutonomyMaturityEvaluator",
