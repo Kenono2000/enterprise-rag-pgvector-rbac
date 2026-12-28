@@ -137,21 +137,21 @@ LIMIT $8;                                           -- final fused top-k
 - **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
 - **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
 - **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
-- **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers.
+- **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event).
 - **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls.
 ## 5. Subsystems
 - **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K).
 - **RAG Triad evaluator:** Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`.
 - **FastMCP gateway:** Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers.
 - **Observability:** OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, `X-Request-ID` response header propagation via `trace_http_requests` middleware, `Cache-Control: no-store` on `/health`, `/healthz`, and `/readyz` probes, plus audit tables.
-- **Single incident intake:** `POST /api/v1/incidents` accepts bugs, features, and incidents; automatically triggers the LangGraph SDLC patch pipeline (propose → audit → test → PR → HITL on high-risk files).
+- **Single incident intake:** `POST /api/v1/incidents` accepts bugs, features, and incidents — **asynchronously** (202 + `incident_id`, durable outbox record, background LangGraph SDLC patch pipeline: propose → audit → test → PR → HITL on high-risk files) with outcome polling via `GET /api/v1/sdlc/status/{incident_id}`; the request thread is never blocked on the workflow.
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
 - **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 - **Dependency supply-chain hygiene:** quality-gate pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input).
 ## 6. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## 7. Testing
-- `python -m pytest -q` → **441 passed, 1 deselected** (`@pytest.mark.integration` deselected by default via `pytest.ini`; run `pytest -m integration` for the Docker pgvector container check; offline test config in `tests/conftest.py` sets `SKIP_STARTUP_SCAN=true`; retry backoff sleep and streaming LLM test are mocked offline; de-vendoring is complete - the entire suite runs against the pinned installed `quality-gate` v0.2.0, with pin consistency, shadow resolution, and a re-vendoring detector guarded by `tests/test_dependency_hygiene_2026.py`).
+- `python -m pytest -q` → **591 passed, 1 deselected** (`@pytest.mark.integration` deselected by default via `pytest.ini`; run `pytest -m integration` for the Docker pgvector container check; offline test config in `tests/conftest.py` sets `SKIP_STARTUP_SCAN=true`; retry backoff sleep and streaming LLM test are mocked offline; de-vendoring is complete - the entire suite runs against the pinned installed `quality-gate` v0.2.1+, with pin consistency, shadow resolution, and a re-vendoring detector guarded by `tests/test_dependency_hygiene_2026.py`).
 - `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution via `quality_gate/ai_governance/validators.py` `os.walk` pruning of `SKIP_DIRS`).
 ## 8. Interview Q and A
 | Question | Answer |
@@ -163,7 +163,7 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | Why HITL in SDLC? | Code patches run on an isolated branch/PR bounded by tests; high-risk files require human approval before merge. |
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 ## 9. Key Numbers
-~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **441 tests pass** · 30-case replay **1.000** · AMM maturity **86/100 (Level 4)**.
+~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **591 tests pass** · 30-case replay **1.000** · AMM maturity **100/100 (Level 5)**.
 ## 10. Quick Start
 Configure `.env` (e.g., `DATABASE_URL`, OAuth/JWKS, and embedding API keys) before starting the API/UI:
 ```bash

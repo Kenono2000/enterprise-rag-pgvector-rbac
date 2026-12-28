@@ -1,16 +1,22 @@
-"""Quality-gate drift gate for the transitional vendored copy.
+"""Quality-gate single-source sentinel (post-de-vendoring drift guard).
 
-Compares the RAG repo's vendored ``quality_gate/`` tree against the upstream
-package (sibling checkout by default, or an explicit ``--upstream`` path) and
-reports:
+The companion RAG repo consumes ``quality-gate`` exclusively as a pip-installed
+git dependency pinned to an immutable 40-hex SHA across four surfaces
+(requirements x2, ``.pre-commit-config.yaml`` rev, CI reusable-workflow ref).
+The historical vendored ``quality_gate/`` tree was removed in Phase 3
+(Dec 2026); ``tests/test_dependency_hygiene_2026.py`` blocks re-vendoring and
+asserts the four-surface pin equality.
 
-* modules present upstream but MISSING locally (fail-open shadowing hazards,
-  e.g. ``governance.py`` silently disabling Streamlit output governance),
-* common modules whose SHA-256 content differs,
-* top-level symbol additions/removals per differing module (port candidates).
+This script remains as the single-source sentinel: if a repo-local
+``quality_gate/`` tree ever reappears, it is hashed against an upstream
+checkout and reported (modules missing locally = fail-open shadowing hazards,
+divergent modules, vendored-only fork candidates, top-level symbol deltas),
+so the drift can be reconciled upstream or the tree deleted. When no vendored
+tree exists it reports ``SINGLE-SOURCE OK`` and exits 0.
 
 Exit codes follow the quality-gate family convention:
-``0`` informational pass · ``1`` blocking findings (with ``--strict``) ·
+``0`` informational pass (no vendored tree) or clean report ·
+``1`` blocking findings (with ``--strict``) ·
 ``2`` configuration error (bad paths).
 
 Usage:

@@ -2,6 +2,18 @@
 -- deploy_multi_tenant_rls.sql
 -- Multi-tenant Row Level Security (RLS) policies and tenant column addition
 -- ============================================================================
+-- ⚠️ SUPERSEDED — DO NOT RUN against a database bootstrapped from schema.sql.
+--
+-- migration/schema.sql is the authoritative schema: it already adds tenant_id,
+-- FORCE ROW LEVEL SECURITY, and per-verb policies resolving the tenant via
+-- current_setting('app.current_tenant_id', true) inline. This legacy variant
+-- references app.current_tenant_id() and has_role() — functions that exist
+-- nowhere in the schema — so its CREATE POLICY statements would error as-is
+-- (and its policy names collide with schema.sql's). Retained for historical
+-- reference only; use schema.sql. If you must migrate a legacy database that
+-- predates schema.sql, replace the policy definitions below with the
+-- schema.sql equivalents before running.
+-- ============================================================================
 
 -- Add tenant_id column to documents table if not already present
 -- This column enables per-tenant data isolation at the SQL level
