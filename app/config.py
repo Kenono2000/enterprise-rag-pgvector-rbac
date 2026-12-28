@@ -106,12 +106,27 @@ class Settings(BaseSettings):
     )
 
     # Autonomous SDLC Webhook
+    # NOTE: no active route consumes this today — GitHub webhook intake was
+    # replaced by POST /api/v1/incidents. It remains the declared secret for
+    # agent.parser.verify_github_signature (fail-closed since the Dec 2026
+    # hardening) should a webhook route be (re)introduced, and for the
+    # validate/validate_webhook.py dev-signing tool.
     GITHUB_WEBHOOK_SECRET: Optional[str] = Field(
         default=None,
         description="Secret key to verify incoming GitHub webhook HMAC-SHA256 signatures",
     )
 
     # Runtime & Observability
+    RAG_STREAM_BUFFER_GATE: bool = Field(
+        default=False,
+        description=(
+            "Fail-closed SSE streaming: when true, /api/v1/query/stream withholds raw "
+            "tokens until grounding/citation/governance gates run; blocked answers "
+            "surface only as a guardrail event. Read from env at request time by "
+            "app/api/rag.py."
+        ),
+    )
+
     ENVIRONMENT: str = Field(
         default="development",
         description="Environment name: development, staging, or production",

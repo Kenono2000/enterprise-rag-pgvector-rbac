@@ -89,7 +89,9 @@ async def test_database_manager_parameterized_query_execution():
 def test_api_rejects_malformed_x_user_roles(monkeypatch):
     """Verify API returns 400 Bad Request for non-array X-User-Roles."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
-    with patch("app.main.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536), \
+    with patch(
+        "app.api.rag.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536
+    ), \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock, return_value=[]), \
          patch(
              "app.main.DatabaseManager.check_token_limit",
@@ -110,7 +112,7 @@ def test_api_filters_sql_injection_in_headers(monkeypatch):
     """Verify malicious SQL injection in header roles gets sanitized and returns no unauthorized
     docs."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.secure_search", new_callable=AsyncMock) as mock_search, \
          patch(
              "app.main.DatabaseManager.check_token_limit",

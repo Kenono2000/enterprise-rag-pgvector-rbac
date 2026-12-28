@@ -142,7 +142,7 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
     monkeypatch.setenv("RETRIEVAL_BACKEND", "gcp")
     monkeypatch.setenv("GCP_CHAT_MODEL", "gemini-test")
 
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.db.gcp_search.gcp_hybrid_search", new_callable=AsyncMock) as mock_gcp_search, \
          patch(
              "app.main.DatabaseManager.check_token_limit",
@@ -150,7 +150,7 @@ def test_main_query_routes_to_gcp_when_configured(monkeypatch):
              return_value=(True, 0, 50000, True, None)
          ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_gcp_search.return_value = [
@@ -189,7 +189,7 @@ def test_main_query_routes_to_databricks_when_configured(monkeypatch):
     monkeypatch.setenv("RETRIEVAL_BACKEND", "databricks")
     monkeypatch.setenv("DATABRICKS_CHAT_ENDPOINT", "dbx-test")
 
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch(
              "app.db.databricks_search.databricks_hybrid_search",
              new_callable=AsyncMock
@@ -200,7 +200,7 @@ def test_main_query_routes_to_databricks_when_configured(monkeypatch):
              return_value=(True, 0, 50000, True, None)
          ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_dbx_search.return_value = [
@@ -308,4 +308,44 @@ async def test_mcp_gateway_routes_to_databricks(monkeypatch):
         assert "Unity catalog policies are enforced." in result
         assert "Databricks Governance" in result
         assert mock_dbx_search.called
+
+
+# ==============================================================================
+# Outbound redirect hardening (CVE-2026-159632 class) regression pins
+# ==============================================================================
+
+def test_outbound_http_clients_refuse_redirects():
+    """Every credentialed outbound HTTP client must refuse redirects so a 3xx
+    hop can never replay bearer credentials to an attacker-controlled host.
+
+    Pins: (1) httpx search clients constructed with follow_redirects=False;
+    (2) the urllib PR-creation call sites use a no-redirect opener instead of
+    plain urlopen (which follows 3xx by default); (3) the shared handler's
+    behavior actually rejects redirects.
+    """
+    import inspect
+    import urllib.request
+
+    from agent import workflow as wf
+    from app.db import databricks_search, gcp_search
+    from app.mcp import gateway as gw
+
+    for mod in (gcp_search, databricks_search):
+        src = inspect.getsource(mod)
+        assert "follow_redirects=False" in src, f"{mod.__name__} must disable redirects"
+        # No plain client construction may remain.
+        assert "httpx.AsyncClient(timeout=10.0)" not in src
+
+    # Both urllib call sites route through a no-redirect opener.
+    wf_src = inspect.getsource(wf)
+    assert "_no_redirect_opener().open(req" in wf_src
+    assert "request.urlopen(" not in wf_src
+    gw_src = inspect.getsource(gw._commit_and_create_pr)
+    assert "build_opener(_NoRedirect).open(req" in gw_src
+    assert "urlopen(req" not in gw_src
+
+    # Behavioral contract: any 3xx redirect request is refused.
+    handler = wf._NoRedirectHandler()
+    req = urllib.request.Request("https://api.github.com/repos/x/y/pulls")
+    assert handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example/") is None
 

@@ -53,7 +53,7 @@ def test_query_stream_sse_successful_flow(monkeypatch):
         }
     ]
 
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
          patch.object(
              DatabaseManager,
@@ -62,7 +62,7 @@ def test_query_stream_sse_successful_flow(monkeypatch):
              return_value=(True, 0, 50000, True, None)
          ), \
          patch.object(DatabaseManager, "record_token_consumption", new_callable=AsyncMock), \
-         patch("app.main.chat_completion_stream") as mock_stream:
+         patch("app.api.rag.chat_completion_stream") as mock_stream:
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = mock_rows
@@ -99,7 +99,7 @@ def test_query_stream_empty_roles_returns_refusal(monkeypatch):
     """Verify streaming query returns refusal SSE event when no authorized documents found."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
 
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch.object(DatabaseManager, "hybrid_search", new_callable=AsyncMock) as mock_search, \
          patch.object(
              DatabaseManager,
@@ -123,6 +123,122 @@ def test_query_stream_empty_roles_returns_refusal(monkeypatch):
         refusal_event = next((e for e in events if e["event"] == "refusal"), None)
         assert refusal_event is not None
         assert "No authorized documentation found" in refusal_event["answer"]
+
+
+def test_query_stream_buffer_gate_mode_withholds_tokens_until_gated(monkeypatch):
+    """RAG_STREAM_BUFFER_GATE=true is fail-closed streaming: raw tokens never reach
+    the client before grounding gates run. A blocked answer yields zero token events
+    plus a guardrail event carrying the safe refusal."""
+    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STREAM_BUFFER_GATE", "true")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "true")
+
+    rows = [
+        {
+            "chunk_id_pk": "chunk-hr-1",
+            "document_id": "HR-1",
+            "title": "HR Policy",
+            "chunk_index": 0,
+            "content": "Remote work is 2 days/week.",
+            "allowed_roles": ["engineer"],
+            "similarity": 0.9,
+        }
+    ]
+
+    async def _hallucinate(_prompt):
+        yield "Every employee receives a $25,000 yacht bonus."
+
+    with patch(
+        "app.api.rag.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536
+    ), patch.object(
+        DatabaseManager, "hybrid_search", new_callable=AsyncMock, return_value=rows
+    ), patch.object(
+        DatabaseManager,
+        "check_token_limit",
+        new_callable=AsyncMock,
+        return_value=(True, 0, 50000, True, None),
+    ), patch.object(
+        DatabaseManager, "record_token_consumption", new_callable=AsyncMock
+    ), patch(
+        "app.api.rag.chat_completion_stream", side_effect=_hallucinate
+    ):
+        response = client.post(
+            "/api/v1/query/stream",
+            json={"question": "What bonuses do I get?"},
+            headers={"X-User-Roles": '["engineer"]'},
+        )
+    assert response.status_code == 200
+    lines = [line.strip() for line in response.text.split("\n") if line.startswith("data: ")]
+    events = [json.loads(line.replace("data: ", "")) for line in lines]
+    types = [e["event"] for e in events]
+
+    # Nothing ungated reached the wire...
+    assert "token" not in types, f"buffered stream leaked raw tokens: {types}"
+    assert "$25,000" not in response.text
+    # ...the blocked answer surfaces as a guardrail event with the safe refusal.
+    assert "guardrail" in types
+    guard = next(e for e in events if e["event"] == "guardrail")
+    assert guard["blocked"] is True
+    assert "yacht" not in guard["safe_answer"].lower()
+    assert "done" in types
+
+
+def test_query_stream_buffer_gate_mode_emits_single_gated_answer(monkeypatch):
+    """When every gate passes, buffered mode emits exactly one token event carrying
+    the final governed answer (and no guardrail event)."""
+    monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
+    monkeypatch.setenv("RAG_STREAM_BUFFER_GATE", "true")
+    monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "true")
+
+    rows = [
+        {
+            "chunk_id_pk": "chunk-eng-1",
+            "document_id": "ENG-2026-105",
+            "title": "Public Engineering Guidelines",
+            "chunk_index": 0,
+            "content": "Engineers must adhere to zero-trust principles.",
+            "allowed_roles": ["engineer"],
+            "similarity": 0.92,
+        }
+    ]
+
+    grounded = (
+        "Engineers must adhere to zero-trust principles. "
+        "[Doc: Public Engineering Guidelines, Chunk 0]"
+    )
+
+    async def _grounded(_prompt):
+        yield grounded
+
+    with patch(
+        "app.api.rag.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536
+    ), patch.object(
+        DatabaseManager, "hybrid_search", new_callable=AsyncMock, return_value=rows
+    ), patch.object(
+        DatabaseManager,
+        "check_token_limit",
+        new_callable=AsyncMock,
+        return_value=(True, 0, 50000, True, None),
+    ), patch.object(
+        DatabaseManager, "record_token_consumption", new_callable=AsyncMock
+    ), patch(
+        "app.api.rag.chat_completion_stream", side_effect=_grounded
+    ):
+        response = client.post(
+            "/api/v1/query/stream",
+            json={"question": "What are the engineering guidelines?"},
+            headers={"X-User-Roles": '["engineer"]'},
+        )
+    assert response.status_code == 200
+    lines = [line.strip() for line in response.text.split("\n") if line.startswith("data: ")]
+    events = [json.loads(line.replace("data: ", "")) for line in lines]
+    types = [e["event"] for e in events]
+
+    assert types.count("token") == 1, f"buffered pass-through must emit one token: {types}"
+    assert "guardrail" not in types
+    token_text = next(e for e in events if e["event"] == "token")["token"]
+    assert "zero-trust principles" in token_text
+    assert "done" in types
 
 
 # ---------------------------------------------------------------------------

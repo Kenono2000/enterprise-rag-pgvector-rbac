@@ -208,7 +208,11 @@ def test_stream_rag_emits_guardrail_event_when_grounding_gate_blocks(monkeypatch
             yield "Every employee receives a $25,000 yacht bonus."
 
         with (
-            patch("app.main.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536),
+            patch(
+                "app.api.rag.generate_embedding",
+                new_callable=AsyncMock,
+                return_value=[0.1] * 1536,
+            ),
             patch.object(
                 DatabaseManager,
                 "hybrid_search",
@@ -223,7 +227,7 @@ def test_stream_rag_emits_guardrail_event_when_grounding_gate_blocks(monkeypatch
                     }
                 ],
             ),
-            patch("app.main.chat_completion_stream", side_effect=_fake_stream),
+            patch("app.api.rag.chat_completion_stream", side_effect=_fake_stream),
             patch.object(
                 DatabaseManager,
                 "check_token_limit",

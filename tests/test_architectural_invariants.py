@@ -464,10 +464,10 @@ def test_rag_query_request_rejects_extra_fields():
 
 def test_rag_query_request_accepts_known_schema_only():
     """A minimal valid question passes validation (model still functions)."""
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
         "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
     ) as mock_search, patch(
-        "app.main.chat_completion", new_callable=AsyncMock
+        "app.api.rag.chat_completion", new_callable=AsyncMock
     ) as mock_chat, patch(
         "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
     ) as mock_limit, patch(

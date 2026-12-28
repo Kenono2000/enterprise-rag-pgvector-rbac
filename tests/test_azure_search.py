@@ -75,7 +75,7 @@ def test_main_query_routes_to_azure_when_configured(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RETRIEVAL_BACKEND", "azure")
 
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch(
              "app.db.azure_search.azure_hybrid_search",
              new_callable=AsyncMock
@@ -86,7 +86,7 @@ def test_main_query_routes_to_azure_when_configured(monkeypatch):
              return_value=(True, 0, 50000, True, None)
          ), \
          patch("app.main.DatabaseManager.record_token_consumption", new_callable=AsyncMock), \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_azure_search.return_value = [

@@ -606,8 +606,13 @@ def test_autonomy_maturity_evaluator(tmp_path):
 
 @pytest.mark.asyncio
 async def test_autonomous_incident_intake_triggers_sdlc(monkeypatch):
-    """Verify incident intake triggers autonomous SDLC workflow without HITL approval."""
+    """Verify incident intake triggers autonomous SDLC workflow without HITL approval.
+
+    Intake is asynchronous since the P2 hardening (202 + background task): the
+    final outcome is polled from GET /api/v1/sdlc/status/{incident_id}.
+    """
     import asyncio
+    import time
     from unittest.mock import AsyncMock, patch
 
     from fastapi.testclient import TestClient
@@ -615,7 +620,6 @@ async def test_autonomous_incident_intake_triggers_sdlc(monkeypatch):
     from app.main import app
 
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
-    client = TestClient(app, headers={"X-User-Roles": '["engineer"]'})
 
     payload = {
         "type": "bug",
@@ -624,6 +628,17 @@ async def test_autonomous_incident_intake_triggers_sdlc(monkeypatch):
         "severity": "P1",
     }
 
+    def _poll_final(client, incident_id):
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            polled = client.get(f"/api/v1/sdlc/status/{incident_id}")
+            if polled.status_code == 200:
+                data = polled.json()
+                if data.get("status") != "processing":
+                    return data
+            time.sleep(0.02)
+        raise AssertionError(f"incident {incident_id} did not finalize within 10s")
+
     mock_workflow_run = AsyncMock(return_value={
         "status": "completed",
         "issue_id": "INC-ABCD1234",
@@ -631,25 +646,28 @@ async def test_autonomous_incident_intake_triggers_sdlc(monkeypatch):
         "approval_card": None,
     })
 
-    with patch("agent.workflow.LangGraphSDLCWorkflow.run", mock_workflow_run):
-        resp = client.post("/api/v1/incidents", json=payload)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "accepted"
-        assert data["type"] == "bug"
-        assert data["sdlc"]["status"] == "completed"
-        assert data["sdlc"]["issue_id"] == "INC-ABCD1234"
+    # Context-managed client keeps the portal loop alive for the background task.
+    with TestClient(app, headers={"X-User-Roles": '["engineer"]'}) as client:
+        with patch("agent.workflow.LangGraphSDLCWorkflow.run", mock_workflow_run):
+            resp = client.post("/api/v1/incidents", json=payload)
+            assert resp.status_code == 202
+            data = resp.json()
+            assert data["status"] == "accepted"
+            assert data["type"] == "bug"
+            final = _poll_final(client, data["incident_id"])
+            assert final["sdlc"]["status"] == "completed"
+            assert final["sdlc"]["issue_id"] == "INC-ABCD1234"
 
-    # Test timeout classification
-    with patch(
-        "agent.workflow.LangGraphSDLCWorkflow.run",
-        AsyncMock(side_effect=asyncio.TimeoutError()),
-    ):
-        resp = client.post("/api/v1/incidents", json=payload)
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["status"] == "timeout"
-        assert "timed out" in data["message"]
+        # Test timeout classification
+        with patch(
+            "agent.workflow.LangGraphSDLCWorkflow.run",
+            AsyncMock(side_effect=asyncio.TimeoutError()),
+        ):
+            resp = client.post("/api/v1/incidents", json=payload)
+            assert resp.status_code == 202
+            final = _poll_final(client, resp.json()["incident_id"])
+            assert final["status"] == "timeout"
+            assert "timed out" in final["message"]
 
 
 def test_low_precision_vs_high_precision_framework_routing():

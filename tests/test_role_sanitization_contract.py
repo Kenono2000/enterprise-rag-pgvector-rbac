@@ -293,12 +293,12 @@ class TestRestLegacyHeaderPathsShareContract:
         )
 
     def test_main_query_drops_malicious_header_roles(self, client):
-        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
+        with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
             "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
         ) as mock_search, patch(
             "app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock
         ) as mock_hybrid, patch(
-            "app.main.chat_completion", new_callable=AsyncMock
+            "app.api.rag.chat_completion", new_callable=AsyncMock
         ) as mock_chat, patch(
             "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
         ) as mock_limit, patch(
@@ -317,12 +317,12 @@ class TestRestLegacyHeaderPathsShareContract:
             assert body["authorized_roles_evaluated"] == ["engineer"]
 
     def test_api_rag_query_drops_malicious_header_roles(self, client):
-        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
+        with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
             "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
         ) as mock_search, patch(
             "app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock
         ) as mock_hybrid, patch(
-            "app.main.chat_completion", new_callable=AsyncMock
+            "app.api.rag.chat_completion", new_callable=AsyncMock
         ) as mock_chat, patch(
             "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
         ) as mock_limit, patch(
@@ -341,12 +341,12 @@ class TestRestLegacyHeaderPathsShareContract:
 
     def test_main_query_empty_after_sanitization_returns_no_hits(self, client):
         """All-malicious header roles sanitize to [] -> no authorized docs."""
-        with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
+        with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, patch(
             "app.main.DatabaseManager.secure_search", new_callable=AsyncMock
         ) as mock_search, patch(
             "app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock
         ) as mock_hybrid, patch(
-            "app.main.chat_completion", new_callable=AsyncMock
+            "app.api.rag.chat_completion", new_callable=AsyncMock
         ) as mock_chat, patch(
             "app.main.DatabaseManager.check_token_limit", new_callable=AsyncMock
         ) as mock_limit, patch(

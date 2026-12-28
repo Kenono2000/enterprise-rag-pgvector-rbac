@@ -11,7 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.db.manager import DatabaseManager
-from app.main import api_rate_limiter, api_token_breaker, app
+from app.main import app
+from app.rag.runtime import api_rate_limiter, api_token_breaker
 
 client = TestClient(app)
 
@@ -83,9 +84,9 @@ def test_query_with_legacy_header_when_require_google_false(monkeypatch):
         get_current_user,
         lambda: UserIdentity(sub="test-user", roles=["engineer"]),
     )
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = [
@@ -116,9 +117,9 @@ def test_query_with_verified_google_token(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "true")
     with patch("app.auth.dependencies.verify_google_token") as mock_verify, \
          patch("app.auth.dependencies.extract_roles") as mock_extract, \
-         patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+         patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_verify.return_value = {"sub": "google-user-123", "email": "alice@acme.com"}
         mock_extract.return_value = ["finance_executive"]
@@ -150,9 +151,9 @@ def test_query_with_thinking_budget_zero(monkeypatch):
     """thinking_budget=0 uses default context budget (fast mode)."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = [
@@ -180,9 +181,9 @@ def test_query_with_thinking_budget_high(monkeypatch):
     """thinking_budget > 0 scales context token budget for deeper reasoning."""
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm:
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm:
 
         mock_emb.return_value = [0.1] * 1536
         mock_search.return_value = [
@@ -235,9 +236,9 @@ def test_query_redacts_secrets_and_records_triad_and_audit(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
     monkeypatch.setenv("RAG_STRICT_GROUNDING_GATE", "false")
     aws_dummy = "AKIA" + "1234567890ABCDEF"
-    with patch("app.main.generate_embedding", new_callable=AsyncMock) as mock_emb, \
+    with patch("app.api.rag.generate_embedding", new_callable=AsyncMock) as mock_emb, \
          patch("app.main.DatabaseManager.hybrid_search", new_callable=AsyncMock) as mock_search, \
-         patch("app.main.chat_completion", new_callable=AsyncMock) as mock_llm, \
+         patch("app.api.rag.chat_completion", new_callable=AsyncMock) as mock_llm, \
          patch(
              "app.main.DatabaseManager.record_rag_access_audit",
              new_callable=AsyncMock

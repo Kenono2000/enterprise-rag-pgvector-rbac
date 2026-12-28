@@ -66,6 +66,11 @@ from app.services.governance_guard import (
 
 logger = logging.getLogger(__name__)
 
+# Once-per-process visibility flag for the managed token-limit bypass (see
+# _preflight_guardrails): the ledger is an accounting control, not an access
+# boundary, so outages defer enforcement - but never silently.
+_TOKEN_LIMIT_BYPASS_WARNED = False
+
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_auth)])
 
 
@@ -209,7 +214,21 @@ async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) ->
     except HTTPException:
         raise
     except Exception as exc:
-        logger.debug("Database token limit check bypassed in rag router: %s", exc)
+        # Availability-first doctrine: the managed token ledger is an accounting
+        # control, not an access boundary (RBAC/jails stay fail-closed elsewhere),
+        # so a ledger outage defers enforcement rather than denying service.
+        # Make the bypass observable: warn once per process, debug thereafter.
+        global _TOKEN_LIMIT_BYPASS_WARNED
+        if not _TOKEN_LIMIT_BYPASS_WARNED:
+            _TOKEN_LIMIT_BYPASS_WARNED = True
+            logger.warning(
+                "Managed token-limit check unavailable (%s: %s); enforcing RBAC and "
+                "rate limits only until the database ledger recovers.",
+                type(exc).__name__,
+                exc,
+            )
+        else:
+            logger.debug("Database token limit check bypassed in rag router: %s", exc)
 
     return caller_key
 
@@ -347,7 +366,7 @@ async def _record_evaluation_safe(
 # ---------------------------------------------------------------------------
 
 
-@router.post("/query", response_model=RAGResponse)
+@router.post("/query", response_model=RAGResponse, tags=["RAG"])
 async def query_rag(request: RAGQueryRequest, response: Response):
     """
     Zero-Trust RAG query.
@@ -357,6 +376,15 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     """
     user = current_user_ctx.get()
     caller_key = await _preflight_guardrails(request, user)
+
+    logger.info(
+        "RAG query: user=%s roles=%s mode=%s thinking_budget=%d query=%r",
+        caller_key,
+        user.roles,
+        request.mode,
+        request.thinking_budget,
+        request.question[:60],
+    )
 
     t_start = time.perf_counter()
     query_vector = await generate_embedding(request.question)
@@ -495,13 +523,16 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
 
 
-@router.post("/query/stream")
+@router.post("/query/stream", tags=["RAG"])
 async def stream_rag(request: RAGQueryRequest):
     """
     Zero-Trust RAG SSE streaming endpoint.
 
     Retrieves authorized context and releases the DB connection before
-    streaming LLM tokens over Server-Sent Events.
+    streaming LLM tokens over Server-Sent Events. Set
+    ``RAG_STREAM_BUFFER_GATE=true`` for fail-closed streaming: tokens are
+    withheld until grounding/citation/governance gates run, and a blocked
+    answer surfaces only as a ``guardrail`` event (no raw leakage).
     """
     user = current_user_ctx.get()
     caller_key = await _preflight_guardrails(request, user)
@@ -519,6 +550,16 @@ async def stream_rag(request: RAGQueryRequest):
     )
     thinking_budget, context_max_tokens = _context_max_tokens(request)
     stream_model = get_active_chat_model()
+
+    # Fail-closed streaming option: when RAG_STREAM_BUFFER_GATE=true, raw tokens
+    # are withheld until the grounding/citation/governance gates have run, so a
+    # blocked answer can never reach the client mid-stream. The default (false)
+    # preserves live token streaming, where a gated replacement surfaces via the
+    # trailing guardrail event.
+    buffer_gate = (
+        os.getenv("RAG_STREAM_BUFFER_GATE", "false").strip().lower()
+        in ("1", "true", "yes", "on")
+    )
 
     async def event_generator():
         if not rows:
@@ -547,7 +588,8 @@ async def stream_rag(request: RAGQueryRequest):
         gen_start = time.perf_counter()
         async for token in chat_completion_stream(prompt):
             full_answer.append(token)
-            yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
+            if not buffer_gate:
+                yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
         gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
 
         sanitized = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -561,8 +603,8 @@ async def stream_rag(request: RAGQueryRequest):
             context_chunks=rows,
         )
         answer_text, gate_blocked = enforce_citation_policy(
-        answer_text, rows, gate_blocked, prompt=request.question
-    )
+            answer_text, rows, gate_blocked, prompt=request.question
+        )
         answer_text, gate_blocked = _apply_output_governance(
             request.question,
             answer_text,
@@ -581,6 +623,9 @@ async def stream_rag(request: RAGQueryRequest):
                 }
             )
             yield f"data: {guardrail_payload}\n\n"
+        elif buffer_gate:
+            # Buffered mode passed every gate: emit the final governed answer once.
+            yield f"data: {json.dumps({'event': 'token', 'token': answer_text})}\n\n"
 
         p_tokens = len(prompt.split())
         c_tokens = len(answer_text.split())

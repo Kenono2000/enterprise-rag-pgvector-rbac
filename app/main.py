@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import logging
 import os
 import re
@@ -36,11 +35,25 @@ from fastapi import (
     Response,
     status,
 )
-from fastapi.responses import StreamingResponse
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from agent.guardrails import GroundingGuardrail, PolicyEngine, TokenCircuitBreaker
-from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+from agent.guardrails import PolicyEngine
+
+# Canonical Zero-Trust RAG schemas and the query-pipeline router live in
+# ``app/api/rag.py`` (single source); re-exported here for backward-compatible
+# imports such as ``from app.main import RAGQueryRequest``.
+from app.api.rag import (
+    Citation as Citation,
+)
+from app.api.rag import (
+    RAGQueryRequest as RAGQueryRequest,
+)
+from app.api.rag import (
+    RAGResponse as RAGResponse,
+)
+from app.api.rag import (
+    router as rag_api_router,
+)
 from app.auth.dependencies import (
     UserIdentity,  # noqa: F401
     bearer_scheme,  # noqa: F401
@@ -52,23 +65,12 @@ from app.auth.dependencies import (
 from app.auth.role_mapper import sanitize_roles_for_query
 from app.db import (
     DatabaseManager,
-    chat_completion,
-    chat_completion_stream,
     generate_embedding,
-    get_active_chat_model,
     get_active_embedding_model,
-    get_vector_search_adapter,
 )
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
-from app.rag import ContextAssembler, RAGTriadEvaluator, build_faith_scripture_tail
-from app.rag.answer_improver import apply_answer_improvement
-from app.rag.runtime import api_rate_limiter, api_token_breaker
-from app.services.governance_guard import (
-    enforce_citation_policy,
-    evaluate_rag_response,
-    provenance_headers,
-)
+from app.rag.runtime import api_token_breaker
 
 
 def get_db() -> DatabaseManager:
@@ -307,144 +309,13 @@ def scan_codebase_for_events_errors(root_dir: str | None = None) -> dict:
     }
 
 
-def _apply_output_governance(
-    question: str,
-    answer_text: str,
-    gate_blocked: bool
-) -> tuple[str, bool]:
-    """Apply moderation, PII redaction, and domain disclaimers to a final answer."""
-    gov = evaluate_rag_response(
-        prompt=question,
-        draft_answer=answer_text,
-        authorized_chunks=[],
-        domain=os.getenv("GOVERNANCE_DOMAIN") or None,
-        check_groundedness=False,
-    )
-    if gov.blocked:
-        return (
-            gov.blocked_message
-            or "Your request or response was blocked by the active governance policy.",
-            True,
-        )
-    return gov.sanitized_text, gate_blocked
-
-
-def _build_generation_prompt(
-    rows: List[dict],
-    question: str,
-    context_max_tokens: int,
-) -> str:
-    """Assemble the grounded generation prompt with persona + faith-tail wiring.
-
-    Audience resolution mirrors ``GroundingGuardrail.build_system_prompt``
-    (explicit arg wins, then ``RAG_AUDIENCE_TYPE`` env, else ``"default"``) so the
-    API path honours the same persona as the Streamlit UI selector. Faith
-    audiences additionally receive the deterministic scripture mandatory-quote
-    directive, injected adjacent to the question; selection failures fail open to
-    the soft audience-prompt rule rather than breaking generation.
-    """
-    audience = GroundingGuardrail.resolve_audience()
-    scripture_block = build_faith_scripture_tail(rows, question, audience)
-    assembly = ContextAssembler.assemble(
-        rows,
-        question,
-        max_context_tokens=context_max_tokens,
-        audience_type=audience,
-        tail_directive=scripture_block,
-    )
-    return assembly.prompt
-
-
-async def _apply_answer_improvement(
-    answer_text: str,
-    rows: List[dict],
-    question: str,
-    gate_blocked: bool = False,
-) -> str:
-    """Apply deterministic answer improvement; regenerate with targeted prompt if below threshold.
-
-    Returns the improved answer. If the score remains below threshold after
-    deterministic fixes, calls the chat model once more with a regeneration
-    prompt that lists the exact defects, then applies improvement a second time.
-
-    If ``gate_blocked`` is True, the answer was already replaced by the
-    grounding gate's safe refusal and is returned unchanged.
-    """
-    def _sanitize_regen(text: str) -> str:
-        return PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-            PromptInjectionSanitizer.strip_invisible_chars(
-                SecretScanner.redact_secrets(text)
-            )
-        )
-
-    return await apply_answer_improvement(
-        answer_text,
-        rows,
-        question,
-        chat_completion,
-        gate_blocked=gate_blocked,
-        threshold=0.90,
-        sanitize_fn=_sanitize_regen,
-    )
-
-
 # ---------------------------------------------------------------------------
 # Strict Deterministic Pydantic Models (extra='forbid')
 # ---------------------------------------------------------------------------
 
-class Citation(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    document_id: str
-    title: str
-    similarity_score: float
-    chunk_index: Optional[int] = 0
-
-
-class RAGQueryRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
-
-    question: str = Field(
-        ...,
-        min_length=1,
-        max_length=4000,
-        json_schema_extra={"example": "What is my life purpose in God's eyes?"}
-    )
-    mode: str = Field(
-        default="hybrid",
-        validation_alias=AliasChoices("mode", "search_mode"),
-        description=(
-            "Retrieval mode: 'hybrid' (vector + full-text RRF) or 'dense' (alias: 'vector')"
-        ),
-    )
-    thinking_budget: Optional[int] = Field(
-        default=0,
-        ge=0,
-        le=128000,
-        description=(
-            "Extended reasoning token budget (0=fast mode, >0=enables deeper reasoning for complex "
-            "queries)"
-        ),
-    )
-
-    @field_validator("mode")
-    @classmethod
-    def _validate_mode(cls, value: str) -> str:
-        normalized = value.strip().lower()
-        if normalized == "vector":
-            normalized = "dense"
-        if normalized not in {"hybrid", "dense"}:
-            raise ValueError("mode must be 'hybrid' or 'dense'")
-        return normalized
-
-
-class RAGResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    answer: str
-    citations: List[Citation]
-    confidence_score: float
-    authorized_roles_evaluated: List[str]
+# NOTE: The canonical Zero-Trust RAG schemas (Citation / RAGQueryRequest /
+# RAGResponse) and the mounted query-pipeline router are imported from
+# ``app.api.rag`` at the top of this module and re-exported for compatibility.
 
 
 class TokenLimitUpdateRequest(BaseModel):
@@ -890,517 +761,6 @@ async def scan_codebase():
         "files_scanned": result["files_scanned"],
         "summary": result["summary"],
     }
-
-
-@secured_router.post("/api/v1/query", response_model=RAGResponse, tags=["RAG"])
-async def query_rag(request: RAGQueryRequest, response: Response):
-    """
-    Execute Zero-Trust Hybrid or Dense Vector Search:
-    User roles are verified from Google ID token and enforced inside the
-    PostgreSQL SQL query (`WHERE d.allowed_roles ?| $roles::text[]`).
-    Combines dense HNSW cosine similarity and sparse GIN full-text search with RRF,
-    guarded by per-caller sliding-window rate limiting and token circuit breakers.
-    """
-    user = current_user_ctx.get()
-    caller_key = user.email or user.sub or "anonymous"
-    ast_violations = [
-        v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in")
-    ]
-    if ast_violations:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"AST security violation: {'; '.join(ast_violations)}",
-        )
-    injection_hits = PromptInjectionSanitizer.detect(request.question)
-    if injection_hits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
-        )
-    allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
-    if not allowed_rate:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded for caller '{caller_key}'. Retry after {retry_after}s.",
-            headers={"Retry-After": str(int(retry_after) or 1)},
-        )
-
-    req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
-    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(
-        caller_key,
-        req_tokens
-    )
-    if not allowed_tokens:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=token_err,
-        )
-
-    # In-database managed token limit & kill switch check
-    try:
-        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(
-            caller_key,
-            req_tokens
-        )
-        if not db_allowed:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=db_err or (
-                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned "
-                    "off."
-                ),
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.debug("Database token limit check bypassed (deferred/pool offline): %s", exc)
-
-    logger.info(
-        "RAG query: user=%s roles=%s mode=%s thinking_budget=%d query=%r",
-        caller_key,
-        user.roles,
-        request.mode,
-        request.thinking_budget,
-        request.question[:60]
-    )
-
-    t_start = time.perf_counter()
-    query_vector = await generate_embedding(request.question)
-
-    backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
-    if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
-        adapter = get_vector_search_adapter(backend)
-        rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
-    elif request.mode == "dense":
-        rows = await DatabaseManager.secure_search(
-            query_vector, user.roles, tenant_id=user.tenant_id
-        )
-    else:
-        rows = await DatabaseManager.hybrid_search(
-            request.question, query_vector, user.roles, tenant_id=user.tenant_id
-        )
-
-    retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
-    tracer.record_retrieval(
-        query=request.question,
-        roles=user.roles,
-        result_count=len(rows) if rows else 0,
-        duration_ms=retrieval_ms,
-        mode=request.mode,
-    )
-
-    # Extended thinking budget: scale context token budget with reasoning depth
-    # Higher thinking budgets retrieve and assemble more context for complex reasoning
-    thinking_budget = int(request.thinking_budget or 0)
-    context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
-    if thinking_budget > 0:
-        # Scale context budget linearly with thinking budget, capped at 32K tokens
-        context_max_tokens = min(
-            32000,
-            ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4
-        )
-
-    if not rows:
-        return RAGResponse(
-            answer="No authorized documentation found for your verified role claims.",
-            citations=[],
-            confidence_score=0.0,
-            authorized_roles_evaluated=user.roles,
-        )
-
-    citations = [
-        Citation(
-            document_id=r["document_id"],
-            title=r["title"],
-            similarity_score=round(float(r["similarity"]), 3),
-            chunk_index=r.get("chunk_index", 0),
-        )
-        for r in rows
-    ]
-
-    avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
-
-    # Context Engineering pipeline: assemble authorized context -> prefix-cache -> compact
-    prompt = _build_generation_prompt(rows, request.question, context_max_tokens)
-
-    active_model = get_active_chat_model()
-    response.headers.update(provenance_headers(active_model))
-    gen_start = time.perf_counter()
-    raw_answer_text = await chat_completion(prompt)
-    sanitized_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-        PromptInjectionSanitizer.strip_invisible_chars(
-            SecretScanner.redact_secrets(raw_answer_text)
-        )
-    )
-    gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
-    answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
-        question=request.question,
-        answer=sanitized_answer,
-        context_chunks=rows,
-    )
-    if gate_blocked:
-        logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
-    answer_text, gate_blocked = enforce_citation_policy(
-        answer_text, rows, gate_blocked, prompt=request.question
-    )
-    answer_text, gate_blocked = _apply_output_governance(
-        request.question,
-        answer_text,
-        gate_blocked
-    )
-    answer_text = await _apply_answer_improvement(
-        answer_text, rows, request.question, gate_blocked
-    )
-    p_tokens = len(prompt.split())
-    c_tokens = len(answer_text.split())
-    tracer.record_rag_triad(
-        question=request.question,
-        answer=answer_text,
-        triad_score=triad_score,
-        roles=user.roles,
-        duration_ms=gen_ms,
-    )
-    query_sha = hashlib.sha256(request.question.encode("utf-8")).hexdigest()
-    doc_ids = [str(c.document_id) for c in citations]
-    chunk_idxs = [int(c.chunk_index or 0) for c in citations]
-    tracer.record_retrieval_audit(
-        caller_id=caller_key,
-        roles=user.roles,
-        query_sha256=query_sha,
-        document_ids=doc_ids,
-        chunk_indices=chunk_idxs,
-        retrieval_backend=backend,
-        triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
-    )
-    tracer.record_generation(
-        model=active_model,
-        prompt_tokens=p_tokens,
-        completion_tokens=c_tokens,
-        duration_ms=gen_ms,
-    )
-    tracer.record_chat_interaction(
-        question=request.question,
-        answer=answer_text,
-        roles=user.roles,
-        duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-        model=active_model,
-    )
-
-    # Record extended thinking budget usage in observability
-    tracer.record_retrieval(
-        query=f"[thinking_budget={thinking_budget}] {request.question}",
-        roles=user.roles,
-        result_count=len(rows) if rows else 0,
-        duration_ms=retrieval_ms,
-        mode=f"{request.mode}:thinking-{thinking_budget}",
-    )
-
-    # Persist token consumption ledger & retrieval audit log to database
-    try:
-        await DatabaseManager.record_token_consumption(
-            caller_id=caller_key,
-            prompt_tokens=p_tokens,
-            completion_tokens=c_tokens,
-            model=active_model,
-            operation_type="rag_query",
-            metadata={"mode": request.mode, "citations_count": len(citations)},
-        )
-    except Exception as exc:
-        logger.debug("Database token ledger recording deferred: %s", exc)
-
-    try:
-        await DatabaseManager.record_rag_access_audit(
-            caller_id=caller_key,
-            roles=user.roles,
-            query_sha256=query_sha,
-            document_ids=doc_ids,
-            chunk_indices=chunk_idxs,
-            retrieval_backend=backend,
-            triad_status="GATE_BLOCKED" if gate_blocked else triad_score.status,
-        )
-    except Exception as exc:
-        logger.debug("Database retrieval audit recording deferred: %s", exc)
-
-    try:
-        await DatabaseManager.record_evaluation_score(
-            caller_id=caller_key,
-            roles=user.roles,
-            layer="api",
-            model=active_model,
-            query_sha256=query_sha,
-            triad_score=triad_score,
-            gate_blocked=gate_blocked,
-            duration_ms=gen_ms,
-        )
-    except Exception as exc:
-        logger.debug("Database evaluation score recording deferred: %s", exc)
-
-    return RAGResponse(
-        answer=answer_text,
-        citations=citations,
-        confidence_score=avg_confidence,
-        authorized_roles_evaluated=user.roles,
-    )
-
-
-@secured_router.post("/api/v1/query/stream", tags=["RAG"])
-async def query_rag_stream(request: RAGQueryRequest):
-    """
-    Execute Zero-Trust Hybrid or Dense Vector Search with real-time SSE token streaming.
-    Streams event chunks:
-    - {"event": "citations", "citations": [...]}
-    - {"event": "token", "token": "..."}
-    - {"event": "done", "confidence_score": 0.95}
-    """
-    user = current_user_ctx.get()
-    caller_key = user.email or user.sub or "anonymous"
-    active_model = get_active_chat_model()
-    ast_violations = [
-        v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in")
-    ]
-    if ast_violations:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"AST security violation: {'; '.join(ast_violations)}",
-        )
-    injection_hits = PromptInjectionSanitizer.detect(request.question)
-    if injection_hits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
-        )
-    allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)
-    if not allowed_rate:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Rate limit exceeded for caller '{caller_key}'. Retry after {retry_after}s.",
-            headers={"Retry-After": str(int(retry_after) or 1)},
-        )
-
-    req_tokens = TokenCircuitBreaker.estimate_tokens(request.question)
-    allowed_tokens, _rem_tokens, token_err = api_token_breaker.check_and_consume(
-        caller_key,
-        req_tokens
-    )
-    if not allowed_tokens:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=token_err,
-        )
-
-    try:
-        db_allowed, cur_tok, max_tok, enforce, db_err = await DatabaseManager.check_token_limit(
-            caller_key,
-            req_tokens
-        )
-        if not db_allowed:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=db_err or (
-                    f"Managed token limit exceeded ({cur_tok}/{max_tok}). Token consumption turned "
-                    "off."
-                ),
-            )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.debug("Database token limit check bypassed: %s", exc)
-
-    t_start = time.perf_counter()
-    query_vector = await generate_embedding(request.question)
-
-    backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
-    if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
-        adapter = get_vector_search_adapter(backend)
-        rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
-    elif request.mode == "dense":
-        rows = await DatabaseManager.secure_search(
-            query_vector, user.roles, tenant_id=user.tenant_id
-        )
-    else:
-        rows = await DatabaseManager.hybrid_search(
-            request.question, query_vector, user.roles, tenant_id=user.tenant_id
-        )
-
-    retrieval_ms = round((time.perf_counter() - t_start) * 1000, 2)
-    tracer.record_retrieval(
-        query=request.question,
-        roles=user.roles,
-        result_count=len(rows) if rows else 0,
-        duration_ms=retrieval_ms,
-        mode=request.mode,
-    )
-
-    # Extended thinking budget: scale context token budget with reasoning depth
-    thinking_budget = int(request.thinking_budget or 0)
-    context_max_tokens = ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS
-    if thinking_budget > 0:
-        context_max_tokens = min(
-            32000,
-            ContextAssembler.DEFAULT_MAX_CONTEXT_TOKENS + thinking_budget // 4
-        )
-
-    async def event_generator():
-        if not rows:
-            refusal_payload = json.dumps(
-                {
-                    "event": "refusal",
-                    "answer": (
-                        "No authorized documentation found for your verified role claims."
-                    ),
-                    "citations": [],
-                }
-            )
-            yield f"data: {refusal_payload}\n\n"
-            yield f"data: {json.dumps({'event': 'done', 'confidence_score': 0.0})}\n\n"
-            return
-
-        citations = [
-            {
-                "document_id": r["document_id"],
-                "title": r["title"],
-                "similarity_score": round(float(r["similarity"]), 3),
-                "chunk_index": r.get("chunk_index", 0),
-            }
-            for r in rows
-        ]
-        avg_confidence = round(sum(c["similarity_score"] for c in citations) / len(citations), 3)
-
-        yield f"data: {json.dumps({'event': 'citations', 'citations': citations})}\n\n"
-
-        # Context Engineering pipeline: assemble authorized context -> prefix-cache -> compact
-        prompt = _build_generation_prompt(rows, request.question, context_max_tokens)
-
-        full_answer = []
-        gen_start = time.perf_counter()
-        async for token in chat_completion_stream(prompt):
-            full_answer.append(token)
-            yield f"data: {json.dumps({'event': 'token', 'token': token})}\n\n"
-
-        gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
-        sanitized_stream_answer = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
-            PromptInjectionSanitizer.strip_invisible_chars(
-                SecretScanner.redact_secrets("".join(full_answer))
-            )
-        )
-        p_tokens = len(prompt.split())
-        answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
-            question=request.question,
-            answer=sanitized_stream_answer,
-            context_chunks=rows,
-        )
-        answer_text, gate_blocked = enforce_citation_policy(
-        answer_text, rows, gate_blocked, prompt=request.question
-    )
-        answer_text, gate_blocked = _apply_output_governance(
-            request.question,
-            answer_text,
-            gate_blocked
-        )
-        answer_text = await _apply_answer_improvement(
-            answer_text, rows, request.question, gate_blocked
-        )
-        if gate_blocked:
-            guardrail_payload = json.dumps(
-                {
-                    "event": "guardrail",
-                    "blocked": True,
-                    "safe_answer": answer_text,
-                    "triad_status": triad_score.status,
-                }
-            )
-            yield f"data: {guardrail_payload}\n\n"
-        c_tokens = len(answer_text.split())
-        tracer.record_rag_triad(
-            question=request.question,
-            answer=answer_text,
-            triad_score=triad_score,
-            roles=user.roles,
-            duration_ms=gen_ms,
-        )
-        query_sha = hashlib.sha256(request.question.encode("utf-8")).hexdigest()
-        doc_ids = [str(c["document_id"]) for c in citations]
-        chunk_idxs = [int(c.get("chunk_index", 0)) for c in citations]
-        tracer.record_retrieval_audit(
-            caller_id=caller_key,
-            roles=user.roles,
-            query_sha256=query_sha,
-            document_ids=doc_ids,
-            chunk_indices=chunk_idxs,
-            retrieval_backend=backend,
-            triad_status=triad_score.status,
-        )
-        tracer.record_generation(
-            model=active_model,
-            prompt_tokens=p_tokens,
-            completion_tokens=c_tokens,
-            duration_ms=gen_ms,
-        )
-        tracer.record_chat_interaction(
-            question=request.question,
-            answer=answer_text,
-            roles=user.roles,
-            duration_ms=round((time.perf_counter() - t_start) * 1000, 2),
-            model=active_model,
-        )
-
-        try:
-            await DatabaseManager.record_token_consumption(
-                caller_id=caller_key,
-                prompt_tokens=p_tokens,
-                completion_tokens=c_tokens,
-                model=active_model,
-                operation_type="rag_query_stream",
-                metadata={"mode": request.mode, "citations_count": len(citations)},
-            )
-        except Exception as exc:
-            logger.warning("Failed to record token consumption: %s", exc)
-
-        try:
-            await DatabaseManager.record_rag_access_audit(
-                caller_id=caller_key,
-                roles=user.roles,
-                query_sha256=query_sha,
-                document_ids=doc_ids,
-                chunk_indices=chunk_idxs,
-                retrieval_backend=backend,
-                triad_status=triad_score.status,
-            )
-        except Exception as exc:
-            logger.debug("Database retrieval audit recording deferred: %s", exc)
-
-        try:
-            await DatabaseManager.record_evaluation_score(
-                caller_id=caller_key,
-                roles=user.roles,
-                layer="api",
-                model=active_model,
-                query_sha256=query_sha,
-                triad_score=triad_score,
-                gate_blocked=gate_blocked,
-                duration_ms=gen_ms,
-            )
-        except Exception as exc:
-            logger.debug("Database evaluation score recording deferred: %s", exc)
-
-        yield f"data: {json.dumps({'event': 'done', 'confidence_score': avg_confidence})}\n\n"
-
-        # Record extended thinking budget usage in observability
-        tracer.record_retrieval(
-            query=f"[thinking_budget={thinking_budget}] {request.question}",
-            roles=user.roles,
-            result_count=len(rows) if rows else 0,
-            duration_ms=retrieval_ms,
-            mode=f"{request.mode}:thinking-{thinking_budget}",
-        )
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers=provenance_headers(active_model),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1955,13 +1315,75 @@ class IncidentSubmission(BaseModel):
     source: Literal["alert", "user", "dashboard"] = "user"
 
 
-@secured_router.post("/api/v1/incidents", tags=["Incident Intake"])
+# ---------------------------------------------------------------------------
+# Async incident intake registries
+# ---------------------------------------------------------------------------
+# Intake no longer blocks the request thread on the full SDLC workflow: the
+# POST returns 202 with an incident_id, the workflow runs as a background
+# task, and outcomes are polled via GET /api/v1/sdlc/status/{incident_id}.
+# Durable state remains in sdlc_outbox_events / sdlc_workflow_checkpoints;
+# these in-process registries are the fast polling path (bounded, FIFO-evicted).
+INCIDENT_STATE_MAX_ENTRIES = 500
+
+
+def _remember_incident_state(kind: str, incident_id: str, value: object) -> None:
+    registry = getattr(app.state, kind, None)
+    if registry is None:
+        registry = {}
+        setattr(app.state, kind, registry)
+    registry[incident_id] = value
+    while len(registry) > INCIDENT_STATE_MAX_ENTRIES:
+        registry.pop(next(iter(registry)))
+
+
+async def _process_incident_event(incident_id: str, event_payload: dict) -> dict:
+    """Background task body: run the SDLC workflow for one accepted incident."""
+    from agent.workflow import LangGraphSDLCWorkflow
+
+    workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=True)
+    timeout_s = float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0"))
+    try:
+        result = await asyncio.wait_for(workflow.run(event_payload), timeout=timeout_s)
+        outcome = {
+            "status": "completed",
+            "incident_id": incident_id,
+            "type": (event_payload.get("submission") or {}).get("type"),
+            "sdlc": result,
+        }
+    except asyncio.TimeoutError:
+        outcome = {
+            "status": "timeout",
+            "incident_id": incident_id,
+            "message": f"SDLC workflow timed out after {timeout_s:g}s",
+        }
+    except Exception as exc:  # noqa: BLE001 - surfaced through status polling
+        logger.error("Incident %s SDLC workflow failed: %s", incident_id, exc)
+        outcome = {
+            "status": "failed",
+            "incident_id": incident_id,
+            "error": str(exc),
+        }
+    _remember_incident_state("incident_results", incident_id, outcome)
+    return outcome
+
+
+@secured_router.post(
+    "/api/v1/incidents",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["Incident Intake"],
+)
 async def submit_incident(submission: IncidentSubmission):
     """Single entry point for all bug, feature, and incident submissions.
 
-    Automatically triggers the SDLC pipeline — no separate GitHub ticket webhook
-    and no separate investigation agent. The SDLC workflow produces a code patch,
-    runs tests in a sandbox, and opens a Pull Request for review/merge.
+    Asynchronous intake: validates the submission, records it in the
+    transactional outbox (best effort - intake works without a database),
+    dispatches the LangGraph SDLC pipeline as a background task, and returns
+    **202 Accepted** with the incident_id. Poll
+    ``GET /api/v1/sdlc/status/{incident_id}`` for the outcome (completed /
+    pending_approval inside ``sdlc`` / timeout / failed). The SDLC workflow
+    produces a code patch, runs tests in a sandbox, and opens a Pull Request
+    for review/merge; high-risk files pause for HITL approval via
+    ``POST /api/v1/sdlc/approve``.
     """
     user = current_user_ctx.get()
     allowed = {"engineer", "admin", "executive"}
@@ -1971,11 +1393,10 @@ async def submit_incident(submission: IncidentSubmission):
             detail="Insufficient role for incident submission"
         )
 
-    from agent.workflow import LangGraphSDLCWorkflow
-
+    incident_id = f"INC-{uuid.uuid4().hex[:8].upper()}"
     event_payload = {
         "repository": os.getenv("SDLC_DEFAULT_REPO", "enterprise-rag-pgvector-rbac"),
-        "issue_id": f"INC-{uuid.uuid4().hex[:8].upper()}",
+        "issue_id": incident_id,
         "action": "opened",
         "issue": {
             "number": 1,
@@ -1992,29 +1413,53 @@ async def submit_incident(submission: IncidentSubmission):
         },
     }
 
-    workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=True)
-
+    # Durable record first (best effort - the outbox is the crash-recovery path).
     try:
-        result = await asyncio.wait_for(
-            workflow.run(event_payload),
-            timeout=float(os.getenv("SDLC_WEBHOOK_TIMEOUT_SECONDS", "420.0")),
+        await DatabaseManager.enqueue_outbox_event(
+            event_key=incident_id,
+            aggregate_type="sdlc_incident",
+            payload=event_payload,
         )
-    except asyncio.TimeoutError:
-        return {
-            "status": "timeout",
-            "incident_id": event_payload["issue_id"],
-            "message": (
-                f"SDLC workflow timed out after "
-                f"{os.getenv('SDLC_WEBHOOK_TIMEOUT_SECONDS', '420')}s"
-            ),
-        }
+    except Exception as exc:
+        logger.debug("Outbox enqueue deferred for %s (pool offline?): %s", incident_id, exc)
+
+    task = asyncio.create_task(_process_incident_event(incident_id, event_payload))
+    _remember_incident_state("incident_tasks", incident_id, task)
 
     return {
         "status": "accepted",
-        "incident_id": event_payload["issue_id"],
+        "incident_id": incident_id,
         "type": submission.type,
-        "sdlc": result,
+        "poll_url": f"/api/v1/sdlc/status/{incident_id}",
     }
+
+
+@secured_router.get("/api/v1/sdlc/status/{incident_id}", tags=["SDLC"])
+async def get_incident_status(incident_id: str):
+    """Poll the outcome of an asynchronously accepted incident."""
+    user = current_user_ctx.get()
+    if not {"engineer", "admin", "executive", "compliance_auditor"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Forbidden: incident status requires engineer, admin, executive, "
+                "or compliance_auditor role."
+            ),
+        )
+    result = getattr(app.state, "incident_results", {}).get(incident_id)
+    if result is not None:
+        return result
+    task = getattr(app.state, "incident_tasks", {}).get(incident_id)
+    if task is not None and not task.done():
+        return {"status": "processing", "incident_id": incident_id}
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=(
+            f"Unknown incident '{incident_id}'. Outcomes are held in-process for "
+            "this worker; durable history lives in sdlc_outbox_events / "
+            "sdlc_workflow_checkpoints."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2069,6 +1514,10 @@ async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
 # redirect, and the combined lifespan (above) keeps its session manager alive.
 # See https://gofastmcp.com/deployment/http#integration-with-web-frameworks
 app.include_router(secured_router)
+# Canonical Zero-Trust RAG query pipeline (single implementation shared with
+# tests; consolidates the former inline duplicates that had drifted out of
+# this module - see app/api/rag.py).
+app.include_router(rag_api_router)
 
 if mcp_http_app is not None:
     app.mount("/", mcp_http_app)
