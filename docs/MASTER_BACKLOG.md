@@ -28,6 +28,7 @@ decisions are kept so nothing dangles.
 | Item | Where it landed |
 |---|---|
 | #10 Test-suite stability pass — Windows tmp-flake root cause + fix | `tests/conftest.py` — monkeypatch `cleanup_dead_symlinks` to swallow transient `PermissionError`/`OSError` during `tmp_path` teardown on Windows |
+| #1 Mutation lab for RAG & SDLC pipelines (100% kill rate) | `scripts/mutation_lab.py` + `tests/test_mutation_lab.py` — fault-injection probes for 9 defenses across RAG (prompt injection, grounding gate, RBAC sanitizer, output sanitization, rate limit) and SDLC (AST forbidden calls, secret scanner, scope guard, supply chain audit) pipelines |
 | MCP gateway auth enforcement — unauthenticated MCP requests rejected with 401 | `app/main.py` — `_MCPAuthMiddleware` on `mcp_http_app` when `REQUIRE_GOOGLE_AUTH=true` |
 
 ---
@@ -50,7 +51,7 @@ decisions are kept so nothing dangles.
 
 | # | Item | Origin | Repo | Effort | Score |
 |---|---|---|---|---|---|
-| 1 | Mutation lab for RAG & SDLC pipelines | research | rag+qg | M | 13 |
+| 1 | ~~Mutation lab for RAG & SDLC pipelines~~ | research | rag+qg | M | 13 | **done** — Batch 2 #1 |
 | 2 | Shielded RAG: attribution-vs-endorsement dimension (§D-7) | research | rag | S–M | 12 |
 | 3 | MCP stale-authority gate (§D-4, arXiv 2612.25397) | research | rag+qg | M | 12 |
 | 4 | Consent-gated data-minimization tiers (§D-9) | innovation | rag | M | 12 |
