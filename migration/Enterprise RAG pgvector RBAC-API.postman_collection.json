@@ -529,7 +529,20 @@
       "item": [
         {
           "name": "Submit Incident",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res && res.incident_id) { pm.collectionVariables.set('incidentId', res.incident_id); }"
+                ]
+              }
+            }
+          ],
           "request": {
+            "description": "Async intake: returns 202 Accepted with an incident_id and dispatches the LangGraph SDLC pipeline as a background task. Poll GET /api/v1/sdlc/status/{{incidentId}} for the outcome. The test script captures incident_id into the incidentId collection variable.",
             "method": "POST",
             "header": [
               {
@@ -560,6 +573,28 @@
     {
       "name": "SDLC Agent",
       "item": [
+        {
+          "name": "Get Incident Status",
+          "request": {
+            "description": "Poll the outcome of an asynchronously accepted incident: processing / completed (with sdlc result, possibly pending_approval) / timeout / failed. Run 'Submit Incident' first — its test script sets {{incidentId}}.",
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/sdlc/status/{{incidentId}}",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sdlc",
+                "status",
+                "{{incidentId}}"
+              ]
+            }
+          },
+          "response": []
+        },
         {
           "name": "Approve SDLC Checkpoint",
           "request": {
@@ -626,6 +661,10 @@
     {
       "key": "githubSignature",
       "value": "sha256="
+    },
+    {
+      "key": "incidentId",
+      "value": ""
     }
   ]
 }
