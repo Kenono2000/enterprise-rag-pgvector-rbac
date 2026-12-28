@@ -38,7 +38,19 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 KNOWN_ROLES = frozenset(
-    ["finance_executive", "compliance_auditor", "hr_manager", "executive", "engineer", "disciple"]
+    [
+        "finance_executive",
+        "compliance_auditor",
+        "hr_manager",
+        "executive",
+        "engineer",
+        "disciple",
+        # "admin" gates privileged endpoints (documents ingest/delete, token
+        # administration, observability metrics, codebase scan, SDLC approvals).
+        # It must be claim-extractable, otherwise admin-gated routes are only
+        # reachable via ROLE_MAP_admin env mapping or the dev X-User-Roles header.
+        "admin",
+    ]
 )
 
 # ---------------------------------------------------------------------------

@@ -218,7 +218,8 @@ class TestExtractRoles:
             "hr_manager",
             "executive",
             "engineer",
-            "disciple"
+            "disciple",
+            "admin",
         }
         assert KNOWN_ROLES == expected
 

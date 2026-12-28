@@ -193,7 +193,11 @@ def test_webhook_signature():
 
     assert verify_github_signature(body, valid_sig, webhook_key) is True
     assert verify_github_signature(body, "sha256=invalid", webhook_key) is False
-    assert verify_github_signature(body, None, None) is True
+    # Fail-closed: missing/empty secret or signature must never pass.
+    assert verify_github_signature(body, None, None) is False
+    assert verify_github_signature(body, valid_sig, "") is False
+    assert verify_github_signature(body, valid_sig, None) is False
+    assert verify_github_signature(body, None, webhook_key) is False
 
 
 # ---------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import math
 import os
 import struct
@@ -11,6 +12,8 @@ from dotenv import find_dotenv, load_dotenv
 # Real process environment must win over `.env` (12-factor): this keeps test and
 # container overrides authoritative instead of being clobbered by the dotenv file.
 load_dotenv(find_dotenv(), override=False)
+
+logger = logging.getLogger("app.db.manager")
 
 
 def get_db_url():
@@ -606,8 +609,16 @@ class DatabaseManager:
                 }
                 for r in fused_rows
             ]
-        except Exception:  # noqa: S110
-            pass  # Fall back to dual-query Python RRF (e.g. missing tsv column or older Postgres)
+        except Exception as exc:
+            # Fall back to dual-query Python RRF (e.g. missing tsv column or older
+            # Postgres) - but make the mode switch observable instead of silent, so
+            # schema drift or permission errors stop hiding behind the fallback.
+            logger.warning(
+                "hybrid_search: single-pass fused CTE failed (%s: %s); falling back "
+                "to dual-query Python RRF",
+                type(exc).__name__,
+                exc,
+            )
 
         async with pool.acquire() as conn:
             await cls.configure_rls_context(
@@ -640,7 +651,12 @@ class DatabaseManager:
                         fetch_limit,
                         clean_tenant
                     )
-                except Exception:
+                except Exception as exc:
+                    logger.warning(
+                        "hybrid_search: sparse leg failed (%s: %s); continuing dense-only",
+                        type(exc).__name__,
+                        exc,
+                    )
                     sparse_rows = []
             finally:
                 await cls.reset_rls_context(conn)

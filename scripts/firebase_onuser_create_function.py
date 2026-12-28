@@ -50,6 +50,8 @@ KNOWN_ROLES = {
     "hr_manager",
     "executive",
     "engineer",
+    "disciple",
+    "admin",
 }
 
 

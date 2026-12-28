@@ -149,7 +149,9 @@ class GCPVectorSearchClient:
             ],
         }
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        # Redirects disabled: a 3xx from the search backend must never replay the
+        # bearer credential to another hop (CVE-2026-159632 class redirect SSRF).
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             resp = None
             for target_url in urls:
                 try:

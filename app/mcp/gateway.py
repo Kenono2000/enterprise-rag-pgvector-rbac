@@ -1334,8 +1334,14 @@ def _commit_and_create_pr(
         method="POST",
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
     )
+    # Fail-closed redirect policy: a 3xx must never replay the GitHub bearer
+    # token to a redirected hop (CVE-2026-159632 class literal-IP/redirect SSRF).
+    class _NoRedirect(_request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
     try:
-        with _request.urlopen(req, timeout=15) as resp:  # noqa: S310
+        with _request.build_opener(_NoRedirect).open(req, timeout=15) as resp:  # noqa: S310
             return _json.loads(resp.read().decode()).get("html_url")
     except Exception as exc:
         logger.warning("MCP propose_patch GitHub PR creation failed: %s", exc)

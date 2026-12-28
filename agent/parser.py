@@ -48,9 +48,15 @@ def verify_github_signature(
     signature: Optional[str],
     secret: Optional[str],
 ) -> bool:
-    """Verify GitHub webhook X-Hub-Signature-256 header using HMAC-SHA256."""
+    """Verify GitHub webhook X-Hub-Signature-256 header using HMAC-SHA256.
+
+    Fail-closed: a missing or empty configured secret rejects the payload.
+    An unverified webhook must never pass silently just because the server
+    was never given a secret (the previous fail-open behaviour would have
+    accepted any payload on a misconfigured deployment).
+    """
     if not secret:
-        return True
+        return False
     if not signature or not signature.startswith("sha256="):
         return False
     digest = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()

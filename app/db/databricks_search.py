@@ -88,7 +88,9 @@ class DatabricksVectorSearchClient:
         if filters_json:
             payload["filters_json"] = filters_json
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        # Redirects disabled: a 3xx from the search backend must never replay the
+        # bearer credential to another hop (CVE-2026-159632 class redirect SSRF).
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             resp = await client.post(url, json=payload, headers=headers)
             if resp.status_code != 200:
                 logger.error("Databricks Vector Search error (%s): %s", resp.status_code, resp.text)
