@@ -41,13 +41,17 @@ decisions are kept so nothing dangles.
 | #4 Consent-gated data-minimization tiers (§D-9) | `app/rag/data_minimization.py` — `DataMinimizer` with L1/L3/L5 tiers, `ConsentLevel.from_str()`, secret redaction + truncation at L3/L5; tests in `tests/test_data_minimization.py` |
 | #6 Semantic response cache w/ poisoning defenses | `app/rag/semantic_cache.py` — `SemanticResponseCache` keyed by query+roles+tenant, re-validates against grounding gate before serve, expires by sensitivity class, LRU eviction; tests in `tests/test_semantic_cache.py` |
 
-## 🚧 In progress this session (Batch 4)
+## ✅ Completed this session (Batch 4)
 
-| Item | Where it landed | Status |
-|---|---|---|
-| #5 Provenance-grounded action authorization — staged epic Stage 2 (§D-3) | `app/auth/agent_guard.py` — `AgentGuard` middleware enforcing CapProof on MCP/SDLC tool boundaries (propose_patch, run_sdlc_crew, memory_store_fact, memory_cleanup, memory_store_summary, workspace_write, git_commit, pytest_exec); `app/mcp/gateway.py` — `cap_proof` param on delegated MCP tools (opt-in enforcement); `agent/workflow.py` — CapProof check on `apply_patches`/`finalize` nodes (opt-in); tests in `tests/test_agent_guard.py` | Stage 2 of 5 done (core enforcement + MCP + SDLC integration). Stages 3–5 (HITL gating, audit log, e2e tests) remain. |
+| Item | Where it landed |
+|---|---|
+| #5 Provenance-grounded action authorization — staged epic (§D-3), all 5 stages | Stage 1: `app/auth/delegated_identity.py` — `DelegatedIdentityManager` JIT-synthesizes HMAC-signed TTL-bounded `CapProof` + `TaskScopedIdentity`; Stage 2: `app/auth/agent_guard.py` — `AgentGuard` middleware enforcing CapProof on MCP/SDLC tool boundaries; Stage 3: HITL gating for high/critical-impact actions via `ApprovalToken`; Stage 4: `AuditLogger` integration for delegated authority audit trail; Stage 5: e2e tests in `tests/test_agent_guard.py` + `tests/test_delegated_identity.py` + `tests/test_memory_supersession.py`; `agent/workflow.py` — CapProof check on `apply_patches`/`finalize` nodes (opt-in); `app/mcp/gateway.py` — `cap_proof` param on delegated MCP tools (opt-in) |
+| #8 Multi-agent taint firewall, MASIF-style (§D-8) | `app/mcp/taint_firewall.py` — `TaintFirewall` with opaque-reference taint propagation, per-reference taint labels, peer authorization for tainted data, inter-agent handoff validation via `RuntimeToolPEP.validate_inter_agent_handoff`; tests in `tests/test_taint_firewall.py` |
+| #11 Synthetic-adversary scheduler | `app/rag/synthetic_adversary.py` — `SyntheticAdversary` generates LLM01-10-aligned fault-injection probes (prompt injection, data exfiltration, privilege escalation, indirect injection); `AdversaryScheduler` schedules and executes probes against a user-supplied executor; tests in `tests/test_synthetic_adversary.py` |
+| #12 Memory consolidation w/ auditable supersession (§D-5) | `app/memory/supersession.py` — `MemorySupersessionLog` with HMAC-signed `SupersessionReceipt` records, `FactVersion` tracking, deletion-with-receipts, tamper-evident chain verification; tests in `tests/test_memory_supersession.py` |
 
 ---
+
 
 
 ## 🆕 New since the last consolidation
@@ -71,14 +75,14 @@ decisions are kept so nothing dangles.
 | 2 | ~~Shielded RAG: attribution-vs-endorsement dimension (§D-7)~~ | research | rag | S–M | 12 | **done** — Batch 2 #2 |
 | 3 | ~~MCP stale-authority gate (§D-4, arXiv 2612.25397)~~ | research | rag+qg | M | 12 | **done** — Batch 3 #3 |
 | 4 | ~~Consent-gated data-minimization tiers (§D-9)~~ | innovation | rag | M | 12 | **done** — Batch 3 #4 |
-| 5 | ~~Provenance-grounded action authorization — staged epic (§D-3)~~ | research | qg+rag | L | 12 | **Stage 2 done (Batch 4 #5)** — `app/auth/delegated_identity.py` (Stage 1: TaskScopedIdentity + CapProof + JIT synthesis) + `app/auth/agent_guard.py` (Stage 2: AgentGuard middleware enforcing CapProof on MCP/SDLC tool boundaries); stages 3–5 (HITL gating, audit log, e2e tests) remain |
+| 5 | ~~Provenance-grounded action authorization — staged epic (§D-3)~~ | research | qg+rag | L | 12 | **done — Batch 4 #5 (all 5 stages)** |
 | 6 | ~~Semantic response cache w/ poisoning defenses~~ | innovation | rag | M | 11 | **done** — Batch 3 #6 |
 | 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
-| 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
+| 8 | ~~Multi-agent taint firewall, MASIF-style (§D-8)~~ | research | rag | M | 11 | **done** — Batch 4 #8 |
 | 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
 | 10 | ~~Test-suite stability pass~~ | new | rag | S–M | 11 | **done** — see Batch 2 completed below |
-| 11 | Synthetic-adversary scheduler | innovation | rag | M | 10 |
-| 12 | Memory consolidation w/ auditable supersession (§D-5) | innovation | rag | M | 10 |
+| 11 | ~~Synthetic-adversary scheduler~~ | innovation | rag | M | 10 | **done** — Batch 4 #11 |
+| 12 | ~~Memory consolidation w/ auditable supersession (§D-5)~~ | innovation | rag | M | 10 | **done** — Batch 4 #12 |
 | 13 | FastMCP 4 re-validation + floor raise (CVE-2026-156830) | new | rag | M | 10 |
 | 14 | System-prompt-extraction regression suite (§D-1) | new | rag | S | 10 |
 | 15 | Statistical model-promotion harness | innovation | rag | S–M | 9 |

@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import time
 
+from quality_gate.access_control import ApprovalToken
+
 from app.auth.agent_guard import AgentGuard, agent_guard, mcp_cap_proof_ctx
 from app.auth.delegated_identity import (
     CapProof,
@@ -148,14 +150,14 @@ def test_valid_cap_proof_as_json_string():
 
 
 def test_cap_proof_authorizes_multiple_tools():
-    """One CapProof can authorize multiple tools."""
+    """One CapProof can authorize multiple tools (all low-tier, no HITL needed)."""
     guard = _fresh_guard()
     _, proof = _fresh_manager().synthesize(
         principal_id="u", task_id="t", task_scope="s",
-        allowed_tools=["propose_patch", "run_sdlc_crew"], max_impact_tier="high",
+        allowed_tools=["propose_patch", "memory_store_fact"], max_impact_tier="medium",
     )
     allowed1, _ = guard.enforce("propose_patch", proof)
-    allowed2, _ = guard.enforce("run_sdlc_crew", proof)
+    allowed2, _ = guard.enforce("memory_store_fact", proof)
     assert allowed1 is True
     assert allowed2 is True
 
@@ -273,6 +275,143 @@ def test_bind_and_get_cap_proof_context():
     finally:
         mcp_cap_proof_ctx.reset(token)
     assert guard.get_bound_cap_proof() is None
+
+
+# ---------------------------------------------------------------------------
+# Stage 3: HITL gating for high/critical-impact delegated actions
+# ---------------------------------------------------------------------------
+
+
+def test_high_tier_tool_denied_without_hitl():
+    """High-tier delegated tool denied without HITL approval token."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("run_sdlc_crew",), tier="high"
+    )
+    allowed, err = guard.enforce("run_sdlc_crew", proof)
+    assert allowed is False
+    assert "HITL" in err or "hitl" in err.lower()
+
+
+def test_high_tier_tool_allowed_with_valid_hitl():
+    """High-tier delegated tool allowed with valid HITL approval token."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("run_sdlc_crew",), tier="high"
+    )
+    # Build an ApprovalToken bound to this CapProof
+    from quality_gate.access_control import RolePolicy
+
+    args_sha = RolePolicy.hash_args(proof.cap_proof_id)
+    token = ApprovalToken(
+        principal_id=proof.principal_id,
+        args_sha256=args_sha,
+        approvers=("human-approver",),
+        issued_at=time.time(),
+        expires_at=time.time() + 300,
+        nonce="hitl-nonce-001",
+    )
+    signed = RolePolicy.sign_approval(token, guard._manager._signing_key)
+
+    allowed, err = guard.enforce("run_sdlc_crew", proof, approval_token=signed)
+    assert allowed is True
+    assert err is None
+    assert guard.stats["hitl_approval_count"] == 1
+
+
+def test_hitl_approval_wrong_args_sha_rejected():
+    """HITL approval with mismatched args_sha256 is rejected."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("run_sdlc_crew",), tier="high"
+    )
+    from quality_gate.access_control import RolePolicy
+
+    token = ApprovalToken(
+        principal_id=proof.principal_id,
+        args_sha256="wrong-sha256",
+        approvers=("human-approver",),
+        issued_at=time.time(),
+        expires_at=time.time() + 300,
+        nonce="hitl-nonce-002",
+    )
+    signed = RolePolicy.sign_approval(token, guard._manager._signing_key)
+
+    allowed, err = guard.enforce("run_sdlc_crew", proof, approval_token=signed)
+    assert allowed is False
+    assert "sha256" in err.lower() or "bind" in err.lower()
+
+
+def test_hitl_approval_wrong_principal_rejected():
+    """HITL approval with mismatched principal_id is rejected."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("run_sdlc_crew",), tier="high"
+    )
+    from quality_gate.access_control import RolePolicy
+
+    token = ApprovalToken(
+        principal_id="wrong-principal",
+        args_sha256=proof.cap_proof_id,
+        approvers=("human-approver",),
+        issued_at=time.time(),
+        expires_at=time.time() + 300,
+        nonce="hitl-nonce-003",
+    )
+    signed = RolePolicy.sign_approval(token, guard._manager._signing_key)
+
+    allowed, err = guard.enforce("run_sdlc_crew", proof, approval_token=signed)
+    assert allowed is False
+
+
+def test_hitl_approval_nonce_replay_blocked():
+    """HITL approval nonce cannot be reused."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("run_sdlc_crew",), tier="high"
+    )
+    from quality_gate.access_control import RolePolicy
+
+    args_sha = RolePolicy.hash_args(proof.cap_proof_id)
+    token = ApprovalToken(
+        principal_id=proof.principal_id,
+        args_sha256=args_sha,
+        approvers=("human-approver",),
+        issued_at=time.time(),
+        expires_at=time.time() + 300,
+        nonce="hitl-nonce-replay",
+    )
+    signed = RolePolicy.sign_approval(token, guard._manager._signing_key)
+
+    # First use succeeds
+    allowed1, _ = guard.enforce("run_sdlc_crew", proof, approval_token=signed)
+    assert allowed1 is True
+
+    # Second use with same nonce is blocked
+    allowed2, err2 = guard.enforce("run_sdlc_crew", proof, approval_token=signed)
+    assert allowed2 is False
+    assert "nonce" in err2.lower() or "replay" in err2.lower()
+
+
+def test_low_tier_tool_not_hitl():
+    """Low-tier delegated tool does NOT require HITL approval."""
+    guard = _fresh_guard()
+    _, proof = _make_proof(
+        guard._manager, tool_names=("propose_patch",), tier="medium"
+    )
+    allowed, err = guard.enforce("propose_patch", proof)
+    assert allowed is True
+    assert err is None
+
+
+def test_hitl_required_flag():
+    """hitl_required() correctly reports which tools need HITL."""
+    guard = _fresh_guard()
+    assert guard.hitl_required("run_sdlc_crew") is True   # high tier
+    assert guard.hitl_required("git_commit") is True       # high tier
+    assert guard.hitl_required("propose_patch") is False   # medium tier
+    assert guard.hitl_required("memory_store_fact") is False  # medium tier
+    assert guard.hitl_required("search_sdlc_context") is False  # not delegated
 
 
 # ---------------------------------------------------------------------------

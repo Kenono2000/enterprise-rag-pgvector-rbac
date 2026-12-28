@@ -79,6 +79,9 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
    manifest drift invalidates cached authority decisions; `authorize_mcp_tool()` combines ACL
    + stale check.
 5. **Memory consolidation** with auditable contradiction supersession (deletion-with-receipts).
+   **Done in Batch-4** — `app/memory/supersession.py` `MemorySupersessionLog` with HMAC-signed
+   `SupersessionReceipt` records, `FactVersion` tracking, deletion-with-receipts,
+   tamper-evident chain verification.
 6. **SKILL.md provenance scanner** (already on quality-gate backlog; externally justified by Data
    Security v2 Part 4).
 7. **Attribution-vs-endorsement shield** (LLM07): new triad dimension + shield directive for
@@ -87,7 +90,10 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
    `endorsement_flags`; `enforce_grounding_gate` blocks overclaimed answers below
    `SHIELD_THRESHOLD` in strict mode.
 8. **Multi-agent taint firewall** (ASI07): MASIF-style opaque references so taint survives
-   handoffs (arXiv 2612.37946). Target: post-Batch-3.
+   handoffs (arXiv 2612.37946). **Done in Batch-4** — `app/mcp/taint_firewall.py`
+   `TaintFirewall` with opaque-reference taint propagation, per-reference taint labels,
+   peer authorization for tainted data, inter-agent handoff validation via
+   `RuntimeToolPEP.validate_inter_agent_handoff`.
 9. **Data-minimization detail levels** (Part 2/LLM02): consent-gated L1/L3/L5-style tiering.
    **Done in Batch-3** — `app/rag/data_minimization.py` `DataMinimizer` with `ConsentLevel`
    (NONE/L1/L3/L5), secret redaction + truncation at L3/L5; `minimize_for_consent()` applied
