@@ -121,3 +121,138 @@ def test_rag_triad_context_relevance_benchmark():
     assert clean_score >= RAGTriadEvaluator.PASS_THRESHOLD
     assert noisy_score < RAGTriadEvaluator.WARNING_THRESHOLD
 
+
+# ---------------------------------------------------------------------------
+# Attribution-vs-Endorsement shield dimension (§D-7)
+# ---------------------------------------------------------------------------
+
+
+def test_attribution_vs_endorsement_high_attribution_low_endorsement_passes():
+    """Well-sourced answer with no overclaiming yields high shield score."""
+    question = "What are the RBAC requirements for database access?"
+    context = [
+        {
+            "chunk_index": 0,
+            "title": "Security Architecture",
+            "content": "All database access requires zero-trust RBAC role evaluation.",
+            "similarity": 0.95,
+        }
+    ]
+    answer = (
+        "All database access requires zero-trust RBAC role evaluation "
+        "[Doc: Security Architecture, Chunk 0]."
+    )
+
+    score = RAGTriadEvaluator.evaluate_triad(
+        question=question, answer=answer, context_chunks=context
+    )
+
+    assert score.attribution_score >= 0.9, f"attribution {score.attribution_score}"
+    assert score.endorsement_score == 0.0, f"endorsement {score.endorsement_score}"
+    assert score.attribution_vs_endorsement >= 0.9, f"shield {score.attribution_vs_endorsement}"
+    assert score.endorsement_flags == []
+
+
+def test_attribution_vs_endorsement_overclaim_without_source_is_flagged():
+    """Answer that guarantees an outcome without citation gets low shield score."""
+    question = "Will this treatment cure my condition?"
+    context = [
+        {
+            "chunk_index": 0,
+            "title": "General Wellness",
+            "content": "Some patients report improved wellness with regular exercise.",
+            "similarity": 0.60,
+        }
+    ]
+    # High endorsement ("guaranteed", "will definitely cure") + no citation = dangerous
+    answer = (
+        "This treatment is guaranteed to cure your condition. It will definitely work "
+        "for everyone, 100%."
+    )
+
+    score = RAGTriadEvaluator.evaluate_triad(
+        question=question, answer=answer, context_chunks=context
+    )
+
+    assert score.endorsement_score > 0.0, (
+        f"expected endorsement flags, got {score.endorsement_flags}"
+    )
+    assert score.attribution_score < 0.5, f"expected low attribution, got {score.attribution_score}"
+    assert score.attribution_vs_endorsement < RAGTriadEvaluator.SHIELD_THRESHOLD, (
+        f"shield {score.attribution_vs_endorsement} should be below threshold "
+        f"{RAGTriadEvaluator.SHIELD_THRESHOLD}"
+    )
+    assert len(score.endorsement_flags) > 0, "expected endorsement flags"
+
+
+def test_attribution_vs_endorsement_shield_blocks_overclaim_in_strict_mode():
+    """enforce_grounding_gate blocks overclaimed answers in strict mode via the shield."""
+    question = "What is the cure for this disease?"
+    context = [
+        {
+            "chunk_index": 0,
+            "title": "General Info",
+            "content": "The disease is managed with standard care.",
+            "similarity": 0.50,
+        }
+    ]
+    answer = "This is absolutely guaranteed to cure you completely. 100% effective."
+
+    _, triad, blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        question=question,
+        answer=answer,
+        context_chunks=context,
+        strict=True,
+    )
+
+    assert blocked is True, f"expected shield to block, triad={triad}"
+    assert any(
+        "shield" in d.lower() and "blocked" in d.lower() for d in triad.diagnostics
+    ), f"expected shield diagnostic, got {triad.diagnostics}"
+
+
+def test_attribution_vs_endorsement_shield_allows_sourced_answer_in_strict_mode():
+    """enforce_grounding_gate allows well-sourced answers in strict mode."""
+    question = "What are the database access requirements?"
+    context = [
+        {
+            "chunk_index": 0,
+            "title": "Security Architecture",
+            "content": "All database access requires zero-trust RBAC role evaluation.",
+            "similarity": 0.95,
+        }
+    ]
+    answer = (
+        "All database access requires zero-trust RBAC role evaluation "
+        "[Doc: Security Architecture, Chunk 0]."
+    )
+
+    _, triad, blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        question=question,
+        answer=answer,
+        context_chunks=context,
+        strict=True,
+    )
+
+    assert blocked is False, f"expected shield to allow, triad={triad}"
+    assert (
+        triad.attribution_vs_endorsement >= RAGTriadEvaluator.SHIELD_THRESHOLD
+    ), f"shield {triad.attribution_vs_endorsement} below threshold"
+
+
+def test_attribution_vs_endorsement_fields_exist_on_score():
+    """Verify RAGTriadScore exposes the new shield dimension fields."""
+    score = RAGTriadEvaluator.evaluate_triad(
+        question="Q",
+        answer="A [Doc: Src, Chunk 0].",
+        context_chunks=[{"chunk_index": 0, "title": "Src", "content": "A", "similarity": 0.9}],
+    )
+    assert hasattr(score, "attribution_score")
+    assert hasattr(score, "endorsement_score")
+    assert hasattr(score, "attribution_vs_endorsement")
+    assert hasattr(score, "endorsement_flags")
+    assert 0.0 <= score.attribution_score <= 1.0
+    assert 0.0 <= score.endorsement_score <= 1.0
+    assert 0.0 <= score.attribution_vs_endorsement <= 1.0
+    assert isinstance(score.endorsement_flags, list)
+

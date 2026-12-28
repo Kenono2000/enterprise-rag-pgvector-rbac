@@ -29,6 +29,8 @@ decisions are kept so nothing dangles.
 |---|---|
 | #10 Test-suite stability pass — Windows tmp-flake root cause + fix | `tests/conftest.py` — monkeypatch `cleanup_dead_symlinks` to swallow transient `PermissionError`/`OSError` during `tmp_path` teardown on Windows |
 | #1 Mutation lab for RAG & SDLC pipelines (100% kill rate) | `scripts/mutation_lab.py` + `tests/test_mutation_lab.py` — fault-injection probes for 9 defenses across RAG (prompt injection, grounding gate, RBAC sanitizer, output sanitization, rate limit) and SDLC (AST forbidden calls, secret scanner, scope guard, supply chain audit) pipelines |
+| #2 Shielded RAG: attribution-vs-endorsement dimension (§D-7) | `quality-gate/quality_gate/rag_guardrails.py` — new `RAGTriadScore` shield fields (`attribution_score`, `endorsement_score`, `attribution_vs_endorsement`, `endorsement_flags`), `RAGTriadEvaluator.evaluate_attribution_vs_endorsement()`, `SHIELD_THRESHOLD` block in `enforce_grounding_gate`; tests in `tests/test_deep_eval.py` |
+| #7 Guardrail-metrics change-point monitor (+routing-volume note) | `app/change_point_monitor.py` — `ChangePointMonitor` (rolling-window mean-shift detection for composite_score, faithfulness, attribution_vs_endorsement, gate_blocked, endorsement_flags_count) and `RoleVolumeMonitor` (per-role query-volume anomaly detection per SECURITY.md annex); tests in `tests/test_change_point_monitor.py` |
 | MCP gateway auth enforcement — unauthenticated MCP requests rejected with 401 | `app/main.py` — `_MCPAuthMiddleware` on `mcp_http_app` when `REQUIRE_GOOGLE_AUTH=true` |
 
 ---
@@ -52,12 +54,12 @@ decisions are kept so nothing dangles.
 | # | Item | Origin | Repo | Effort | Score |
 |---|---|---|---|---|---|
 | 1 | ~~Mutation lab for RAG & SDLC pipelines~~ | research | rag+qg | M | 13 | **done** — Batch 2 #1 |
-| 2 | Shielded RAG: attribution-vs-endorsement dimension (§D-7) | research | rag | S–M | 12 |
+| 2 | ~~Shielded RAG: attribution-vs-endorsement dimension (§D-7)~~ | research | rag | S–M | 12 | **done** — Batch 2 #2 |
 | 3 | MCP stale-authority gate (§D-4, arXiv 2612.25397) | research | rag+qg | M | 12 |
 | 4 | Consent-gated data-minimization tiers (§D-9) | innovation | rag | M | 12 |
 | 5 | Provenance-grounded action authorization — staged epic (§D-3) | research | qg+rag | L | 12 |
 | 6 | Semantic response cache w/ poisoning defenses | innovation | rag | M | 11 |
-| 7 | Guardrail-metrics change-point monitor (+routing-volume note) | innovation | rag | M | 11 |
+| 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
 | 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
 | 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
 | 10 | ~~Test-suite stability pass~~ | new | rag | S–M | 11 | **done** — see Batch 2 completed below |

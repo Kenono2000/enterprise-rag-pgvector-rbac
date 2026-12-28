@@ -259,14 +259,14 @@ async def test_mcp_gateway_routes_to_gcp(monkeypatch):
                 "similarity": 0.97,
             }
         ]
-        mock_llm.return_value = "Follow GCP security standards."
+        mock_llm.return_value = "Follow GCP security standards [Doc: GCP Standards, Chunk 0]."
 
         result = await search_sdlc_context(
             question="What are GCP standards?",
             user_roles=["engineer"],
         )
 
-        assert "Follow GCP security standards." in result
+        assert "Follow GCP security standards" in result
         assert "GCP Standards" in result
         assert mock_gcp_search.called
 
@@ -298,14 +298,16 @@ async def test_mcp_gateway_routes_to_databricks(monkeypatch):
                 "similarity": 0.93,
             }
         ]
-        mock_llm.return_value = "Unity catalog policies are enforced."
+        mock_llm.return_value = (
+            "Unity catalog policies are enforced [Doc: Databricks Governance, Chunk 0]."
+        )
 
         result = await search_sdlc_context(
             question="What are Databricks policies?",
             user_roles=["engineer"],
         )
 
-        assert "Unity catalog policies are enforced." in result
+        assert "Unity catalog policies are enforced" in result
         assert "Databricks Governance" in result
         assert mock_dbx_search.called
 
