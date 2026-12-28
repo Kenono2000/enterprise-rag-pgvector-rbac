@@ -67,10 +67,12 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
    acceptable risk while on managed Neon - revisit if self-hosting.
 3. **Task-scoped delegated identity** (LLM03/ASI03): standing bearer auth separated from per-task
    agent authority with JIT synthesis (AgentGuard/CapProof pattern, arXiv 2612.36688/2612.28569).
-   **Stage 1 done in Batch-4** — `app/auth/delegated_identity.py` `DelegatedIdentityManager`
-   JIT-synthesizes a HMAC-signed, TTL-bounded `CapProof` + `TaskScopedIdentity`; fail-closed verify
-   rejects tampered/expired/replayed proofs. Stages 2–5 (AgentGuard middleware, HITL gating,
-   audit log, e2e tests) remain as part of the staged epic.
+   **Stages 1–2 done in Batch-4** — `app/auth/delegated_identity.py` `DelegatedIdentityManager`
+   JIT-synthesizes a HMAC-signed, TTL-bounded `CapProof` + `TaskScopedIdentity`; `app/auth/agent_guard.py`
+   `AgentGuard` enforces CapProof on MCP/SDLC tool boundaries (fail-closed when a CapProof is
+   presented); `app/mcp/gateway.py` accepts `cap_proof` on delegated tools; `agent/workflow.py`
+   checks CapProof on `apply_patches`/`finalize`. Opt-in in Stage 2; mandatory from Stage 3.
+   Stages 3–5 (HITL gating, audit log, e2e tests) remain as part of the staged epic.
 4. **MCP stale-authority gate**: invalidate cached approvals/ratings when a tool's manifest hash
    changes ("The Name Is Not the Tool", arXiv 2612.25397). **Done in Batch-3** —
    `app/mcp/stale_authority.py` `StaleAuthorityGate` binds tool authority to manifest hash;

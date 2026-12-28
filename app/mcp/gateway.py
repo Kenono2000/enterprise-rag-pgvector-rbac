@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agent.guardrails import PolicyEngine, SlidingWindowRateLimiter, TokenCircuitBreaker
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+from app.auth.agent_guard import agent_guard
 from app.auth.jwks import verify_google_token
 from app.auth.role_mapper import extract_roles, sanitize_roles_for_query
 from app.db.adapters import get_vector_search_adapter
@@ -1354,6 +1355,7 @@ async def propose_patch(
     patch_content: str,
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,
+    cap_proof: Optional[str] = None,
 ) -> str:
     """
     Submit a code patch for review.
@@ -1363,6 +1365,8 @@ async def propose_patch(
     - patch_content: The patch content.
     - auth_token: Optional Google ID token to verify submitter identity.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
+    - cap_proof: Optional delegated CapProof (Stage 2, §D-3) authorizing this
+      autonomous patch proposal. Standing bearer auth alone is insufficient.
     """
     t_start = time.perf_counter()
     validated = MCPPatchRequest(
@@ -1404,6 +1408,24 @@ async def propose_patch(
             error=acl_err,
         )
         return err_msg
+    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+    # CapProof enforcement is opt-in in Stage 2: when a cap_proof is presented
+    # it must be valid; absence is allowed (graceful rollout, mandatory from
+    # Stage 3).
+    if cap_proof is not None:
+        guard_allowed, guard_err = agent_guard.enforce("propose_patch", cap_proof)
+        if not guard_allowed:
+            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            err_msg = f"⛔ {guard_err}"
+            tracer.record_mcp_tool_execution(
+                tool_name="propose_patch",
+                parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
+                result=err_msg,
+                roles=caller_roles,
+                duration_ms=duration_ms,
+                error="DelegatedAuthorityRequired",
+            )
+            return err_msg
 
     allowed_rate, remaining_reqs, retry_after = mcp_rate_limiter.allow_request(submitter)
     if not allowed_rate:
@@ -1496,6 +1518,7 @@ async def run_sdlc_crew(
     issue_description: str = "",
     auth_token: Optional[str] = None,
     user_roles: Optional[List[str]] = None,
+    cap_proof: Optional[str] = None,
 ) -> str:
     """
     Assemble and kick off the CrewAI SDLC multi-agent crew (`Architect -> Auditor -> Triager`)
@@ -1540,6 +1563,21 @@ async def run_sdlc_crew(
             error=acl_err,
         )
         return res
+    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+    if cap_proof is not None:
+        guard_allowed, guard_err = agent_guard.enforce("run_sdlc_crew", cap_proof)
+        if not guard_allowed:
+            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            res = f"⛔ {guard_err}"
+            tracer.record_mcp_tool_execution(
+                tool_name="run_sdlc_crew",
+                parameters={"issue_title": validated.issue_title, **attribution},
+                result=res,
+                roles=roles,
+                duration_ms=duration_ms,
+                error="DelegatedAuthorityRequired",
+            )
+            return res
 
     allowed_rate, remaining_reqs, retry_after = mcp_rate_limiter.allow_request(caller_key)
     if not allowed_rate:
@@ -2098,6 +2136,7 @@ async def memory_store_fact(
     source: str = "agent",
     auth_token: Optional[str] = None,
     user_roles: Optional[list[str]] = None,
+    cap_proof: Optional[str] = None,
 ) -> str:
     """
     Store a durable cross-agent memory fact (key/value) with a semantic embedding,
@@ -2110,6 +2149,8 @@ async def memory_store_fact(
     - source: Provenance label (agent name, tool, or 'chat').
     - auth_token: Optional Google ID token.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
+    - cap_proof: Optional delegated CapProof (Stage 2, §D-3) authorizing this
+      memory write. Standing bearer auth alone is insufficient.
     """
     t_start = time.perf_counter()
     validated = MCPMemoryFactRequest(
@@ -2140,6 +2181,19 @@ async def memory_store_fact(
             result=res, roles=roles, duration_ms=duration_ms, error=acl_err,
         )
         return res
+    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+    if cap_proof is not None:
+        guard_allowed, guard_err = agent_guard.enforce("memory_store_fact", cap_proof)
+        if not guard_allowed:
+            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            res = f"⛔ {guard_err}"
+            tracer.record_mcp_tool_execution(
+                tool_name="memory_store_fact",
+                parameters={"key": validated.key, **attribution},
+                result=res, roles=roles, duration_ms=duration_ms,
+                error="DelegatedAuthorityRequired",
+            )
+            return res
 
     allowed_rate, _, retry_after = mcp_rate_limiter.allow_request(caller_key)
     if not allowed_rate:
@@ -2281,6 +2335,7 @@ async def memory_cleanup(
     older_than_days: int = 30,
     auth_token: Optional[str] = None,
     user_roles: Optional[list[str]] = None,
+    cap_proof: Optional[str] = None,
 ) -> str:
     """
     Purge shared-chat messages older than ``older_than_days`` to bound table
@@ -2291,6 +2346,8 @@ async def memory_cleanup(
       (default 30, range 1..3650).
     - auth_token: Optional Google ID token.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
+    - cap_proof: Optional delegated CapProof (Stage 2, §D-3) authorizing this
+      destructive memory cleanup. Standing bearer auth alone is insufficient.
     """
     t_start = time.perf_counter()
     validated = MCPMemoryCleanupRequest(
@@ -2322,6 +2379,19 @@ async def memory_cleanup(
             result=res, roles=roles, duration_ms=duration_ms, error=acl_err,
         )
         return res
+    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+    if cap_proof is not None:
+        guard_allowed, guard_err = agent_guard.enforce("memory_cleanup", cap_proof)
+        if not guard_allowed:
+            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            res = f"⛔ {guard_err}"
+            tracer.record_mcp_tool_execution(
+                tool_name="memory_cleanup",
+                parameters={"older_than_days": validated.older_than_days, **attribution},
+                result=res, roles=roles, duration_ms=duration_ms,
+                error="DelegatedAuthorityRequired",
+            )
+            return res
 
     allowed_rate, _, retry_after = mcp_rate_limiter.allow_request(caller_key)
     if not allowed_rate:
@@ -2369,6 +2439,7 @@ async def memory_store_summary(
     message_count: Optional[int] = None,
     auth_token: Optional[str] = None,
     user_roles: Optional[list[str]] = None,
+    cap_proof: Optional[str] = None,
 ) -> str:
     """
     Store a rolling summary of a long thread as an agent-memory fact keyed
@@ -2382,6 +2453,8 @@ async def memory_store_summary(
     - message_count: Number of raw messages the summary covers.
     - auth_token: Optional Google ID token.
     - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
+    - cap_proof: Optional delegated CapProof (Stage 2, §D-3) authorizing this
+      memory write. Standing bearer auth alone is insufficient.
     """
     t_start = time.perf_counter()
     validated = MCPMemorySummaryRequest(
@@ -2417,6 +2490,19 @@ async def memory_store_summary(
             result=res, roles=roles, duration_ms=duration_ms, error=acl_err,
         )
         return res
+    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+    if cap_proof is not None:
+        guard_allowed, guard_err = agent_guard.enforce("memory_store_summary", cap_proof)
+        if not guard_allowed:
+            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+            res = f"⛔ {guard_err}"
+            tracer.record_mcp_tool_execution(
+                tool_name="memory_store_summary",
+                parameters={"thread_id": validated.thread_id, **attribution},
+                result=res, roles=roles, duration_ms=duration_ms,
+                error="DelegatedAuthorityRequired",
+            )
+            return res
 
     allowed_rate, _, retry_after = mcp_rate_limiter.allow_request(caller_key)
     if not allowed_rate:

@@ -45,7 +45,7 @@ decisions are kept so nothing dangles.
 
 | Item | Where it landed | Status |
 |---|---|---|
-| #5 Provenance-grounded action authorization — staged epic Stage 1 (§D-3) | `app/auth/delegated_identity.py` — `DelegatedIdentityManager` JIT-synthesizes a HMAC-signed, TTL-bounded `CapProof` (capability proof) + `TaskScopedIdentity` separating standing bearer auth from per-task agent authority; fail-closed verify rejects tampered/expired/replayed proofs; tests in `tests/test_delegated_identity.py` | Stage 1 of 5 done (core synthesis + verify). Stages 2–5 (AgentGuard middleware, HITL gating, audit log, e2e tests) remain. |
+| #5 Provenance-grounded action authorization — staged epic Stage 2 (§D-3) | `app/auth/agent_guard.py` — `AgentGuard` middleware enforcing CapProof on MCP/SDLC tool boundaries (propose_patch, run_sdlc_crew, memory_store_fact, memory_cleanup, memory_store_summary, workspace_write, git_commit, pytest_exec); `app/mcp/gateway.py` — `cap_proof` param on delegated MCP tools (opt-in enforcement); `agent/workflow.py` — CapProof check on `apply_patches`/`finalize` nodes (opt-in); tests in `tests/test_agent_guard.py` | Stage 2 of 5 done (core enforcement + MCP + SDLC integration). Stages 3–5 (HITL gating, audit log, e2e tests) remain. |
 
 ---
 
@@ -71,7 +71,7 @@ decisions are kept so nothing dangles.
 | 2 | ~~Shielded RAG: attribution-vs-endorsement dimension (§D-7)~~ | research | rag | S–M | 12 | **done** — Batch 2 #2 |
 | 3 | ~~MCP stale-authority gate (§D-4, arXiv 2612.25397)~~ | research | rag+qg | M | 12 | **done** — Batch 3 #3 |
 | 4 | ~~Consent-gated data-minimization tiers (§D-9)~~ | innovation | rag | M | 12 | **done** — Batch 3 #4 |
-| 5 | ~~Provenance-grounded action authorization — staged epic (§D-3)~~ | research | qg+rag | L | 12 | **Stage 1 done (Batch 4 #5)** — `app/auth/delegated_identity.py` core TaskScopedIdentity + CapProof + JIT synthesis + fail-closed verify; stages 2–5 (AgentGuard middleware, HITL gating, audit log, e2e tests) remain |
+| 5 | ~~Provenance-grounded action authorization — staged epic (§D-3)~~ | research | qg+rag | L | 12 | **Stage 2 done (Batch 4 #5)** — `app/auth/delegated_identity.py` (Stage 1: TaskScopedIdentity + CapProof + JIT synthesis) + `app/auth/agent_guard.py` (Stage 2: AgentGuard middleware enforcing CapProof on MCP/SDLC tool boundaries); stages 3–5 (HITL gating, audit log, e2e tests) remain |
 | 6 | ~~Semantic response cache w/ poisoning defenses~~ | innovation | rag | M | 11 | **done** — Batch 3 #6 |
 | 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
 | 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |

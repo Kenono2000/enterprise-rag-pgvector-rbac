@@ -40,6 +40,7 @@ from quality_gate.maturity import FactoryReadinessReport as FactoryReadinessRepo
 from agent.guardrails import PolicyEngine, TokenCircuitBreaker
 from agent.parser import SDLCEvent, parse_github_webhook
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
+from app.auth.agent_guard import agent_guard
 from app.db import chat_completion
 from app.observability import tracer
 
@@ -1398,6 +1399,11 @@ class AgentState(TypedDict):
     preflight_skip: NotRequired[bool]
     already_present_files: NotRequired[List[str]]
     outcome_status: NotRequired[Optional[str]]
+    # Stage 2 (§D-3): provenance-grounded delegated authority. CapProof minted JIT
+    # by DelegatedIdentityManager and verified by AgentGuard before autonomous
+    # agent actions (apply_patches, finalize/git_commit). Optional in Stage 2
+    # (graceful rollout); mandatory from Stage 3.
+    cap_proof: NotRequired[Optional[str]]
 
 
 # ---------------------------------------------------------------------------
@@ -2029,6 +2035,23 @@ class LangGraphSDLCWorkflow:
         priv_err = PolicyEngine.verify_node_tool_privilege("apply_patches", "workspace_write")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
+        # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+        # CapProof enforcement is opt-in in Stage 2: when a cap_proof is present
+        # in state it must be valid; absence is allowed (graceful rollout).
+        cap_proof = state.get("cap_proof")
+        if cap_proof is not None:
+            guard_allowed, guard_err = agent_guard.enforce("workspace_write", cap_proof)
+            if not guard_allowed:
+                logger.warning("AgentGuard blocked apply_patches: %s", guard_err)
+                task_out = self.crew.record_task(
+                    self.crew.ARCHITECT,
+                    "apply_patches",
+                    guard_err,
+                    status="failed",
+                )
+                trace = list(state.get("crew_trace") or [])
+                trace.append(task_out.model_dump())
+                return {"error": guard_err, "crew_trace": trace}
         snapshots = dict(state.get("file_snapshots") or {})
         # On repair retries, restore the clean pre-patch tree so the LLM's repaired
         # search/replace snippets match the original files.
@@ -2690,6 +2713,16 @@ class LangGraphSDLCWorkflow:
         priv_err = PolicyEngine.verify_node_tool_privilege("finalize", "git_commit")
         if priv_err:
             raise PermissionError("; ".join(priv_err))
+        # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
+        cap_proof = state.get("cap_proof")
+        if cap_proof is not None:
+            guard_allowed, guard_err = agent_guard.enforce("git_commit", cap_proof)
+            if not guard_allowed:
+                logger.warning("AgentGuard blocked finalize/git_commit: %s", guard_err)
+                return {
+                    "error": guard_err,
+                    "outcome_status": "blocked_delegated_authority",
+                }
         event = state["event"]
         branch = state["branch"]
         patches = state["patches"]
