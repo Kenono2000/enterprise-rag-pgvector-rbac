@@ -25,7 +25,15 @@ crewai==1.15.45
 crewai-core==1.15.45
 crewai-tools==1.15.45
 fastapi>=0.165.0
-fastmcp>=3.2.0
+# Floor raised Dec 2026 (README §11 rows 1/28): >=3.4.17 patches the four
+# Dec-22 GHSA bundle advisories on the 3.x line (GHSA-6hqr-xhrp-282v,
+# GHSA-c2xp-w798-5c6j, GHSA-qj57-rjw3-rgx3, GHSA-rr78-9cpj-xghq) and stays
+# below the FastMCP 4 major (gateway code targets the 3.x API).
+# RESIDUAL RISK (row 1): CVE-2026-156830 auth-flag bypass still affects
+# <=4.2.7 - mitigated structurally because app/mcp/gateway.py never registers
+# tools with enabled=False. Revisit a major bump to fastmcp>=4.2.11 once the
+# gateway is re-validated against the FastMCP 4 API.
+fastmcp>=3.4.17,<4
 firebase_admin==7.7.0
 google-auth>=2.30.0
 google-cloud-aiplatform>=1.60.0
@@ -56,4 +64,4 @@ streamlit==1.65.0
 tenacity>=9.1.4
 testcontainers==4.15.0
 uvicorn==0.54.0
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@2611292a94b6e7e6b99ebefb3f25a257adf53b03
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4764364b752e1986112a5c40a90c376a7b16dec5

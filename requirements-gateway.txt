@@ -1,6 +1,9 @@
 # Gateway variant of the dependency SOURCE OF TRUTH - see the requirements.txt
 # header for the full policy (immutable SHAs, atomic four-surface bumps).
-fastmcp>=3.2.0
+# See requirements.txt header for the floor rationale + residual-risk note
+# (CVE-2026-156830 needs >=4.2.8; mitigated while the gateway avoids
+# enabled=False registrations; FastMCP 4 major bump pending re-validation).
+fastmcp>=3.4.17,<4
 asyncpg==0.32.0
 azure-core>=1.30.0
 azure-search-documents>=11.4.0
@@ -11,4 +14,4 @@ langgraph>=1.2.24
 openai>=2.30.0,<3.0.0
 PyJWT==2.15.1
 python-dotenv==1.2.4
-quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@2611292a94b6e7e6b99ebefb3f25a257adf53b03
+quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4764364b752e1986112a5c40a90c376a7b16dec5
