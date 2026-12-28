@@ -27,6 +27,7 @@ python scripts/ingest.py <path> --roles '["engineer"]'
 python -m uvicorn app.main:app --port 8000
 python -m streamlit run streamlit_app.py
 python -m agent status                    # SDLC CLI
+python -m streamlit run scripts/rbac_viz_lab.py   # RBAC teaching lab (fixture data only, no DB/network)
 ```
 
 ## Hard rules (do not violate)
@@ -58,7 +59,8 @@ python -m agent status                    # SDLC CLI
 - Full suite green (`python -m pytest -q`); add a regression test naming the CVE/control fixed.
 - `ruff check --select E,W,F,I,B,S` clean on touched files.
 - Security-relevant changes: update the matching `tests/test_*2026*.py` safeguard row and, if the
-  behavior is contractual, `README.md` §4/§11.
+  behavior is contractual, `README.md` §4/§11. Standards mapping lives in
+  `docs/OWASP_2026_ALIGNMENT.md` - update its rows/gap register in the same commit as any control change.
 - Dependency changes: atomic four-surface bump + hygiene tests (rule 1).
 
 ## Incident intake & SDLC flow (quick map)

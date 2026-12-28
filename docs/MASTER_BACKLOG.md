@@ -1,0 +1,82 @@
+# Master Backlog — consolidated, ranked queue
+
+**Scope:** `enterprise-rag-pgvector-rbac` (this repo) + its pinned companion package `quality-gate` (v0.2.2).
+**Date:** 2026-12-28. **Consolidates:** every suggestion from both original backlog lists, the crosswalk gap
+register (§D in `docs/OWASP_2026_ALIGNMENT.md`), and everything newly surfaced during Batch 1 work.
+
+Maintenance rule: any new control or renamed safeguard updates the matching row here in the same commit;
+gaps live only in this doc (no silent drift between docs, backlog, and code). Done items and session-open
+decisions are kept so nothing dangles.
+
+---
+
+## ✅ Completed this session (Batch 1)
+
+| Item | Where it landed |
+|---|---|
+| OWASP 2026 alignment crosswalk (LLM01–10:2026, ASI01–10:2026, DataSec v2) | `docs/OWASP_2026_ALIGNMENT.md` |
+| Randomized provenance fences + cache-hygiene doctrine | `agent/quality_control.py` nonce closers + `SECURITY.md` fencing & cache-hygiene section |
+| RBAC teaching lab (improvement numbers, demo scenario, starvation explainer) | `scripts/rbac_viz_lab.py` + 7 tests *(slots-panel removed per your call)* |
+| Vector access-pattern privacy annex | `SECURITY.md` annex |
+
+**Open decisions:**
+- (a) whole-lab removal vs keep (standing question — slots-panel already removed; lab scope still undecided)
+- (b) commit Batch 1 now or continue accumulating before committing
+
+---
+
+## 🆕 New since the last consolidation
+
+| Item | Source | Repo | Effort | Score |
+|---|---|---|---|---|
+| SKILL.md provenance scanner — block auto-exec setup scripts / unknown registries in agent skill manifests | crosswalk §D-6; DataSec v2 **Part 4** (skills/plugins explicitly in scope) | quality-gate | M | 11 |
+| Test-suite stability pass — root-cause the Windows tmp-flake pattern (transient failed/error runs vanishing on rerun); CI-trust item | observed this session | rag | S–M | 11 |
+| FastMCP 4 gateway re-validation + floor raise — revalidate against FastMCP 4 API, then `>=4.2.11`, closing residual CVE-2026-156830 (README §11 row-1 risk note stays until done) | requirements note + README §11 row 1 | rag | M | 10 |
+| System-prompt-extraction resistance suite — regression probes for persona/system-prefix leakage (LLM08:2026 gap) | crosswalk §D-1 | rag | S | 10 |
+| Embedding-space probes — membership/inversion testing if ever self-hosting engines (documented accepted-risk posture on managed Neon meanwhile) | crosswalk §D-2 (LLM09) | rag | M | 8 (deferred) |
+| *(folded, not separate)* per-role query-volume routing monitoring → absorbed into Change-point monitor scope | `SECURITY.md` annex note | rag | — | — |
+
+---
+
+## 📋 Full pending queue (ranked, E+S+R ≤15)
+
+| # | Item | Origin | Repo | Effort | Score |
+|---|---|---|---|---|---|
+| 1 | Mutation lab for RAG & SDLC pipelines | research | rag+qg | M | 13 |
+| 2 | Shielded RAG: attribution-vs-endorsement dimension (§D-7) | research | rag | S–M | 12 |
+| 3 | MCP stale-authority gate (§D-4, arXiv 2612.25397) | research | rag+qg | M | 12 |
+| 4 | Consent-gated data-minimization tiers (§D-9) | innovation | rag | M | 12 |
+| 5 | Provenance-grounded action authorization — staged epic (§D-3) | research | qg+rag | L | 12 |
+| 6 | Semantic response cache w/ poisoning defenses | innovation | rag | M | 11 |
+| 7 | Guardrail-metrics change-point monitor (+routing-volume note) | innovation | rag | M | 11 |
+| 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
+| 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
+| 10 | Test-suite stability pass | new | rag | S–M | 11 |
+| 11 | Synthetic-adversary scheduler | innovation | rag | M | 10 |
+| 12 | Memory consolidation w/ auditable supersession (§D-5) | innovation | rag | M | 10 |
+| 13 | FastMCP 4 re-validation + floor raise (CVE-2026-156830) | new | rag | M | 10 |
+| 14 | System-prompt-extraction regression suite (§D-1) | new | rag | S | 10 |
+| 15 | Statistical model-promotion harness | innovation | rag | S–M | 9 |
+| 16 | Findings-first report mode (TriageGuard pattern) | research | qg+rag | M | 9 |
+| 17 | Values-aware care metrics (DemenCare rubric) | research | rag | M | 9 |
+| 18 | Prompt-as-code registry w/ canary rollout | innovation | rag | M | 9 |
+| 19 | Embedding-space probes (deferred posture, §D-2) | new | rag | M | 8 |
+
+### Suggested sequencing
+- **Batch 2:** #1 → #2 → #7, with **#10 stability folded in first** as a trust prerequisite.
+- **Batch 3:** #3 → #4 → #6.
+- **Batch 4:** #5 staged epic + #8/#11/#12.
+- **Opportunistic:** #9/#13/#14 whenever their repos are next touched.
+- **Capacity allows:** #15–#19.
+
+### Notes on ranking
+- Scores combine Effort + Severity + Risk (E+S+R ≤15); lower effort and higher risk/severity rank higher.
+- #19 is explicitly deferred (accepted managed-Neon risk; revisit only if self-hosting embedding engines).
+- §D references point to rows in `docs/OWASP_2026_ALIGNMENT.md` Section D.
+
+---
+
+## Open decisions (still standing)
+
+1. **RBAC teaching-lab scope:** whole-lab removal vs keep (slots-panel already removed per your call; final scope undecided).
+2. **Batch-1 commit:** commit the completed Batch 1 items now, or continue accumulating before committing.

@@ -138,7 +138,7 @@ LIMIT $8;                                           -- final fused top-k
 - **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
 - **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
 - **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event).
-- **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls.
+- **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls. Full crosswalk against the official **2026 editions** (LLM01–10:2026 incl. Hidden Context Exposure & Vector Weaknesses, ASI01–10:2026, GenAI Data Security Best Practices v2.0): [`docs/OWASP_2026_ALIGNMENT.md`](docs/OWASP_2026_ALIGNMENT.md).
 ## 5. Subsystems
 - **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K).
 - **RAG Triad evaluator:** Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`.
@@ -148,10 +148,11 @@ LIMIT $8;                                           -- final fused top-k
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
 - **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 - **Dependency supply-chain hygiene:** quality-gate pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input).
+- **RBAC teaching lab:** `scripts/rbac_viz_lab.py` — standalone Streamlit lab (`python -m streamlit run scripts/rbac_viz_lab.py`) projecting a seeded fixture embedding space to 2-D, coloring per-role authorized regions, and comparing the production in-DB pre-filter against the post-filter recall-starvation anti-pattern. Fixture-only (no DB/network); pure core unit-tested headlessly in `tests/test_viz_lab.py`.
 ## 6. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## 7. Testing
-- `python -m pytest -q` → **591 passed, 1 deselected** (`@pytest.mark.integration` deselected by default via `pytest.ini`; run `pytest -m integration` for the Docker pgvector container check; offline test config in `tests/conftest.py` sets `SKIP_STARTUP_SCAN=true`; retry backoff sleep and streaming LLM test are mocked offline; de-vendoring is complete - the entire suite runs against the pinned installed `quality-gate` v0.2.1+, with pin consistency, shadow resolution, and a re-vendoring detector guarded by `tests/test_dependency_hygiene_2026.py`).
+- `python -m pytest -q` → **599 passed, 1 deselected** (`@pytest.mark.integration` deselected by default via `pytest.ini`; run `pytest -m integration` for the Docker pgvector container check; offline test config in `tests/conftest.py` sets `SKIP_STARTUP_SCAN=true`; retry backoff sleep and streaming LLM test are mocked offline; de-vendoring is complete - the entire suite runs against the pinned installed `quality-gate` v0.2.1+, with pin consistency, shadow resolution, and a re-vendoring detector guarded by `tests/test_dependency_hygiene_2026.py`).
 - `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution via `quality_gate/ai_governance/validators.py` `os.walk` pruning of `SKIP_DIRS`).
 ## 8. Interview Q and A
 | Question | Answer |
@@ -163,7 +164,7 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | Why HITL in SDLC? | Code patches run on an isolated branch/PR bounded by tests; high-risk files require human approval before merge. |
 | How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 ## 9. Key Numbers
-~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **591 tests pass** · 30-case replay **1.000** · AMM maturity **100/100 (Level 5)**.
+~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **599 tests pass** · 30-case replay **1.000** · AMM maturity **100/100 (Level 5)**.
 ## 10. Quick Start
 Configure `.env` (e.g., `DATABASE_URL`, OAuth/JWKS, and embedding API keys) before starting the API/UI:
 ```bash
@@ -172,13 +173,14 @@ python -m pytest -q                    # 1. test suite
 docker compose up -d                   # 2. PG18 + pgvector (auto-loads schema.sql)
 python -m uvicorn app.main:app --port 8000   # 3. FastAPI + FastMCP (/mcp)
 python -m streamlit run streamlit_app.py     # 4. Streamlit UI (:8501)
+python -m streamlit run scripts/rbac_viz_lab.py   # 4b. RBAC teaching lab (fixtures only)
 python -m agent status                 # 5. SDLC CLI
 ```
 ## 11. Verification and Test Suite
 Note: Commit `66e86eb` condensed prior `## 2.c`/`## 7.c` tables (`1f77a91`, rows 1–10); rows below track new material gaps identified in the Dec 20–22, 2026 safeguard review (no source edits applied).
 | # | Safeguard / Gap (Dec 20–22, 2026) | Status vs Repo A | Recommended Control and Target | Source |
 |---|---|---|---|---|
-| 1 | **FastMCP `enabled` auth bypass (`CVE-2026-156830`, `<=4.2.7`)** | Open floor: `requirements.txt` and `requirements-gateway.txt` allow `fastmcp>=3.2.0` (`uv.lock` omits `fastmcp`); no regression test in `tests/*2026*.py` (`gateway.py` does not call `from_function(enabled=...)`) | Pin `fastmcp>=4.2.8` and add auth-flag regression test | [NVD CVE-2026-156830](https://nvd.nist.gov/vuln/detail/CVE-2026-156830) |
+| 1 | **FastMCP `enabled` auth bypass (`CVE-2026-156830`, `<=4.2.7`)** | Floor raised Dec 2026 to `fastmcp>=3.4.17,<4` (patches the four GHSA bundle advisories on 3.x, verified against the installed 3.4.17); residual: `CVE-2026-156830` still requires `>=4.2.8` - mitigated structurally (`gateway.py` does not call `from_function(enabled=...)`); risk note inline in both requirements files | Re-validate gateway against FastMCP 4 API, then raise floor to `>=4.2.11` and add auth-flag regression test | [NVD CVE-2026-156830](https://nvd.nist.gov/vuln/detail/CVE-2026-156830) |
 | 2 | **MCP interpreter unauth HTTP RCE (`CVE-2026-155815`, `1.2.4–1.2.5`)** | Mitigated structurally (`CVE-2026-95858` non-loopback bind guard + `ASTPolicyGate`), gap: not listed in `SupplyChainAuditGate` / `tests/test_safeguards_2026_daily.py` | Add `mcp-python-interpreter` `1.2.4–1.2.5` to supply-chain scan + test | [NVD CVE-2026-155815](https://nvd.nist.gov/vuln/detail/CVE-2026-155815) |
 | 3 | **MCP CLI sibling-prefix path escape (`CVE-2026-155816`, `CVE-2026-25871`, `<=0.2.5`)** | Partial: `tests/*2026*.py` test `../` and encoded traversal, gap: no sibling-prefix confinement test (`/app` vs `/app2`) | Add sibling-prefix path-jail test to `tests/test_safeguards_2026_daily.py` | [NVD CVE-2026-155816](https://nvd.nist.gov/vuln/detail/CVE-2026-155816), [NVD CVE-2026-25871](https://nvd.nist.gov/vuln/detail/CVE-2026-25871) |
 | 4 | **LangGraph Postgres/SQLite dotted namespace crossover (`CVE-2026-115883`)** | Partial: `langgraph-checkpoint==4.3.2` in `uv.lock`; custom `PostgresCheckpointSaver` validates `thread_id`, gap: no dotted-namespace test or `langgraph-checkpoint-postgres<3.1.3` supply-chain rule | Add namespace-label isolation test + `DEP` check for `<3.1.3` | [NVD CVE-2026-115883](https://nvd.nist.gov/vuln/detail/CVE-2026-115883) |
