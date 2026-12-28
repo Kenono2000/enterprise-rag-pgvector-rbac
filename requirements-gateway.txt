@@ -1,9 +1,9 @@
 # Gateway variant of the dependency SOURCE OF TRUTH - see the requirements.txt
 # header for the full policy (immutable SHAs, atomic four-surface bumps).
-# See requirements.txt header for the floor rationale + residual-risk note
-# (CVE-2026-156830 needs >=4.2.8; mitigated while the gateway avoids
-# enabled=False registrations; FastMCP 4 major bump pending re-validation).
-fastmcp>=3.4.17,<4
+# See requirements.txt header for the floor rationale: >=4.2.11 closes CVE-2026-156830
+# auth-flag bypass (affected <=4.2.7). Gateway re-validated against FastMCP 4 API
+# with zero code changes; no residual risk remains.
+fastmcp>=4.2.11
 asyncpg==0.32.0
 azure-core>=1.30.0
 azure-search-documents>=11.4.0

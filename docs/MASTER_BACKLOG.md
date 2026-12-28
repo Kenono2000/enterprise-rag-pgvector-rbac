@@ -55,6 +55,7 @@ decisions are kept so nothing dangles.
 | Item | Where it landed |
 |---|---|
 | #9 SKILL.md provenance scanner (§D-6) | `quality-gate/quality_gate/skill_scanner.py` — `SkillManifestScanner` blocks auto-exec setup scripts (curl|bash, wget|bash, python -c), unknown/unknown container registries, and EtherHiding smart-contract C2 patterns in agent skill manifests; integrated into `QualityControlPipeline` via `scan_skill_manifest()` for `SKILL.md` files; `tests/test_skill_scanner.py` (18 tests) |
+| #13 FastMCP 4 re-validation + floor raise (CVE-2026-156830) | `requirements.txt` / `requirements-gateway.txt` — `fastmcp>=4.2.11` (was `>=3.4.17,<4`); CVE-2026-156830 resolved (fixed in `>=4.2.8`); gateway re-validated against FastMCP 4 API with zero code changes; README §11 row 1 marked done |
 
 ---
 
@@ -65,7 +66,6 @@ decisions are kept so nothing dangles.
 | Item | Source | Repo | Effort | Score |
 |---|---|---|---|---|
 | Test-suite stability pass — root-cause the Windows tmp-flake pattern (transient failed/error runs vanishing on rerun); CI-trust item | observed this session | rag | S–M | 11 |
-| FastMCP 4 gateway re-validation + floor raise — revalidate against FastMCP 4 API, then `>=4.2.11`, closing residual CVE-2026-156830 (README §11 row-1 risk note stays until done) | requirements note + README §11 row 1 | rag | M | 10 |
 | System-prompt-extraction resistance suite — regression probes for persona/system-prefix leakage (LLM08:2026 gap) | crosswalk §D-1 | rag | S | 10 |
 | Embedding-space probes — membership/inversion testing if ever self-hosting engines (documented accepted-risk posture on managed Neon meanwhile) | crosswalk §D-2 (LLM09) | rag | M | 8 (deferred) |
 | *(folded, not separate)* per-role query-volume routing monitoring → absorbed into Change-point monitor scope | `SECURITY.md` annex note | rag | — | — |
@@ -88,7 +88,7 @@ decisions are kept so nothing dangles.
 | 10 | ~~Test-suite stability pass~~ | new | rag | S–M | 11 | **done** — see Batch 2 completed below |
 | 11 | ~~Synthetic-adversary scheduler~~ | innovation | rag | M | 10 | **done** — Batch 4 #11 |
 | 12 | ~~Memory consolidation w/ auditable supersession (§D-5)~~ | innovation | rag | M | 10 | **done** — Batch 4 #12 |
-| 13 | FastMCP 4 re-validation + floor raise (CVE-2026-156830) | new | rag | M | 10 |
+| 13 | ~~FastMCP 4 re-validation + floor raise (CVE-2026-156830)~~ | new | rag | M | 10 | **done** — Batch 5 #13 |
 | 14 | System-prompt-extraction regression suite (§D-1) | new | rag | S | 10 |
 | 15 | Statistical model-promotion harness | innovation | rag | S–M | 9 |
 | 16 | Findings-first report mode (TriageGuard pattern) | research | qg+rag | M | 9 |
