@@ -90,7 +90,7 @@ decisions are kept so nothing dangles.
 | 13 | ~~FastMCP 4 re-validation + floor raise (CVE-2026-156830)~~ | new | rag | M | 10 | **done** — Batch 5 #13 |
 | 14 | ~~System-prompt-extraction regression suite (§D-1)~~ | new | rag | S | 10 | **done** — Batch 5 #14 |
 | 15 | Statistical model-promotion harness | innovation | rag | S–M | 9 |
-| 16 | Findings-first report mode (TriageGuard pattern) | research | qg+rag | M | 9 |
+| 16 | ~~Findings-first report mode (TriageGuard pattern)~~ | research | qg+rag | M | 9 | **done** — Batch 5 #16 |
 | 17 | Values-aware care metrics (DemenCare rubric) | research | rag | M | 9 |
 | 18 | Prompt-as-code registry w/ canary rollout | innovation | rag | M | 9 |
 | 19 | Embedding-space probes (deferred posture, §D-2) | new | rag | M | 8 |
