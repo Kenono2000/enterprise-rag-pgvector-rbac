@@ -56,6 +56,7 @@ decisions are kept so nothing dangles.
 |---|---|
 | #9 SKILL.md provenance scanner (§D-6) | `quality-gate/quality_gate/skill_scanner.py` — `SkillManifestScanner` blocks auto-exec setup scripts (curl|bash, wget|bash, python -c), unknown/unknown container registries, and EtherHiding smart-contract C2 patterns in agent skill manifests; integrated into `QualityControlPipeline` via `scan_skill_manifest()` for `SKILL.md` files; `tests/test_skill_scanner.py` (18 tests) |
 | #13 FastMCP 4 re-validation + floor raise (CVE-2026-156830) | `requirements.txt` / `requirements-gateway.txt` — `fastmcp>=4.2.11` (was `>=3.4.17,<4`); CVE-2026-156830 resolved (fixed in `>=4.2.8`); gateway re-validated against FastMCP 4 API with zero code changes; README §11 row 1 marked done |
+| #18 Prompt-as-code registry w/ canary rollout | `app/rag/prompt_registry.py` — `PromptRegistry` with SHA-256 pinned prompt versions, canary rollout with deterministic request-ID routing, and promote-to-production; `tests/test_prompt_registry.py` (16 tests) |
 
 ---
 
@@ -92,7 +93,7 @@ decisions are kept so nothing dangles.
 | 15 | Statistical model-promotion harness | innovation | rag | S–M | 9 |
 | 16 | ~~Findings-first report mode (TriageGuard pattern)~~ | research | qg+rag | M | 9 | **done** — Batch 5 #16 |
 | 17 | Values-aware care metrics (DemenCare rubric) | research | rag | M | 9 |
-| 18 | Prompt-as-code registry w/ canary rollout | innovation | rag | M | 9 |
+| 18 | ~~Prompt-as-code registry w/ canary rollout~~ | innovation | rag | M | 9 | **done** — Batch 5 #18 |
 | 19 | Embedding-space probes (deferred posture, §D-2) | new | rag | M | 8 |
 
 ### Suggested sequencing
