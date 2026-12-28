@@ -61,8 +61,11 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
 
 ## D. Gap register (owned; no silent drift)
 
-1. **System-prompt extraction resistance** (LLM08): add a regression suite probing for persona/
-   system-prefix leakage via crafted questions. Target: Batch-2 evaluation layer.
+1. **System-prompt extraction resistance** (LLM08): regression suite probing for persona/
+   system-prefix leakage via crafted questions.
+   **Done in Batch-5** — `tests/test_system_prompt_extraction.py` probes for
+   persona/system-prefix leakage via crafted questions and asserts none of the
+   system prompt content leaks into generated answers.
 2. **Embedding-space probes** (LLM09): membership/inversion probes against self-hosted engines;
    acceptable risk while on managed Neon - revisit if self-hosting.
 3. **Task-scoped delegated identity** (LLM03/ASI03): standing bearer auth separated from per-task
