@@ -515,6 +515,48 @@ except Exception as exc:  # pragma: no cover - import-time guard
     mcp_http_app = None
     _mcp_build_err = exc
 
+# ---------------------------------------------------------------------------
+# MCP HTTP auth middleware — enforce Bearer auth on the Streamable MCP endpoint
+# ---------------------------------------------------------------------------
+#
+# FastMCP handles the JSON-RPC ``initialize`` method directly, bypassing
+# FastAPI's ``Depends(require_auth)`` on the secured router. Without middleware,
+# an unauthenticated MCP initialize returns 200 instead of 401. This middleware
+# closes that gap: when REQUIRE_GOOGLE_AUTH=true, every MCP request must carry a
+# valid Bearer token or it is rejected with 401 before reaching FastMCP.
+# Defense-in-depth: MCP tools also enforce per-tool RBAC via ``secured_mcp_tool``.
+
+
+if mcp_http_app is not None and os.getenv("REQUIRE_GOOGLE_AUTH", "false").lower() == "true":
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.responses import JSONResponse
+
+    from app.auth import jwks as _jwks
+
+    class _MCPAuthMiddleware(BaseHTTPMiddleware):
+        """Reject MCP requests without a valid Google Bearer token."""
+
+        async def dispatch(self, request, call_next):
+            auth = request.headers.get("authorization", "")
+            if not auth.startswith("Bearer "):
+                return JSONResponse(
+                    {"error": "Authorization header with a Bearer token is required"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            token = auth[len("Bearer "):].strip()
+            try:
+                _jwks.verify_google_token(token)
+            except Exception:
+                return JSONResponse(
+                    {"error": "Invalid or expired Google ID token"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+            return await call_next(request)
+
+    mcp_http_app.add_middleware(_MCPAuthMiddleware)
+
 
 def _log_quality_gate_provenance() -> None:
     """Log the active quality_gate package identity at boot (supply-chain provenance).

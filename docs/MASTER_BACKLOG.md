@@ -23,7 +23,15 @@ decisions are kept so nothing dangles.
 - (a) whole-lab removal vs keep → **removed** (lab + 7 tests deleted; AGENTS.md and README.md references cleaned up)
 - (b) commit Batch 1 now or continue accumulating before committing → **committing now** (this commit)
 
+## ✅ Completed this session (Batch 2)
+
+| Item | Where it landed |
+|---|---|
+| #10 Test-suite stability pass — Windows tmp-flake root cause + fix | `tests/conftest.py` — monkeypatch `cleanup_dead_symlinks` to swallow transient `PermissionError`/`OSError` during `tmp_path` teardown on Windows |
+| MCP gateway auth enforcement — unauthenticated MCP requests rejected with 401 | `app/main.py` — `_MCPAuthMiddleware` on `mcp_http_app` when `REQUIRE_GOOGLE_AUTH=true` |
+
 ---
+
 
 ## 🆕 New since the last consolidation
 
@@ -51,7 +59,7 @@ decisions are kept so nothing dangles.
 | 7 | Guardrail-metrics change-point monitor (+routing-volume note) | innovation | rag | M | 11 |
 | 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
 | 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
-| 10 | Test-suite stability pass | new | rag | S–M | 11 |
+| 10 | ~~Test-suite stability pass~~ | new | rag | S–M | 11 | **done** — see Batch 2 completed below |
 | 11 | Synthetic-adversary scheduler | innovation | rag | M | 10 |
 | 12 | Memory consolidation w/ auditable supersession (§D-5) | innovation | rag | M | 10 |
 | 13 | FastMCP 4 re-validation + floor raise (CVE-2026-156830) | new | rag | M | 10 |
