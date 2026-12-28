@@ -82,8 +82,13 @@ The codebase already cites several official names (e.g., `PromptInjectionSanitiz
    **Done in Batch-4** — `app/memory/supersession.py` `MemorySupersessionLog` with HMAC-signed
    `SupersessionReceipt` records, `FactVersion` tracking, deletion-with-receipts,
    tamper-evident chain verification.
-6. **SKILL.md provenance scanner** (already on quality-gate backlog; externally justified by Data
-   Security v2 Part 4).
+6. **SKILL.md provenance scanner** (§D-6, GenAI Data Security v2 Part 4 — skills/plugins
+   explicitly in scope).
+   **Done in Batch-5** — `quality-gate/quality_gate/skill_scanner.py` `SkillManifestScanner`
+   blocks auto-exec setup scripts (curl\|bash, wget\|bash, python -c), unknown/unknown
+   container registries, and EtherHiding smart-contract C2 patterns in SKILL.md agent skill
+   manifests; integrated into `QualityControlPipeline` via `scan_skill_manifest()` for
+   `SKILL.md` files.
 7. **Attribution-vs-endorsement shield** (LLM07): new triad dimension + shield directive for
    regulated/pastoral audiences (arXiv 2612.34833). **Done in Batch-2** — `RAGTriadScore`
    now carries `attribution_score`, `endorsement_score`, `attribution_vs_endorsement`,

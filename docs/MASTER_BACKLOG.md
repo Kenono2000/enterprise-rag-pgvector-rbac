@@ -50,6 +50,12 @@ decisions are kept so nothing dangles.
 | #11 Synthetic-adversary scheduler | `app/rag/synthetic_adversary.py` — `SyntheticAdversary` generates LLM01-10-aligned fault-injection probes (prompt injection, data exfiltration, privilege escalation, indirect injection); `AdversaryScheduler` schedules and executes probes against a user-supplied executor; tests in `tests/test_synthetic_adversary.py` |
 | #12 Memory consolidation w/ auditable supersession (§D-5) | `app/memory/supersession.py` — `MemorySupersessionLog` with HMAC-signed `SupersessionReceipt` records, `FactVersion` tracking, deletion-with-receipts, tamper-evident chain verification; tests in `tests/test_memory_supersession.py` |
 
+## ✅ Completed this session (Batch 5)
+
+| Item | Where it landed |
+|---|---|
+| #9 SKILL.md provenance scanner (§D-6) | `quality-gate/quality_gate/skill_scanner.py` — `SkillManifestScanner` blocks auto-exec setup scripts (curl|bash, wget|bash, python -c), unknown/unknown container registries, and EtherHiding smart-contract C2 patterns in agent skill manifests; integrated into `QualityControlPipeline` via `scan_skill_manifest()` for `SKILL.md` files; `tests/test_skill_scanner.py` (18 tests) |
+
 ---
 
 
@@ -58,7 +64,6 @@ decisions are kept so nothing dangles.
 
 | Item | Source | Repo | Effort | Score |
 |---|---|---|---|---|
-| SKILL.md provenance scanner — block auto-exec setup scripts / unknown registries in agent skill manifests | crosswalk §D-6; DataSec v2 **Part 4** (skills/plugins explicitly in scope) | quality-gate | M | 11 |
 | Test-suite stability pass — root-cause the Windows tmp-flake pattern (transient failed/error runs vanishing on rerun); CI-trust item | observed this session | rag | S–M | 11 |
 | FastMCP 4 gateway re-validation + floor raise — revalidate against FastMCP 4 API, then `>=4.2.11`, closing residual CVE-2026-156830 (README §11 row-1 risk note stays until done) | requirements note + README §11 row 1 | rag | M | 10 |
 | System-prompt-extraction resistance suite — regression probes for persona/system-prefix leakage (LLM08:2026 gap) | crosswalk §D-1 | rag | S | 10 |
@@ -79,7 +84,7 @@ decisions are kept so nothing dangles.
 | 6 | ~~Semantic response cache w/ poisoning defenses~~ | innovation | rag | M | 11 | **done** — Batch 3 #6 |
 | 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
 | 8 | ~~Multi-agent taint firewall, MASIF-style (§D-8)~~ | research | rag | M | 11 | **done** — Batch 4 #8 |
-| 9 | SKILL.md provenance scanner (§D-6) | new | qg | M | 11 |
+| 9 | ~~SKILL.md provenance scanner (§D-6)~~ | new | qg | M | 11 | **done** — Batch 5 #9 |
 | 10 | ~~Test-suite stability pass~~ | new | rag | S–M | 11 | **done** — see Batch 2 completed below |
 | 11 | ~~Synthetic-adversary scheduler~~ | innovation | rag | M | 10 | **done** — Batch 4 #11 |
 | 12 | ~~Memory consolidation w/ auditable supersession (§D-5)~~ | innovation | rag | M | 10 | **done** — Batch 4 #12 |
