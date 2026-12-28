@@ -41,6 +41,12 @@ decisions are kept so nothing dangles.
 | #4 Consent-gated data-minimization tiers (§D-9) | `app/rag/data_minimization.py` — `DataMinimizer` with L1/L3/L5 tiers, `ConsentLevel.from_str()`, secret redaction + truncation at L3/L5; tests in `tests/test_data_minimization.py` |
 | #6 Semantic response cache w/ poisoning defenses | `app/rag/semantic_cache.py` — `SemanticResponseCache` keyed by query+roles+tenant, re-validates against grounding gate before serve, expires by sensitivity class, LRU eviction; tests in `tests/test_semantic_cache.py` |
 
+## 🚧 In progress this session (Batch 4)
+
+| Item | Where it landed | Status |
+|---|---|---|
+| #5 Provenance-grounded action authorization — staged epic Stage 1 (§D-3) | `app/auth/delegated_identity.py` — `DelegatedIdentityManager` JIT-synthesizes a HMAC-signed, TTL-bounded `CapProof` (capability proof) + `TaskScopedIdentity` separating standing bearer auth from per-task agent authority; fail-closed verify rejects tampered/expired/replayed proofs; tests in `tests/test_delegated_identity.py` | Stage 1 of 5 done (core synthesis + verify). Stages 2–5 (AgentGuard middleware, HITL gating, audit log, e2e tests) remain. |
+
 ---
 
 
@@ -65,7 +71,7 @@ decisions are kept so nothing dangles.
 | 2 | ~~Shielded RAG: attribution-vs-endorsement dimension (§D-7)~~ | research | rag | S–M | 12 | **done** — Batch 2 #2 |
 | 3 | ~~MCP stale-authority gate (§D-4, arXiv 2612.25397)~~ | research | rag+qg | M | 12 | **done** — Batch 3 #3 |
 | 4 | ~~Consent-gated data-minimization tiers (§D-9)~~ | innovation | rag | M | 12 | **done** — Batch 3 #4 |
-| 5 | Provenance-grounded action authorization — staged epic (§D-3) | research | qg+rag | L | 12 |
+| 5 | ~~Provenance-grounded action authorization — staged epic (§D-3)~~ | research | qg+rag | L | 12 | **Stage 1 done (Batch 4 #5)** — `app/auth/delegated_identity.py` core TaskScopedIdentity + CapProof + JIT synthesis + fail-closed verify; stages 2–5 (AgentGuard middleware, HITL gating, audit log, e2e tests) remain |
 | 6 | ~~Semantic response cache w/ poisoning defenses~~ | innovation | rag | M | 11 | **done** — Batch 3 #6 |
 | 7 | ~~Guardrail-metrics change-point monitor (+routing-volume note)~~ | innovation | rag | M | 11 | **done** — Batch 2 #7 |
 | 8 | Multi-agent taint firewall, MASIF-style (§D-8) | research | rag | M | 11 |
