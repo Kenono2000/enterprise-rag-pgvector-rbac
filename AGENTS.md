@@ -27,7 +27,6 @@ python scripts/ingest.py <path> --roles '["engineer"]'
 python -m uvicorn app.main:app --port 8000
 python -m streamlit run streamlit_app.py
 python -m agent status                    # SDLC CLI
-python -m streamlit run scripts/rbac_viz_lab.py   # RBAC teaching lab (fixture data only, no DB/network)
 ```
 
 ## Hard rules (do not violate)

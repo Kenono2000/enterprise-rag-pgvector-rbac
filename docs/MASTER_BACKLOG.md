@@ -16,12 +16,12 @@ decisions are kept so nothing dangles.
 |---|---|
 | OWASP 2026 alignment crosswalk (LLM01–10:2026, ASI01–10:2026, DataSec v2) | `docs/OWASP_2026_ALIGNMENT.md` |
 | Randomized provenance fences + cache-hygiene doctrine | `agent/quality_control.py` nonce closers + `SECURITY.md` fencing & cache-hygiene section |
-| RBAC teaching lab (improvement numbers, demo scenario, starvation explainer) | `scripts/rbac_viz_lab.py` + 7 tests *(slots-panel removed per your call)* |
+| ~~RBAC teaching lab (improvement numbers, demo scenario, starvation explainer)~~ | ~~`scripts/rbac_viz_lab.py` + 7 tests~~ **removed** (whole-lab removal per your call) |
 | Vector access-pattern privacy annex | `SECURITY.md` annex |
 
-**Open decisions:**
-- (a) whole-lab removal vs keep (standing question — slots-panel already removed; lab scope still undecided)
-- (b) commit Batch 1 now or continue accumulating before committing
+**Open decisions (resolved at commit):**
+- (a) whole-lab removal vs keep → **removed** (lab + 7 tests deleted; AGENTS.md and README.md references cleaned up)
+- (b) commit Batch 1 now or continue accumulating before committing → **committing now** (this commit)
 
 ---
 

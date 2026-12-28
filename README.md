@@ -148,7 +148,6 @@ LIMIT $8;                                           -- final fused top-k
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
 - **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 - **Dependency supply-chain hygiene:** quality-gate pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input).
-- **RBAC teaching lab:** `scripts/rbac_viz_lab.py` — standalone Streamlit lab (`python -m streamlit run scripts/rbac_viz_lab.py`) projecting a seeded fixture embedding space to 2-D, coloring per-role authorized regions, and comparing the production in-DB pre-filter against the post-filter recall-starvation anti-pattern. Fixture-only (no DB/network); pure core unit-tested headlessly in `tests/test_viz_lab.py`.
 ## 6. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## 7. Testing
@@ -173,7 +172,6 @@ python -m pytest -q                    # 1. test suite
 docker compose up -d                   # 2. PG18 + pgvector (auto-loads schema.sql)
 python -m uvicorn app.main:app --port 8000   # 3. FastAPI + FastMCP (/mcp)
 python -m streamlit run streamlit_app.py     # 4. Streamlit UI (:8501)
-python -m streamlit run scripts/rbac_viz_lab.py   # 4b. RBAC teaching lab (fixtures only)
 python -m agent status                 # 5. SDLC CLI
 ```
 ## 11. Verification and Test Suite
