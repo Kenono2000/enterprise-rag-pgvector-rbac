@@ -1,1 +1,0 @@
-AUTH_TIMEOUT = 900

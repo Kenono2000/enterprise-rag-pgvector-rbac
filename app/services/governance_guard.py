@@ -690,19 +690,51 @@ def sanitize_untrusted_chunk(text: str) -> str:
     return _qg_sanitize_chunk(text)
 
 
+_GROUNDEDNESS_CITATION_RE = re.compile(r"\[Doc:\s*[^\]]+\]")
+_GROUNDEDNESS_STOPWORDS = frozenset(
+    {
+        "about", "after", "also", "always", "because", "been", "before",
+        "being", "both", "could", "does", "each", "even", "every", "from",
+        "have", "here", "into", "just", "like", "many", "might", "more",
+        "most", "much", "never", "only", "other", "over", "really", "should",
+        "some", "still", "such", "than", "that", "their", "them", "then",
+        "there", "these", "they", "this", "those", "through", "very", "were",
+        "what", "when", "where", "which", "while", "will", "with", "would",
+        "your",
+    }
+)
+
+
 def verify_groundedness(answer: str, chunks: list[str]) -> bool:
     """Verify answer tokens are grounded in authorized retrieved chunks."""
     if not chunks:
+        logger.warning(
+            "Groundedness check failed: no authorized chunks (answer_preview=%r)",
+            (answer or "")[:160],
+        )
         return False
     corpus = " ".join(chunks).lower()
+    cleaned_answer = _GROUNDEDNESS_CITATION_RE.sub(" ", answer or "").lower()
     tokens = [
         t
-        for t in re.findall(r"[a-z]{4,}", answer.lower())
-        if t not in {"with", "that", "this", "from"}
+        for t in re.findall(r"[a-z]{4,}", cleaned_answer)
+        if t not in _GROUNDEDNESS_STOPWORDS
     ]
     if not tokens:
         return True
-    return (sum(1 for t in tokens if t in corpus) / len(tokens)) >= 0.3
+    matched = sum(1 for t in tokens if t in corpus)
+    ratio = matched / len(tokens)
+    if ratio < 0.3:
+        logger.warning(
+            "Groundedness check failed: ratio=%.3f (%d/%d tokens) chunks=%d answer_preview=%r",
+            ratio,
+            matched,
+            len(tokens),
+            len(chunks),
+            (answer or "")[:160],
+        )
+        return False
+    return True
 
 
 def evaluate_rag_response(

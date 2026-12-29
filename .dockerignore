@@ -23,3 +23,38 @@ docs
 .agents
 .dsh-project-memory
 docker-compose.yml
+
+# --- Secrets: never copy service-account material into the image ---
+service_account.json
+secrets/
+
+# --- Dev-only tooling (not needed at runtime) ---
+agent/
+scripts/
+audit/
+validate/
+data-gym-cache/
+data/
+migration/
+libs/
+images/
+sdlc_harness/
+sdlc_harness_main.py
+.devcontainer/
+.vscode/
+.neon/
+
+# --- Repo metadata (not runtime files) ---
+Dockerfile
+docker-compose*.yml
+render.yaml
+requirements-gateway.txt
+package.json
+package-lock.json
+pytest.ini
+ruff.toml
+mypy.ini
+.python-version
+.quality-gate.yaml
+master.sql
+invite_friends_email.txt

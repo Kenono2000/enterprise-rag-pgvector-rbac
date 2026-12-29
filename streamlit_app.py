@@ -88,8 +88,10 @@ from app.db.llm import (
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 
-logging.basicConfig(level=logging.INFO)
+_log_level = os.getenv("LOG_LEVEL", "INFO").upper()
+logging.basicConfig(level=getattr(logging, _log_level, logging.INFO))
 logger = logging.getLogger(__name__)
+logger.info("Streamlit logging level set to %s", _log_level)
 
 # Ensure Google credentials exist (dynamically from st.secrets with local fallback)
 ensure_google_application_credentials()
@@ -1776,7 +1778,14 @@ def _render_rag_interface() -> None:
 
         injection_hits = PromptInjectionSanitizer.detect(prompt_input)
         if injection_hits:
-            st.error(f"⛔ Prompt injection detected: {'; '.join(injection_hits)}")
+            logger.warning(
+                "Blocked chat input matching prompt-injection rule(s): %s",
+                "; ".join(injection_hits),
+            )
+            st.error(
+                "⛔ Your message was blocked because it contains restricted "
+                "instruction or delimiter patterns."
+            )
             st.stop()
 
         prompt_input = PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -1943,7 +1952,15 @@ def _render_rag_interface() -> None:
                             rows = await DatabaseManager.secure_search(emb, roles, limit=5)
 
                     if not rows:
+                        logger.debug(
+                            "RAG UI debug: no rows returned for query=%r roles=%s backend=%s",
+                            prompt_input, roles, backend,
+                        )
                         return None
+                    logger.debug(
+                        "RAG UI debug: rows returned=%d for query=%r roles=%s backend=%s",
+                        len(rows), prompt_input, roles, backend,
+                    )
                     context = "\n\n".join(
                         f"[Doc: {r['title']}, Chunk {r.get('chunk_index', 0)}]:\n{r['content']}"
                         for r in rows
@@ -2065,6 +2082,10 @@ def _render_rag_interface() -> None:
                         "-- Query execution blocked: token consumption turned off by emergency "
                         "kill-switch or managed budget limit."
                     )
+                    logger.debug(
+                        "RAG UI debug: token blocked for query=%r caller=%s reason=%s",
+                        prompt_input, caller_id_curr, result.get('reason', 'unknown'),
+                    )
                 elif not result:
                     status.update(label="Access Denied / Not Found", state="error", expanded=False)
                     response_text = (
@@ -2073,6 +2094,10 @@ def _render_rag_interface() -> None:
                     )
                     st.markdown(response_text)
                     citations = []
+                    logger.debug(
+                        "RAG UI debug: result=None (no rows) for query=%r roles=%s",
+                        prompt_input, roles,
+                    )
                 else:
                     status.update(label="Response Streaming", state="complete", expanded=False)
                     # Conversational path uses a modestly warm sampling temperature to
@@ -2100,8 +2125,17 @@ def _render_rag_interface() -> None:
                             "Check `.env` (`OPENAI_API_KEY` / `AZURE_OPENAI_*` / `LLM_CHAT_MODEL`) "
                             "and restart the app. Mock placeholder output was suppressed."
                         )
+                        logger.debug(
+                            "RAG UI debug: LLM backend not ready for query=%r roles=%s",
+                            prompt_input, roles,
+                        )
                     response_text = raw_streamed
                     citations = result["rows"]
+                    if not raw_streamed:
+                        logger.debug(
+                            "RAG UI debug: empty raw_streamed answer for query=%r roles=%s",
+                            prompt_input, roles,
+                        )
                     if not st.session_state.get("_rag_modules_refreshed"):
                         _refresh_rag_modules()
                         st.session_state["_rag_modules_refreshed"] = True
@@ -2116,6 +2150,14 @@ def _render_rag_interface() -> None:
                             answer=response_text,
                             context_chunks=citations,
                         )
+                    )
+                    logger.debug(
+                        "RAG UI debug: enforce_grounding_gate #1 gate_blocked=%s "
+                        "triad=%s composite=%.3f context_rel=%.3f faith=%.3f ans_rel=%.3f "
+                        "diagnostics=%s",
+                        _ui_gate_blocked, _ui_triad.status, _ui_triad.composite_score,
+                        _ui_triad.context_relevance, _ui_triad.faithfulness,
+                        _ui_triad.answer_relevance, _ui_triad.diagnostics,
                     )
                     response_text, _ui_gate_blocked = enforce_citation_policy(
                         response_text,
@@ -2142,6 +2184,7 @@ def _render_rag_interface() -> None:
                             sanitize_fn=_sanitize_ui_regen,
                         )
                     )
+                    _draft_before_gov = response_text
                     _output_governance = evaluate_rag_response(
                         prompt=prompt_input,
                         draft_answer=response_text,
@@ -2149,6 +2192,15 @@ def _render_rag_interface() -> None:
                             str(r.get("content", "")) for r in citations
                         ],
                         domain=os.getenv("GOVERNANCE_DOMAIN") or None,
+                    )
+                    logger.debug(
+                        "RAG UI debug: evaluate_rag_response allowed=%s blocked=%s "
+                        "grounded=%s chunks=%d draft_preview=%r",
+                        _output_governance.allowed,
+                        _output_governance.blocked,
+                        _output_governance.grounded,
+                        len(citations),
+                        (_draft_before_gov or "")[:160],
                     )
                     if _output_governance.blocked:
                         response_text = (
@@ -2199,6 +2251,14 @@ def _render_rag_interface() -> None:
                             answer=response_text,
                             context_chunks=citations,
                         )
+                    )
+                    logger.debug(
+                        "RAG UI debug: enforce_grounding_gate #2 gate_blocked=%s "
+                        "triad=%s composite=%.3f context_rel=%.3f faith=%.3f ans_rel=%.3f "
+                        "diagnostics=%s",
+                        gate_blocked, triad_score.status, triad_score.composite_score,
+                        triad_score.context_relevance, triad_score.faithfulness,
+                        triad_score.answer_relevance, triad_score.diagnostics,
                     )
                     tracer.record_rag_triad(
                         question=prompt_input,

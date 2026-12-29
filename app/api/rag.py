@@ -392,6 +392,10 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     thinking_budget, context_max_tokens = _context_max_tokens(request)
 
     if not rows:
+        logger.debug(
+            "RAG API debug: no rows returned for query=%r user=%s roles=%s mode=%s",
+            request.question, caller_key, user.roles, request.mode,
+        )
         return RAGResponse(
             answer="No authorized documentation found for your verified role claims.",
             citations=[],
@@ -418,6 +422,14 @@ async def query_rag(request: RAGQueryRequest, response: Response):
         answer=sanitized_answer,
         context_chunks=rows,
     )
+    logger.debug(
+        "RAG API debug: enforce_grounding_gate gate_blocked=%s "
+        "triad=%s composite=%.3f context_rel=%.3f faith=%.3f ans_rel=%.3f "
+        "diagnostics=%s",
+        gate_blocked, triad_score.status, triad_score.composite_score,
+        triad_score.context_relevance, triad_score.faithfulness,
+        triad_score.answer_relevance, triad_score.diagnostics,
+    )
     if gate_blocked:
         logger.warning("RAG grounding gate blocked ungrounded response for caller=%s", caller_key)
     answer_text, gate_blocked = enforce_citation_policy(
@@ -430,6 +442,12 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     )
     answer_text = await _apply_answer_improvement(
         answer_text, rows, request.question, gate_blocked
+    )
+    logger.debug(
+        "RAG API debug: final answer length=%d gate_blocked=%s "
+        "triad_status=%s composite=%.3f",
+        len(answer_text or ""), gate_blocked, triad_score.status,
+        triad_score.composite_score,
     )
 
     p_tokens = len(prompt.split())

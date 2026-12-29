@@ -1,26 +1,15 @@
 services:
-  postgres:
-    image: pgvector/pgvector:pg18
-    container_name: zero_trust_pgvector
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-enterprise_rag}
-      POSTGRES_USER: ${POSTGRES_USER:-rag_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag_password}
+  app:
+    build: .
+    container_name: zero_trust_rag_app
+
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:8000:8000"   # FastAPI + MCP
+      - "127.0.0.1:8501:8501"   # Streamlit UI
     volumes:
-      - ./migration/schema.sql:/docker-entrypoint-initdb.d/init.sql:ro
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-volumes:
-  pgdata:
-
-
+      - .:/app               # live code sync (optional, useful during dev)
+    env_file:
+      - .env                 # all runtime settings come from .env
 
 # docker-compose up -d
 

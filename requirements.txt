@@ -21,10 +21,10 @@ asyncpg==0.32.0
 azure-core>=1.30.0
 azure-monitor-opentelemetry>=1.6.0
 azure-search-documents>=11.4.0
-crewai==1.15.45
-crewai-core==1.15.45
-crewai-tools==1.15.45
-fastapi>=0.165.0
+crewai==1.15.56
+crewai-core==1.15.56
+crewai-tools==1.15.56
+fastapi==0.170.3
 # Floor raised Dec 2026 (README §11 rows 1/28): >=3.4.17 patches the four
 # Dec-22 GHSA bundle advisories on the 3.x line (GHSA-6hqr-xhrp-282v,
 # GHSA-c2xp-w798-5c6j, GHSA-qj57-rjw3-rgx3, GHSA-rr78-9cpj-xghq).
@@ -35,25 +35,25 @@ fastmcp>=4.2.11
 firebase_admin==7.7.0
 google-auth>=2.30.0
 google-cloud-aiplatform>=1.60.0
-httpx>=0.27.1,<1.0.0
+httpx==0.28.1
 langchain_community==0.4.2
-langchain_core>=1.6.3
-langchain_openai>=1.6.2
+langchain_core==1.9.8
+langchain_openai==1.8.11
 langchain_text_splitters==1.1.3
-langgraph>=1.2.24
-numpy>=2.0.0,<3.0.0
-openai>=2.30.0,<3.0.0
-opentelemetry-api>=1.30.0
-opentelemetry-sdk>=1.30.0
-opentelemetry-exporter-otlp>=1.30.0
-opentelemetry-instrumentation-fastapi>=0.60b0
+langgraph==1.3.6
+numpy==2.4.6
+openai==2.54.0
+opentelemetry-api==1.46.2
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp==1.46.2
+opentelemetry-instrumentation-fastapi==0.67b2
 psycopg2_binary==2.9.13
-pydantic>=2.12.5,<2.13.0
+pydantic==2.12.5
 pydantic_settings==2.15.0
 PyJWT==2.15.1
-pypdf>=5.0.0
+pypdf==7.4.2
 pytest==9.1.1
-pytest-asyncio>=1.4.0,<2.0.0
+pytest-asyncio==1.5.0
 python-dotenv==1.2.4
 python_docx==1.2.0
 Requests==2.34.2
@@ -61,5 +61,19 @@ sentence_transformers==6.1.0
 streamlit==1.65.0
 tenacity>=9.1.4
 testcontainers==4.15.0
+# wrapt<1.14 imports inspect.formatargspec, removed in Python 3.11;
+# floor it so pip's resolver never backtracks to an incompatible release.
+wrapt>=1.15.0
+# Constrain transitive deps with wide ranges so pip's resolver stays tractable
+# (psutil backtracked through 20+ versions; watchdog through 20+ old releases;
+#  uv through 20+ old releases from crewai-cli).
+psutil>=5.9.0
+watchdog>=6.0.0
+uv>=0.14.0
+websockets==17.4
+youtube-transcript-api==1.2.6
+typer==0.12.0
+uuid_utils==1.3.0
+urllib3>=2.0.0
 uvicorn==0.54.0
 quality-gate @ git+https://github.com/Kenono2000/quality-gate.git@4764364b752e1986112a5c40a90c376a7b16dec5

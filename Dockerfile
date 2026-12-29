@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+
 # ============================================================================
 # Multi-Stage Production Dockerfile: Zero-Trust Enterprise RAG
 # Hardened, minimal footprint, running as unprivileged non-root user (UID 10001)
@@ -10,20 +12,28 @@ FROM python:3.11-slim AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
-    libpq-dev \
     curl \
+    git \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build
 
+# uv is ~5-10x faster than pip for resolution and install. It's already a
+# pinned dependency in requirements.txt; install it once here, then use it
+# for everything else. BuildKit cache mounts keep both pip's and uv's wheel
+# caches across builds so unchanged requirements reinstall in seconds.
+RUN pip install --no-cache-dir uv
+
 COPY requirements.txt .
 
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir --user -r requirements.txt
+RUN --mount=type=cache,target=/root/.cache/pip \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --user -r requirements.txt
 
 # ----------------------------------------------------------------------------
 # Stage 2: Hardened Runtime Container
@@ -38,7 +48,6 @@ ENV DEBIAN_FRONTEND=noninteractive \
 
 # Install minimal runtime dependencies and curl for health probes
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libpq5 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
@@ -54,6 +63,10 @@ COPY --from=builder --chown=appuser:appgroup /root/.local /home/appuser/.local
 # Copy application source code
 COPY --chown=appuser:appgroup . /app
 
+# Copy the start‑services wrapper script
+COPY start-services.sh /usr/local/bin/start-services.sh
+RUN chmod +x /usr/local/bin/start-services.sh
+
 # Switch to non-root user
 USER appuser
 
@@ -64,5 +77,5 @@ EXPOSE 8000 8501
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD curl -f http://localhost:8000/healthz || exit 1
 
-# Default entry point: FastAPI service
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Default entry point: runs both the FastAPI/MCP server and the Streamlit UI
+CMD ["start-services.sh"]

@@ -14,6 +14,7 @@
 - [8. Testing](#8-testing)
 - [9. Key Numbers](#9-key-numbers)
 - [10. Interview Q and A](#10-interview-q-and-a)
+- [11. Appendix Acronyms and Full Names](#11-appendix-acronyms-and-full-names)
 ## 1. Why It Exists
 - **Problem:** filtering vector results in Python *after* retrieval causes **recall starvation** (top-k misses valid docs) and leaks restricted data into the app/prompt.
 - **Fix:** push RBAC into the SQL pre-filter, make every default fail-closed, and guard the agents that run on top.
@@ -144,34 +145,29 @@ LIMIT $8;                                           -- final fused top-k
 - **FULL OUTER JOIN.** A chunk in both lists gets both RRF terms; a chunk in only one list gets a single term (a missing rank contributes `0` via `COALESCE`). Default `k=60` dampens top-rank dominance and is tunable via `rrf_k`. If the `tsv` column is missing or Postgres is too old, the code falls back to dual-query Python RRF.
 
 ## 5. Security and Guardrails
-- **Identity:** OAuth 2.0 PKCE + stateless HMAC-signed sessions (zero Redis; 15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`.
-- **RBAC:** one canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards.
-- **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
-- **Runtime tool PEP (`quality_gate.guardrails.RuntimeToolPEP`):** unified via `app/services/runtime_guard.py` (`validate_runtime_input` / `sanitize_runtime_output`) across `app/api/rag.py`, `app/main.py` (all shared memory routes), `app/mcp/gateway.py` (`pre_mcp_call_guard`, `post_mcp_call_guard`, `validate_mcp_tool_auth_posture`, and all free-text MCP tools), `agent/guardrails.py` (`PolicyEngine.validate_*` / `filter_tools_for_phase`), `agent/policy_governance.py` (`verify_node_tool_privilege`), and `app/mcp/taint_firewall.py` (`validate_handoff`).
-- **Prompt-injection defense:** retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations.
-- **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
-- **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event).
-- **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls. Full crosswalk against the official **2026 editions** (LLM01–10:2026 incl. Hidden Context Exposure & Vector Weaknesses, ASI01–10:2026, GenAI Data Security Best Practices v2.0): [`docs/OWASP_2026_ALIGNMENT.md`](docs/OWASP_2026_ALIGNMENT.md).
-**Table 5.1 — Daily AI safeguard and advisory gap review (Dec 29, 2026; no brand-new core LangChain/LangGraph/FastMCP/MCP CVEs published Dec 28–29, 2026; no source edits applied; commit `608ea3c` previously condensed the prior `§11` table from `c724a4e`).**
-| # | Safeguard / Gap | Status vs Repo A | Recommended Control and Target | Source |
-|---|---|---|---|---|
-| 1 | **`quality-gate` four-surface SHA pin lag (`4764364` vs `v0.2.2+` / `20cb98a`)** | **Open (material drift)** — local `.venv` resolves editable `quality-gate` `0.2.2` (with `skill_scanner.py`), but `requirements.txt`, `requirements-gateway.txt`, `.pre-commit-config.yaml`, and `.github/workflows/quality-gate.yml` still pin `4764364b752e1986112a5c40a90c376a7b16dec5` (ancestor of `v0.2.2`), omitting the `+15` Dec-2026 CVE ranges, `normalize-before-authorize`, attribution-vs-endorsement shield, and `SKILL.md` scanner on clean installs | Atomically bump all 4 surfaces to the immutable 40-hex commit SHA for `v0.2.2+` and re-run `tests/test_dependency_hygiene_2026.py` + `scripts/check_quality_gate_sync.py --strict` | `requirements.txt:65`, `tests/test_dependency_hygiene_2026.py` |
-| 2 | **F5 AI Guardrails / Red Team management-plane SSRF (`CVE-2026-144435`, CISA KEV Dec 9, 2026; prior advisory, newly flagged)** | **Open (regression gap)** — inline guardrail platforms can become SSRF pivot points when private URL flags (`CAI_MODERATOR_ALLOW_WORKFLOW_PRIVATE_URL=True`) are enabled; `RuntimeToolPEP`/`PolicyEngine.verify_safe_url_and_traversal` cover agent/tool URLs, gap: `tests/*2026*.py` lack an explicit management-plane/callback config test confirming no env/flag enables private-IP egress bypass | Add management-plane SSRF regression test asserting private/metadata URLs remain blocked across all config flags and document CISA KEV baseline | [NVD CVE-2026-144435](https://nvd.nist.gov/vuln/detail/CVE-2026-144435), [CSA Analysis](https://cloudsecurityalliance.org/blog/2026/12/09/f5-ai-guardrails-ssrf/) |
-| 3 | **`agentic-flow` MCP tool OS command injection (`CVE-2026-58195`, `<2.0.14`, CVSS 8.8; prior advisory, newly flagged)** | **Not used / watchlist** — `ruvnet/agentic-flow` interpolated MCP tool args into `execSync()`; Repo A enforces `validate_mcp_stdio_config`/`validate_shell_command`, gap: `agentic-flow<2.0.14` is unlisted in supply-chain rules | Add `agentic-flow<2.0.14` `DEP` note and keep zero-shell-interpolation invariant in MCP tools | [NVD CVE-2026-58195](https://nvd.nist.gov/vuln/detail/CVE-2026-58195) |
-| 4 | **LiteLLM `/public/mcp_hub` unauthenticated MCP enumeration (`CVE-2026-147683`, `1.81.9–<1.89.0`, CVSS 6.9; prior advisory, newly flagged)** | **Not used / test gap** — LiteLLM exposed internal MCP URLs/transports/auth types on `/public/mcp_hub`; Repo A mounts `/api/v1/gateway/metadata` on `@secured_router` (`app/main.py:1617`), gap: `tests/*2026*.py` assert 401 on `/api/v1/documents` only, not `/api/v1/gateway/metadata` | Add unauthenticated `401` regression check for `/api/v1/gateway/metadata` when `REQUIRE_GOOGLE_AUTH=true` + `litellm` range note | [NVD CVE-2026-147683](https://nvd.nist.gov/vuln/detail/CVE-2026-147683) |
-| 5 | **FastMCP M2M OAuth issuer binding (`GHSA-vqqp-x5qm-5qp4`, `<4.1.2`, Oct 2026; prior advisory)** | **Mitigated by floor** — `requirements.txt` and `requirements-gateway.txt` pin `fastmcp>=4.2.11` (closes `<4.1.2` and `CVE-2026-156830`); `PolicyEngine.validate_oauth_server_metadata` enforces issuer pinning | Retain floor `>=4.2.11` and track in `tests/test_safeguards_2026_daily.py` | [GHSA-vqqp-x5qm-5qp4](https://github.com/PrefectHQ/fastmcp/security/advisories/GHSA-vqqp-x5qm-5qp4) |
-| 6 | **Restored Dec 27–28 MCP advisories (`CVE-2026-160699` VoiceMode `<9.2.0`, `CVE-2026-160676` Magic Cloud MCP `<1.0.1`, `CVE-2026-160652` `drawio-mcp-server<2.6.0`, `CVE-2026-160584` `ecc-universal` `1.10.0–2.2.1`)** | **Open (restored from `c724a4e` rows 31–34)** — packages not used; `tests/*2026*.py` still lack (a) destructive `rmtree`/git-reset workspace+git-root confinement test (`agent/workflow.py:2629,2643`), (b) MCP dispatch-to-`TOOL_REQUIRED_ROLES` parity test, (c) WebSocket upgrade `Host`/`Origin` CSWSH parity test, and (d) MCP server-name strict-identifier hook test | Add the 4 regression tests in `tests/test_safeguards_2026_daily.py` and supply-chain range notes | [CVE-2026-160699](https://nvd.nist.gov/vuln/detail/CVE-2026-160699), [CVE-2026-160676](https://www.cve.org/CVERecord?id=CVE-2026-160676), [CVE-2026-160652](https://nvd.nist.gov/vuln/detail/CVE-2026-160652), [CVE-2026-160584](https://www.cve.org/CVERecord?id=CVE-2026-160584) |
-| 7 | **Recovery-aware prompt injection surviving rollback (`arXiv:2612.31782`, Dec 2026)** | **Open (restored from `c724a4e` row 35)** — `LangGraphSDLCWorkflow.rollback_patches` (`agent/workflow.py:2539`) and HMAC checkpoints exist, gap: no regression test asserts recovery scans for latent persistent side effects (scheduled jobs, outbox rows, altered memory summaries, or webhooks) created before rollback | Add post-rollback persistence audit verifying no dormant side effects survive recovery | [arXiv:2612.31782](https://arxiv.org/abs/2612.31782) |
-| 8 | **Cross-doc metric and status drift (`README.md` §8/§9 & `docs/OWASP_2026_ALIGNMENT.md`)** | **Open (doc hygiene)** — `pytest --collect-only -q` collects **781/782 tests (1 deselected)** vs stale `599` in §8/§9; `docs/OWASP_2026_ALIGNMENT.md` §A still cites removed `README §11 row 24` and lists §D-3 Stages 3–5 as pending while `docs/MASTER_BACKLOG.md` marks Batch-4 #5 done (and prior `c724a4e` rows 36–37 `arXiv:2612.25397`/`2612.37946` are now marked done in §D-4/§D-8) | Reconcile §8/§9 after next full `pytest -q` run and align `docs/OWASP_2026_ALIGNMENT.md` cross-references | `docs/OWASP_2026_ALIGNMENT.md`, `docs/MASTER_BACKLOG.md` |
+**Table 5.1 — Security controls, runtime guardrails, and compliance alignment.**
+| Layer | Controls |
+|---|---|
+| **Identity** | OAuth 2.0 PKCE + stateless HMAC-signed sessions (zero Redis; 15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`. |
+| **RBAC** | One canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards. |
+| **Zero AST dynamic execution** | No `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`). |
+| **Runtime tool PEP (`quality_gate.guardrails.RuntimeToolPEP`)** | Unified via `app/services/runtime_guard.py` (`validate_runtime_input` / `sanitize_runtime_output`) across `app/api/rag.py`, `app/main.py` (all shared memory routes), `app/mcp/gateway.py` (`pre_mcp_call_guard`, `post_mcp_call_guard`, `validate_mcp_tool_auth_posture`, and all free-text MCP tools), `agent/guardrails.py` (`PolicyEngine.validate_*` / `filter_tools_for_phase`), `agent/policy_governance.py` (`verify_node_tool_privilege`), and `app/mcp/taint_firewall.py` (`validate_handoff`). |
+| **Prompt-injection defense** | Retrieved chunks are untrusted — fenced with source tags, `PromptInjectionGuard` sanitizes, `GroundingGuardrail` rejects answers without verifiable `[Doc, Chunk]` citations. |
+| **Agent brakes** | 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.* |
+| **Output governance** | Moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event). |
+| **Framework alignment** | SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls. Full crosswalk against the official **2026 editions** (LLM01–10:2026 incl. Hidden Context Exposure & Vector Weaknesses, ASI01–10:2026, GenAI Data Security Best Practices v2.0): [`docs/OWASP_2026_ALIGNMENT.md`](docs/OWASP_2026_ALIGNMENT.md). |
 ## 6. Subsystems
-- **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K).
-- **RAG Triad evaluator:** Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`.
-- **FastMCP gateway:** Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers, and **22-method 1:1 functional parity** with the REST API across `RAG`, `Documents`, `Shared Memory`, `SDLC Agent`, `Observability`, and `Token Budget` (synced in both `migration/*.postman_collection.json` files).
-- **Observability:** OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, `X-Request-ID` response header propagation via `trace_http_requests` middleware, `Cache-Control: no-store` on `/health`, `/healthz`, and `/readyz` probes, plus audit tables.
-- **Single incident intake:** `POST /api/v1/incidents` accepts bugs, features, and incidents — **asynchronously** (202 + `incident_id`, durable outbox record, background LangGraph SDLC patch pipeline: propose → audit → test → PR → HITL on high-risk files) with outcome polling via `GET /api/v1/sdlc/status/{incident_id}`; the request thread is never blocked on the workflow.
-- **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
-- **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
-- **Dependency supply-chain hygiene:** quality-gate pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input).
+**Table 6.1 — Core platform subsystems, responsibilities, and integration points.**
+| Subsystem | Summary |
+|---|---|
+| **Hybrid ingestion and RAG** | 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K). |
+| **RAG Triad evaluator** | Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`. |
+| **FastMCP gateway** | Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers, and **22-method 1:1 functional parity** with the REST API across `RAG`, `Documents`, `Shared Memory`, `SDLC Agent`, `Observability`, and `Token Budget` (synced in both `migration/*.postman_collection.json` files). |
+| **Observability** | OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, `X-Request-ID` response header propagation via `trace_http_requests` middleware, `Cache-Control: no-store` on `/health`, `/healthz`, and `/readyz` probes, plus audit tables. |
+| **Single incident intake** | `POST /api/v1/incidents` accepts bugs, features, and incidents — **asynchronously** (202 + `incident_id`, durable outbox record, background LangGraph SDLC patch pipeline: propose → audit → test → PR → HITL on high-risk files) with outcome polling via `GET /api/v1/sdlc/status/{incident_id}`; the request thread is never blocked on the workflow. |
+| **Autonomous SDLC** | LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests). |
+| **Multi-cloud** | `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters. |
+| **Dependency supply-chain hygiene** | `quality-gate` pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input). |
 ## 7. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## 8. Testing
@@ -195,3 +191,49 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 | How do you defend against poisoned documents? | Treat retrieved chunks as untrusted: fence with source tags, run `PromptInjectionGuard` sanitization, and enforce `GroundingGuardrail` so answers without verifiable `[Doc, Chunk]` citations are rejected. |
 | How do you evaluate RAG quality and avoid "lost in the middle"? | `reorder_chunks_extremities()` places the highest-ranked chunks at the start and end of context, and the RAG Triad evaluator scores Context Relevance, Faithfulness, and Answer Relevance (`PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`). |
 | Why keep `audit/uv.lock` out of the repo root? | `requirements*.txt` is the authoritative install source pinned to one immutable 40-hex `quality-gate` SHA across four surfaces; moving the non-authoritative lockfile prevents hosters like Streamlit Cloud from auto-selecting it and dropping the pinned package. |
+## 11. Appendix Acronyms and Full Names
+**Table 11.1 — Acronyms and full names used in this README, grouped by category.**
+| Category | Acronym | Full Name |
+|---|---|---|
+| **AI and RAG** | LLM | Large Language Model |
+| **AI and RAG** | MCP | Model Context Protocol |
+| **AI and RAG** | RAG | Retrieval-Augmented Generation |
+| **AI and RAG** | RRF | Reciprocal Rank Fusion |
+| **AI and RAG** | HITL | Human-in-the-Loop |
+| **Security and Auth** | HMAC | Hash-Based Message Authentication Code |
+| **Security and Auth** | JWKS | JSON Web Key Set |
+| **Security and Auth** | JWT | JSON Web Token |
+| **Security and Auth** | OAuth | Open Authorization |
+| **Security and Auth** | PEP | Policy Enforcement Point |
+| **Security and Auth** | PII | Personally Identifiable Information |
+| **Security and Auth** | PKCE | Proof Key for Code Exchange |
+| **Security and Auth** | RBAC | Role-Based Access Control |
+| **Security and Auth** | RLS | Row-Level Security |
+| **Security and Auth** | SHA | Secure Hash Algorithm |
+| **Compliance and Standards** | HIPAA | Health Insurance Portability and Accountability Act |
+| **Compliance and Standards** | NIST | National Institute of Standards and Technology |
+| **Compliance and Standards** | OWASP | Open Worldwide Application Security Project |
+| **Compliance and Standards** | RFC | Request for Comments |
+| **Compliance and Standards** | RMF | Risk Management Framework |
+| **Compliance and Standards** | SOC | System and Organization Controls |
+| **Architecture and APIs** | ADR | Architecture Decision Record |
+| **Architecture and APIs** | API | Application Programming Interface |
+| **Architecture and APIs** | gRPC | Google Remote Procedure Call |
+| **Architecture and APIs** | HTTP | Hypertext Transfer Protocol |
+| **Architecture and APIs** | JSON | JavaScript Object Notation |
+| **Architecture and APIs** | REST | Representational State Transfer |
+| **Architecture and APIs** | SSE | Server-Sent Events |
+| **Architecture and APIs** | UI | User Interface |
+| **Database and Indexing** | CTE | Common Table Expression |
+| **Database and Indexing** | DB | Database |
+| **Database and Indexing** | GIN | Generalized Inverted Index |
+| **Database and Indexing** | HNSW | Hierarchical Navigable Small World |
+| **Database and Indexing** | RAM | Random-Access Memory |
+| **Database and Indexing** | SQL | Structured Query Language |
+| **DevOps and Tooling** | AMM | Autonomy Maturity Model |
+| **DevOps and Tooling** | AST | Abstract Syntax Tree |
+| **DevOps and Tooling** | CI | Continuous Integration |
+| **DevOps and Tooling** | CLI | Command-Line Interface |
+| **DevOps and Tooling** | OTLP | OpenTelemetry Protocol |
+| **DevOps and Tooling** | PR | Pull Request |
+| **DevOps and Tooling** | SDLC | Software Development Life Cycle |

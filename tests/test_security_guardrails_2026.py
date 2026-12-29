@@ -4,6 +4,7 @@ guardrails."""
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -251,3 +252,15 @@ async def test_mcp_propose_patch_blocks_diff_protected_paths_and_bad_cleanup(mon
         user_roles=["engineer"],
     )
     assert "⛔ Summary rejected" in summary_res
+
+
+def test_streamlit_prompt_injection_error_does_not_leak_raw_regexes():
+    """Ensure the Streamlit chat UI logs matched regex rules server-side instead of exposing
+    internal PromptInjectionSanitizer patterns to end users."""
+    source = (Path(__file__).resolve().parent.parent / "streamlit_app.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'st.error(f"⛔ Prompt injection detected:' not in source
+    assert "logger.warning(" in source
+    assert "Blocked chat input matching prompt-injection rule(s)" in source
+    assert "restricted " in source and "instruction or delimiter patterns" in source
