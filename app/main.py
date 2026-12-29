@@ -71,6 +71,7 @@ from app.db import (
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 from app.rag.runtime import api_token_breaker
+from app.services.runtime_guard import sanitize_runtime_output, validate_runtime_input
 
 
 def get_db() -> DatabaseManager:
@@ -1144,6 +1145,12 @@ async def memory_chat(request: MemoryChatRequest):
     visibility is governed by allowed_roles (defaults to the caller's roles).
     """
     user = current_user_ctx.get()
+    guard_violations = validate_runtime_input("memory_chat", {"message": request.message})
+    if guard_violations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Pre-execution guardrail blocked memory_chat: {'; '.join(guard_violations)}",
+        )
     thread_roles = sanitize_roles_for_query(
         request.allowed_roles
     ) if request.allowed_roles else list(user.roles)
@@ -1202,6 +1209,12 @@ async def memory_recall(request: MemoryRecallRequest):
     Fails closed to an empty result when the caller resolves to zero roles.
     """
     user = current_user_ctx.get()
+    guard_violations = validate_runtime_input("memory_recall", {"query": request.query})
+    if guard_violations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Pre-execution guardrail blocked memory_recall: {'; '.join(guard_violations)}",
+        )
     try:
         recall = await SharedMemoryStore.recall(
             query=request.query,
@@ -1209,6 +1222,12 @@ async def memory_recall(request: MemoryRecallRequest):
             top_k=request.top_k,
             scope=request.scope,
         )
+        for mem in recall.get("memories") or []:
+            if "value" in mem and isinstance(mem["value"], str):
+                mem["value"] = sanitize_runtime_output("memory_recall", mem["value"])
+        for msg in recall.get("chat_messages") or []:
+            if "content" in msg and isinstance(msg["content"], str):
+                msg["content"] = sanitize_runtime_output("memory_recall", msg["content"])
         return recall
     except Exception as exc:
         logger.warning("Shared memory recall deferred: %s", exc)
@@ -1232,6 +1251,16 @@ async def memory_store_fact(request: MemoryFactRequest):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Admin or Engineer role required to store agent memory facts.",
+        )
+    guard_violations = validate_runtime_input(
+        "memory_store_fact", {"key": request.key, "value": request.value}
+    )
+    if guard_violations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                f"Pre-execution guardrail blocked memory_store_fact: {'; '.join(guard_violations)}"
+            ),
         )
     fact_roles = sanitize_roles_for_query(
         request.allowed_roles
@@ -1304,6 +1333,17 @@ async def memory_store_summary_endpoint(request: MemorySummaryRequest):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: storing thread summaries requires admin or engineer role.",
+        )
+    guard_violations = validate_runtime_input(
+        "memory_store_summary", {"summary": request.summary}
+    )
+    if guard_violations:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Pre-execution guardrail blocked memory_store_summary: "
+                f"{'; '.join(guard_violations)}"
+            ),
         )
     try:
         summary_roles = (

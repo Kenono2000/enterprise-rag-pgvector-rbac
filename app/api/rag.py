@@ -38,7 +38,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
-from agent.guardrails import GroundingGuardrail, PolicyEngine, TokenCircuitBreaker
+from agent.guardrails import GroundingGuardrail, TokenCircuitBreaker
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
 from app.auth.dependencies import (
     UserIdentity,
@@ -63,6 +63,7 @@ from app.services.governance_guard import (
     evaluate_rag_response,
     provenance_headers,
 )
+from app.services.runtime_guard import validate_runtime_input
 
 logger = logging.getLogger(__name__)
 
@@ -162,22 +163,13 @@ def _apply_output_governance(
 
 
 async def _preflight_guardrails(request: RAGQueryRequest, user: UserIdentity) -> str:
-    """Run AST, prompt-injection, rate-limit, and token-budget checks."""
+    """Run unified RuntimeToolPEP, AST, SSRF, prompt-injection, rate-limit, and budget checks."""
     caller_key = user.email or user.sub or "anonymous"
-    ast_violations = [
-        v for v in PolicyEngine.verify_ast(request.question)
-        if not v.startswith("Syntax error in")
-    ]
-    if ast_violations:
+    guard_violations = validate_runtime_input("rag_query", {"question": request.question})
+    if guard_violations:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"AST security violation: {'; '.join(ast_violations)}",
-        )
-    injection_hits = PromptInjectionSanitizer.detect(request.question)
-    if injection_hits:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Prompt injection detected: {'; '.join(injection_hits)}",
+            detail=f"Pre-execution guardrail violation: {'; '.join(guard_violations)}",
         )
 
     allowed_rate, _rem_reqs, retry_after = api_rate_limiter.allow_request(caller_key)

@@ -21,6 +21,7 @@ load_dotenv(find_dotenv(), override=False)
 
 from fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from quality_gate.guardrails import RuntimeToolPEP
 
 from agent.guardrails import PolicyEngine, SlidingWindowRateLimiter, TokenCircuitBreaker
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
@@ -33,6 +34,7 @@ from app.db.manager import DatabaseManager
 from app.memory.store import SharedMemoryStore
 from app.observability import tracer
 from app.rag import ContextAssembler
+from app.services.runtime_guard import sanitize_runtime_output, validate_runtime_input
 
 logger = logging.getLogger(__name__)
 
@@ -796,12 +798,8 @@ def validate_mcp_tool_auth_posture(
     """
     Fail-closed guard against per-tool auth overrides or disabled client OAuth on
     privileged/non-read-only MCP tools (CVE-2026-115487 in genai-toolbox 0.26.0..1.14.0).
+    Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
     """
-    violations: List[str] = []
-    if allow_unauthenticated_override:
-        violations.append(
-            f"Blocked unauthenticated tool override on MCP tool '{tool_name}' (CVE-2026-115487)."
-        )
     ann = TOOL_ANNOTATIONS.get(tool_name, {})
     effective_roles = required_roles if required_roles is not None else TOOL_REQUIRED_ROLES.get(
         tool_name,
@@ -812,11 +810,14 @@ def validate_mcp_tool_auth_posture(
         or ann.get("destructiveHint") is True
         or any(r in {"admin", "engineer"} for r in (effective_roles or []))
     )
-    if not use_client_oauth and is_privileged:
-        violations.append(
-            f"Blocked UseClientOAuth=false on privileged MCP tool '{tool_name}' (CVE-2026-115487)."
-        )
-    return violations
+    return list(
+        RuntimeToolPEP.validate_mcp_tool_auth(
+            tool_name,
+            use_client_oauth=use_client_oauth,
+            allow_unauthenticated_override=allow_unauthenticated_override,
+            is_privileged=is_privileged,
+        ).violations
+    )
 
 
 def _resolve_tool_roles(
@@ -971,38 +972,23 @@ def pre_mcp_call_guard(
 ) -> List[str]:
     """
     Runtime MCP gateway pre-execution guardrail (`pre_mcp_call`) inspecting tool arguments
-    for indirect prompt injection (ASI01), dangerous AST execution (ASI05), and SSRF /
-    encoded path traversal (CVE-2026-32871 / ASI02) before the tool executes.
+    via the shared ``app.services.runtime_guard.validate_runtime_input`` parity layer.
     """
-    violations: List[str] = []
-    for field_name, value in inputs.items():
-        if not value:
-            continue
-        if check_injection and PromptInjectionSanitizer.detect(value):
-            violations.append(
-                f"[{tool_name}.{field_name}] Prompt injection pattern detected (ASI01)."
-            )
-        if check_ssrf:
-            for v in PolicyEngine.verify_safe_url_and_traversal(value):
-                violations.append(f"[{tool_name}.{field_name}] {v}")
-        if check_ast:
-            for v in PolicyEngine.verify_ast(value):
-                if not v.startswith("Syntax error in"):
-                    violations.append(f"[{tool_name}.{field_name}] {v}")
-    return violations
+    return validate_runtime_input(
+        tool_name,
+        inputs,
+        check_injection=check_injection,
+        check_ast=check_ast,
+        check_ssrf=check_ssrf,
+    )
 
 
 def post_mcp_call_guard(output_text: str) -> str:
     """
-    Runtime MCP gateway post-execution guardrail (`post_mcp_call`) scrubbing invisible
-    smuggling characters, Markdown/HTML exfiltration links, and raw secrets (LLM02 / ASI06)
-    before tool outputs re-enter the LLM agent context window.
+    Runtime MCP gateway post-execution guardrail (`post_mcp_call`) delegating to the
+    shared ``app.services.runtime_guard.sanitize_runtime_output`` parity layer.
     """
-    if not output_text:
-        return output_text
-    cleaned = PromptInjectionSanitizer.strip_invisible_chars(output_text)
-    cleaned = PromptInjectionSanitizer.neutralize_exfiltration_markdown(cleaned)
-    return SecretScanner.redact_secrets(cleaned)
+    return sanitize_runtime_output("mcp_output", output_text)
 
 
 def _sanitize_memory_payload(recall: Dict[str, Any]) -> Dict[str, Any]:
@@ -1078,15 +1064,12 @@ async def search_sdlc_context(
         )
         return res
 
-    from agent.guardrails import PolicyEngine
-
-    ast_violations = [
-        v for v in PolicyEngine.verify_ast(validated.question)
-        if not v.startswith("Syntax error in")
-    ]
-    if ast_violations:
+    pre_violations = pre_mcp_call_guard(
+        "search_sdlc_context", {"question": validated.question}
+    )
+    if pre_violations:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err = f"AST security violation: {'; '.join(ast_violations)}"
+        err = f"Pre-execution guardrail blocked search_sdlc_context: {'; '.join(pre_violations)}"
         res = f"⛔ {err}"
         tracer.record_mcp_tool_execution(
             tool_name="search_sdlc_context",
@@ -1458,21 +1441,16 @@ async def propose_patch(
         )
         return err_msg
 
-    # Deterministic patch security gate: block prompt injection, secrets, path traversal, SSRF, and
-    # dangerous AST calls
-    patch_violations: List[str] = []
-    if PromptInjectionSanitizer.detect(validated.patch_content):
-        patch_violations.append("Indirect prompt injection pattern detected in patch_content.")
+    # Deterministic patch security gate: unified RuntimeToolPEP + protected path + secrets
+    patch_violations: List[str] = pre_mcp_call_guard(
+        "propose_patch",
+        {"branch_name": validated.branch_name, "patch_content": validated.patch_content},
+    )
     patch_violations.extend(PolicyEngine.verify_protected_path(validated.branch_name))
     diff_targets = _extract_diff_target_paths(validated.patch_content)
     for diff_target in diff_targets:
         patch_violations.extend(PolicyEngine.verify_protected_path(diff_target))
-    patch_violations.extend(PolicyEngine.verify_safe_url_and_traversal(validated.patch_content))
     patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
-    patch_violations.extend(
-        v for v in PolicyEngine.verify_ast(validated.patch_content)
-        if not v.startswith("Syntax error in")
-    )
     if patch_violations:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
         err_detail = f"Patch security gate failed: {'; '.join(patch_violations)}"
@@ -1948,6 +1926,18 @@ async def memory_chat(
         )
         return res
 
+    pre_violations = pre_mcp_call_guard("memory_chat", {"message": validated.message})
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Pre-execution guardrail blocked memory_chat: {'; '.join(pre_violations)}"
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="memory_chat",
+            parameters={"message": validated.message, **attribution},
+            result=res, roles=roles, duration_ms=duration_ms, error=err,
+        )
+        return res
+
     try:
         # Thread visibility is governed by allowed_roles; default to the caller's
         # own roles so a new thread is at least visible to its creator.
@@ -2199,6 +2189,20 @@ async def memory_store_fact(
     if not allowed_rate:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
         err = f"Rate limit exceeded for caller '{caller_key}'. Retry after {retry_after}s."
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="memory_store_fact",
+            parameters={"key": validated.key, **attribution},
+            result=res, roles=roles, duration_ms=duration_ms, error=err,
+        )
+        return res
+
+    pre_violations = pre_mcp_call_guard(
+        "memory_store_fact", {"key": validated.key, "value": validated.value}
+    )
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Pre-execution guardrail blocked memory_store_fact: {'; '.join(pre_violations)}"
         res = f"⛔ {err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_fact",
@@ -2508,6 +2512,20 @@ async def memory_store_summary(
     if not allowed_rate:
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
         err = f"Rate limit exceeded for caller '{caller_key}'. Retry after {retry_after}s."
+        res = f"⛔ {err}"
+        tracer.record_mcp_tool_execution(
+            tool_name="memory_store_summary",
+            parameters={"thread_id": validated.thread_id, **attribution},
+            result=res, roles=roles, duration_ms=duration_ms, error=err,
+        )
+        return res
+
+    pre_violations = pre_mcp_call_guard(
+        "memory_store_summary", {"summary": validated.summary}
+    )
+    if pre_violations:
+        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
+        err = f"Summary rejected by pre-execution guardrail: {'; '.join(pre_violations)}"
         res = f"⛔ {err}"
         tracer.record_mcp_tool_execution(
             tool_name="memory_store_summary",

@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
+from quality_gate.guardrails import RuntimeToolPEP
 from quality_gate.rag_guardrails import GroundingGuardrail as _BaseGroundingGuardrail
 
 
@@ -210,7 +211,8 @@ class _PolicyGovernanceMixin:
     def verify_node_tool_privilege(cls, node_name: str, tool_name: str) -> List[str]:
         """
         Enforce OWASP ASI03 least-privilege tool scoping per LangGraph workflow node
-        so read/audit nodes cannot invoke workspace-mutation or external-PR tools.
+        so read/audit nodes cannot invoke workspace-mutation or external-PR tools,
+        and run ``quality_gate.guardrails.RuntimeToolPEP.pre_tool_call`` for runtime PEP.
         """
         allowed = cls.NODE_ALLOWED_TOOLS.get(node_name)
         if allowed is None:
@@ -220,7 +222,13 @@ class _PolicyGovernanceMixin:
                 f"ASI03 privilege violation: node '{node_name}' is not authorized "
                 f"to invoke tool '{tool_name}'."
             ]
-        return []
+        pep_result = RuntimeToolPEP.pre_tool_call(
+            tool_name,
+            {},
+            phase=node_name,
+            read_only_tools=tuple(allowed),
+        )
+        return list(pep_result.violations)
 
     @classmethod
     def classify_autonomy_risk(cls, file_paths: Iterable[str]) -> Tuple[str, List[str]]:
