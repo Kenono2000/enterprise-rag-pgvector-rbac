@@ -3196,7 +3196,16 @@ class LangGraphSDLCWorkflow:
                     problems.append(f"[{rel}] Post-apply parse failure (line {lineno}): {exc}")
         test_files = [rel for rel in rel_paths if _is_test_file_path(rel)]
         if test_files:
-            cmd = [sys.executable, "-m", "pytest", "-q", "--no-header", *test_files]
+            cmd = [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "--no-header",
+                "-p",
+                "no:langsmith_plugin",
+                *test_files,
+            ]
             try:
                 res = subprocess.run(  # noqa: S603
                     cmd,
