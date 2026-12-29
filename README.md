@@ -3,20 +3,30 @@
 > Companion toolkit: [`quality-gate`](../quality-gate/README.md) supplies the shared contracts, AST policy, and runtime governance used here.
 ## Table of Contents
 - [1. Why It Exists](#1-why-it-exists)
-- [2. Architecture and Simple Flow](#2-architecture-and-simple-flow)
-- [3. Core Design Decisions and Why](#3-core-design-decisions-and-why)
+- [2. Quick Start](#2-quick-start)
+- [3. Architecture and Simple Flow](#3-architecture-and-simple-flow)
+- [4. Core Design Decisions and Why](#4-core-design-decisions-and-why)
   - [Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE](#single-pass-sql-rrf-dense-halfvec-and-sparse-tsvector-in-one-cte)
-- [4. Security and Guardrails](#4-security-and-guardrails)
-- [5. Subsystems](#5-subsystems)
-- [6. Tech Stack](#6-tech-stack)
-- [7. Testing](#7-testing)
-- [8. Interview Q and A](#8-interview-q-and-a)
+- [5. Security and Guardrails](#5-security-and-guardrails)
+- [6. Subsystems](#6-subsystems)
+- [7. Tech Stack](#7-tech-stack)
+- [8. Testing](#8-testing)
 - [9. Key Numbers](#9-key-numbers)
-- [10. Quick Start](#10-quick-start)
+- [10. Interview Q and A](#10-interview-q-and-a)
 ## 1. Why It Exists
 - **Problem:** filtering vector results in Python *after* retrieval causes **recall starvation** (top-k misses valid docs) and leaks restricted data into the app/prompt.
 - **Fix:** push RBAC into the SQL pre-filter, make every default fail-closed, and guard the agents that run on top.
-## 2. Architecture and Simple Flow
+## 2. Quick Start
+Configure `.env` (e.g., `DATABASE_URL`, OAuth/JWKS, and embedding API keys) before starting the API/UI:
+```bash
+pip install -r requirements.txt
+python -m pytest -q                    # 1. test suite
+docker compose up -d                   # 2. PG18 + pgvector (auto-loads schema.sql)
+python -m uvicorn app.main:app --port 8000   # 3. FastAPI + FastMCP (/mcp)
+python -m streamlit run streamlit_app.py     # 4. Streamlit UI (:8501)
+python -m agent status                 # 5. SDLC CLI
+```
+## 3. Architecture and Simple Flow
 ```mermaid
 %%{init: {'flowchart': {'nodeSpacing': 15, 'rankSpacing': 25, 'padding': 8}}}%%
 flowchart LR
@@ -31,7 +41,7 @@ flowchart LR
   style Agents fill:#0f1623,stroke:#10b981,color:#e2e8f0
 ```
 ![Zero-Trust Enterprise AI Control Planes](images/Zero-Trust_Enterprise_AI_Control_Planes.png)
-## 3. Core Design Decisions and Why
+## 4. Core Design Decisions and Why
 | Decision | What it does | Why it matters |
 |---|---|---|
 | **In-DB RBAC pre-filter** | `WHERE d.allowed_roles ?\| $2::text[]` before `ORDER BY` similarity, backed by a `jsonb_ops` GIN index | Unauthorized rows never enter ranking or RAM; `jsonb_ops` (not `jsonb_path_ops`) is what accelerates `?\|` |
@@ -130,7 +140,7 @@ LIMIT $8;                                           -- final fused top-k
 - **One round-trip.** Both legs run in a single CTE in one query; the RBAC pre-filter (`allowed_roles ?|`) and tenant filter are applied inside each leg *before* ranking, so restricted chunks never leave PostgreSQL and the app receives one fused, ranked result set per network round-trip.
 - **FULL OUTER JOIN.** A chunk in both lists gets both RRF terms; a chunk in only one list gets a single term (a missing rank contributes `0` via `COALESCE`). Default `k=60` dampens top-rank dominance and is tunable via `rrf_k`. If the `tsv` column is missing or Postgres is too old, the code falls back to dual-query Python RRF.
 
-## 4. Security and Guardrails
+## 5. Security and Guardrails
 - **Identity:** OAuth 2.0 PKCE + stateless HMAC-signed sessions (zero Redis; 15-min idle / 12-h max), JWKS RS256 verification with `issuer=iss` binding, strict `UserClaims`.
 - **RBAC:** one canonical `sanitize_roles_for_query()` used across pgvector, all cloud adapters, shared memory, and REST/MCP paths; `@secured_mcp_tool` + `require_roles()` guards.
 - **Zero AST dynamic execution:** no `eval`/`exec`/`compile`/`__import__`/`os.system`/`pickle.loads` (scanned via `quality_gate.ai_governance.ast_policy`).
@@ -139,7 +149,7 @@ LIMIT $8;                                           -- final fused top-k
 - **Agent brakes:** 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.*
 - **Output governance:** moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event).
 - **Framework alignment:** SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls. Full crosswalk against the official **2026 editions** (LLM01–10:2026 incl. Hidden Context Exposure & Vector Weaknesses, ASI01–10:2026, GenAI Data Security Best Practices v2.0): [`docs/OWASP_2026_ALIGNMENT.md`](docs/OWASP_2026_ALIGNMENT.md).
-## 5. Subsystems
+## 6. Subsystems
 - **Hybrid ingestion & RAG:** 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K).
 - **RAG Triad evaluator:** Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`.
 - **FastMCP gateway:** Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers, and **22-method 1:1 functional parity** with the REST API across `RAG`, `Documents`, `Shared Memory`, `SDLC Agent`, `Observability`, and `Token Budget` (synced in both `migration/*.postman_collection.json` files).
@@ -148,29 +158,25 @@ LIMIT $8;                                           -- final fused top-k
 - **Autonomous SDLC:** LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests).
 - **Multi-cloud:** `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters.
 - **Dependency supply-chain hygiene:** quality-gate pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input).
-## 6. Tech Stack
+## 7. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
-## 7. Testing
+## 8. Testing
 - `python -m pytest -q` → **599 passed, 1 deselected** (`@pytest.mark.integration` deselected by default via `pytest.ini`; run `pytest -m integration` for the Docker pgvector container check; offline test config in `tests/conftest.py` sets `SKIP_STARTUP_SCAN=true`; retry backoff sleep and streaming LLM test are mocked offline; de-vendoring is complete - the entire suite runs against the pinned installed `quality-gate` v0.2.1+, with pin consistency, shadow resolution, and a re-vendoring detector guarded by `tests/test_dependency_hygiene_2026.py`).
 - `tests/test_architectural_invariants.py` pins the six invariants (in-DB RBAC, empty-role short-circuit, structural subtyping, loop-scoped pools, strict Pydantic, zero AST execution via `quality_gate/ai_governance/validators.py` `os.walk` pruning of `SKIP_DIRS`).
-## 8. Interview Q and A
-| Question | Answer |
-|---|---|
-| Why filter in the DB instead of Python? | Post-filtering top-k causes recall starvation and leaks restricted data into RAM/prompt. The pre-filter excludes rows before ranking. |
-| Why `jsonb_ops` over `jsonb_path_ops`? | `jsonb_path_ops` only speeds up containment (`@>`); `?\|` needs `jsonb_ops`. |
-| Why RRF for hybrid search? | Dense and sparse scores are on different scales; rank-based fusion avoids distortion. |
-| How do you stop an agent looping or overspending? | Rate limit + token budgets + step cap + repeat guard + kill switch. |
-| Why HITL in SDLC? | Code patches run on an isolated branch/PR bounded by tests; high-risk files require human approval before merge. |
-| How do you defend against poisoned documents? | Treat chunks as untrusted: fence with source tags, sanitize, and require verifiable citations. |
 ## 9. Key Numbers
 ~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **599 tests pass** · 30-case replay **1.000** · AMM maturity **100/100 (Level 5)**.
-## 10. Quick Start
-Configure `.env` (e.g., `DATABASE_URL`, OAuth/JWKS, and embedding API keys) before starting the API/UI:
-```bash
-pip install -r requirements.txt
-python -m pytest -q                    # 1. test suite
-docker compose up -d                   # 2. PG18 + pgvector (auto-loads schema.sql)
-python -m uvicorn app.main:app --port 8000   # 3. FastAPI + FastMCP (/mcp)
-python -m streamlit run streamlit_app.py     # 4. Streamlit UI (:8501)
-python -m agent status                 # 5. SDLC CLI
-```
+## 10. Interview Q and A
+| Question | Answer |
+|---|---|
+| Why filter in the DB instead of Python? | Post-filtering top-k causes recall starvation (valid docs miss the cutoff) and leaks restricted rows into app RAM or the LLM prompt. `WHERE d.allowed_roles ?\| $2::text[]` excludes unauthorized chunks before vector ranking. |
+| Why `jsonb_ops` over `jsonb_path_ops`? | `jsonb_path_ops` is smaller but only accelerates containment (`@>`). The any-role operator `?\|` requires `jsonb_ops` on the GIN index. |
+| Why `halfvec(1536)` with HNSW `iterative_scan`? | 16-bit vectors cut RAM by ~50% (~75% with truncation) with minimal accuracy loss, while `iterative_scan = 'relaxed_order'` keeps scanning past filtered rows so narrow roles do not hit recall starvation. |
+| Why RRF for hybrid search? | Cosine similarity (~0–1) and `ts_rank` (unbounded, term-frequency dependent) live on incompatible scales. Reciprocal Rank Fusion (`k=60`) merges ranks in one CTE round-trip with `FULL OUTER JOIN` and no cross-model tuning. |
+| How do you prevent cross-tenant leaks or empty-role queries? | Empty roles short-circuit immediately to `[]` without touching the DB pool. Every query enforces both `d.allowed_roles ?\|` and PostgreSQL RLS (`app.current_tenant_id`) via one canonical `sanitize_roles_for_query()` helper across pgvector, cloud adapters, REST, and MCP. |
+| Why stateless HMAC sessions instead of Redis? | OAuth 2.0 PKCE + HMAC-signed session cookies (15-min idle / 12-h max) and JWKS RS256 verification with `issuer=iss` binding avoid a stateful session store, removing a failure point and keeping auth horizontally scalable. |
+| Why loop-scoped async pools? | Streamlit reruns and async test runners can create/close event loops; caching the DB pool per running event loop prevents `Event loop is closed` errors across requests. |
+| How do you stop an agent looping or overspending? | Layered brakes: 60 req/min rate limit, 8K/req and 50K/issue DB-backed token circuit breakers, 12-step loop cap, repeat-tool guard, `is_blocked` kill switch, and hard `asyncio.wait_for` timeouts. |
+| Why HITL in SDLC? | The LangGraph SDLC pipeline runs on an isolated branch/PR bounded by `max_repairs` (default 1), AST policy, and automated tests; high-risk files still require human approval before merge. |
+| How do you defend against poisoned documents? | Treat retrieved chunks as untrusted: fence with source tags, run `PromptInjectionGuard` sanitization, and enforce `GroundingGuardrail` so answers without verifiable `[Doc, Chunk]` citations are rejected. |
+| How do you evaluate RAG quality and avoid "lost in the middle"? | `reorder_chunks_extremities()` places the highest-ranked chunks at the start and end of context, and the RAG Triad evaluator scores Context Relevance, Faithfulness, and Answer Relevance (`PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`). |
+| Why keep `audit/uv.lock` out of the repo root? | `requirements*.txt` is the authoritative install source pinned to one immutable 40-hex `quality-gate` SHA across four surfaces; moving the non-authoritative lockfile prevents hosters like Streamlit Cloud from auto-selecting it and dropping the pinned package. |
