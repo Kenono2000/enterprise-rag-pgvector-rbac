@@ -9,115 +9,6 @@
   },
   "item": [
     {
-      "name": "Health",
-      "item": [
-        {
-          "name": "Health Check",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/health",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "health"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Liveness Probe (healthz)",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/healthz",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "healthz"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Readiness Probe (readyz)",
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/readyz",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "readyz"
-              ]
-            }
-          },
-          "response": []
-        }
-      ]
-    },
-    {
-      "name": "Observability",
-      "item": [
-        {
-          "name": "Get Observability Metrics",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/metrics/observability",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "metrics",
-                "observability"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Security Scan",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/scan",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "scan"
-              ]
-            }
-          },
-          "response": []
-        }
-      ]
-    },
-    {
       "name": "RAG",
       "item": [
         {
@@ -143,35 +34,6 @@
                 "api",
                 "v1",
                 "query"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Query RAG (Streaming)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"question\": \"Summarize the pgvector indexing strategy.\",\n  \"mode\": \"hybrid\",\n  \"thinking_budget\": 0\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/query/stream",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "query",
-                "stream"
               ]
             }
           },
@@ -244,109 +106,6 @@
                 "v1",
                 "documents",
                 "{{documentId}}"
-              ]
-            }
-          },
-          "response": []
-        }
-      ]
-    },
-    {
-      "name": "Token Budget",
-      "item": [
-        {
-          "name": "Get Token Usage",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/tokens/usage",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tokens",
-                "usage"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Update Token Limit",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"caller_id\": \"{{callerId}}\",\n  \"max_budget_tokens\": 100000,\n  \"enforce_limit\": true,\n  \"is_blocked\": false\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/tokens/limit",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tokens",
-                "limit"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Reset Token Usage",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"caller_id\": \"{{callerId}}\"\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/tokens/reset",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tokens",
-                "reset"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "Get Token Ledger",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/tokens/ledger",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tokens",
-                "ledger"
               ]
             }
           },
@@ -525,10 +284,10 @@
       ]
     },
     {
-      "name": "Incident Intake",
+      "name": "SDLC Agent",
       "item": [
         {
-          "name": "Submit Incident",
+          "name": "Run SDLC Workflow",
           "event": [
             {
               "listen": "test",
@@ -567,16 +326,11 @@
             }
           },
           "response": []
-        }
-      ]
-    },
-    {
-      "name": "SDLC Agent",
-      "item": [
+        },
         {
           "name": "Get Incident Status",
           "request": {
-            "description": "Poll the outcome of an asynchronously accepted incident: processing / completed (with sdlc result, possibly pending_approval) / timeout / failed. Run 'Submit Incident' first — its test script sets {{incidentId}}.",
+            "description": "Poll the outcome of an asynchronously accepted incident: processing / completed (with sdlc result, possibly pending_approval) / timeout / failed. Run 'Submit Incident' first \u2014 its test script sets {{incidentId}}.",
             "method": "GET",
             "header": [],
             "url": {
@@ -619,6 +373,244 @@
                 "v1",
                 "sdlc",
                 "approve"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Propose Patch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/sdlc/propose-patch",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sdlc",
+                "propose-patch"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"branch_name\": \"feature/example-patch\",\n  \"patch_content\": \"diff --git a/README.md b/README.md\\n--- a/README.md\\n+++ b/README.md\\n@@ -1 +1 @@\\n-old\\n+new\\n\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Recall Hermes Skills",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/sdlc/skills/recall",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sdlc",
+                "skills",
+                "recall"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"refactor python guardrail\",\n  \"max_skills\": 2\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Observability",
+      "item": [
+        {
+          "name": "Get Observability Metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/metrics/observability",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "metrics",
+                "observability"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Security Scan",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/scan",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "scan"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Gateway Metadata",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/gateway/metadata",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "gateway",
+                "metadata"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Token Budget",
+      "item": [
+        {
+          "name": "Get Token Usage",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/tokens/usage",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tokens",
+                "usage"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update Token Limit",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caller_id\": \"{{callerId}}\",\n  \"max_budget_tokens\": 100000,\n  \"enforce_limit\": true,\n  \"is_blocked\": false\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/tokens/limit",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tokens",
+                "limit"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reset Token Usage",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"caller_id\": \"{{callerId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/tokens/reset",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tokens",
+                "reset"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Token Ledger",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{localhoat_api_host}}/api/v1/tokens/ledger",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tokens",
+                "ledger"
               ]
             }
           },

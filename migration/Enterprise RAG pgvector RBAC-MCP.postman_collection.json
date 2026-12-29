@@ -9,227 +9,10 @@
   },
   "item": [
     {
-      "name": "Lifecycle & Discovery",
+      "name": "RAG",
       "item": [
         {
-          "name": "initialize",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "type": "text/javascript",
-                "exec": [
-                  "const sid = pm.response.headers.get('Mcp-Session-Id');",
-                  "if (sid) { pm.collectionVariables.set('mcp_session_id', sid); }"
-                ]
-              }
-            }
-          ],
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"initialize\",\n  \"params\": {\n    \"protocolVersion\": \"2025-03-26\",\n    \"capabilities\": {},\n    \"clientInfo\": {\n      \"name\": \"postman-mcp-client\",\n      \"version\": \"1.0.0\"\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "notifications/initialized",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"method\": \"notifications/initialized\"\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "tools/list",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 2,\n  \"method\": \"tools/list\",\n  \"params\": {}\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "resources/list",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 3,\n  \"method\": \"resources/list\",\n  \"params\": {}\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "resources/read (policy://agbom)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 4,\n  \"method\": \"resources/read\",\n  \"params\": {\n    \"uri\": \"policy://agbom\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "resources/read (policy://sdlc-budget)",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 5,\n  \"method\": \"resources/read\",\n  \"params\": {\n    \"uri\": \"policy://sdlc-budget\"\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        }
-      ]
-    },
-    {
-      "name": "SDLC & RAG Tools",
-      "item": [
-        {
-          "name": "search_sdlc_context",
+          "name": "Query RAG",
           "request": {
             "method": "POST",
             "header": [
@@ -261,111 +44,14 @@
             }
           },
           "response": []
-        },
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "item": [
         {
-          "name": "propose_patch",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 11,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"propose_patch\",\n    \"arguments\": {\n      \"branch_name\": \"fix/issue-101\",\n      \"patch_content\": \"--- a/app/example.py\\n+++ b/app/example.py\\n@@ -1 +1 @@\\n-pass\\n+return True\"\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "run_sdlc_crew",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 12,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_sdlc_crew\",\n    \"arguments\": {\n      \"issue_title\": \"Audit RBAC query paths\",\n      \"issue_description\": \"Audit RBAC query paths for SQL injection safety\"\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "recall_hermes_skills",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 13,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"recall_hermes_skills\",\n    \"arguments\": {\n      \"query\": \"OAuth PKCE state verification\",\n      \"max_skills\": 2\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "list_documents",
+          "name": "List Documents",
           "request": {
             "method": "POST",
             "header": [
@@ -399,7 +85,556 @@
           "response": []
         },
         {
-          "name": "get_gateway_metadata",
+          "name": "Ingest Document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"ingest_document\",\n    \"arguments\": {\n      \"document_id\": \"doc-example-001\",\n      \"title\": \"Example Policy Doc\",\n      \"content\": \"Sample authorized document content.\",\n      \"allowed_roles\": [\n        \"engineer\"\n      ]\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Delete Document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"delete_document\",\n    \"arguments\": {\n      \"document_id\": \"{{documentId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Shared Memory",
+      "item": [
+        {
+          "name": "Append Memory Chat",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 20,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_chat\",\n    \"arguments\": {\n      \"message\": \"Testing shared memory over FastMCP HTTP.\",\n      \"thread_id\": \"{{threadId}}\",\n      \"title\": \"MCP Memory Thread\",\n      \"allowed_roles\": [\"engineer\"]\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Recall Memory",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 21,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_recall\",\n    \"arguments\": {\n      \"query\": \"FastMCP HTTP\",\n      \"top_k\": 5,\n      \"scope\": \"all\",\n      \"ef_search\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Store Memory Fact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 22,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_fact\",\n    \"arguments\": {\n      \"key\": \"mcp_transport\",\n      \"value\": \"streamable-http\",\n      \"allowed_roles\": [\n        \"engineer\"\n      ],\n      \"source\": \"agent\",\n      \"cap_proof\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List Memory Threads",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 23,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_list_threads\",\n    \"arguments\": {\n      \"limit\": 50\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Cleanup Old Memory",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 24,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_cleanup\",\n    \"arguments\": {\n      \"older_than_days\": 30,\n      \"cap_proof\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Store Memory Summary",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 25,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_summary\",\n    \"arguments\": {\n      \"thread_id\": \"{{threadId}}\",\n      \"summary\": \"Verified FastMCP Streamable HTTP memory tools.\",\n      \"allowed_roles\": [\n        \"engineer\"\n      ],\n      \"message_count\": 3,\n      \"cap_proof\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "SDLC Agent",
+      "item": [
+        {
+          "name": "Run SDLC Workflow",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 12,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"run_sdlc_crew\",\n    \"arguments\": {\n      \"issue_title\": \"Audit RBAC query paths\",\n      \"issue_description\": \"Audit RBAC query paths for SQL injection safety\",\n      \"cap_proof\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Incident Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_incident_status\",\n    \"arguments\": {\n      \"incident_id\": \"{{incidentId}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Approve SDLC Checkpoint",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"approve_sdlc_checkpoint\",\n    \"arguments\": {\n      \"thread_id\": \"t-1\",\n      \"human_approved\": true,\n      \"expected_patch_sha256\": null\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Propose Patch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 11,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"propose_patch\",\n    \"arguments\": {\n      \"branch_name\": \"fix/issue-101\",\n      \"patch_content\": \"--- a/app/example.py\\n+++ b/app/example.py\\n@@ -1 +1 @@\\n-pass\\n+return True\",\n      \"cap_proof\": null\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Recall Hermes Skills",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 13,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"recall_hermes_skills\",\n    \"arguments\": {\n      \"query\": \"OAuth PKCE state verification\",\n      \"max_skills\": 2\n    }\n  }\n}"
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Observability",
+      "item": [
+        {
+          "name": "Get Observability Metrics",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_observability_metrics\",\n    \"arguments\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Security Scan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json, text/event-stream"
+              },
+              {
+                "key": "Mcp-Session-Id",
+                "value": "{{mcp_session_id}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"security_scan\",\n    \"arguments\": {}\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{localhoat_api_host}}/mcp",
+              "host": [
+                "{{localhoat_api_host}}"
+              ],
+              "path": [
+                "mcp"
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Gateway Metadata",
           "request": {
             "method": "POST",
             "header": [
@@ -435,10 +670,10 @@
       ]
     },
     {
-      "name": "Shared Memory Tools",
+      "name": "Token Budget",
       "item": [
         {
-          "name": "memory_chat",
+          "name": "Get Token Usage",
           "request": {
             "method": "POST",
             "header": [
@@ -457,7 +692,12 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 20,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_chat\",\n    \"arguments\": {\n      \"message\": \"Testing shared memory over FastMCP HTTP.\",\n      \"thread_id\": \"{{threadId}}\",\n      \"title\": \"MCP Memory Thread\",\n      \"allowed_roles\": [\"engineer\"]\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_token_usage\",\n    \"arguments\": {\n      \"caller_id\": null\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -468,11 +708,10 @@
                 "mcp"
               ]
             }
-          },
-          "response": []
+          }
         },
         {
-          "name": "memory_recall",
+          "name": "Update Token Limit",
           "request": {
             "method": "POST",
             "header": [
@@ -491,7 +730,12 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 21,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_recall\",\n    \"arguments\": {\n      \"query\": \"FastMCP HTTP\",\n      \"top_k\": 5,\n      \"scope\": \"all\",\n      \"ef_search\": null\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"update_token_limit\",\n    \"arguments\": {\n      \"caller_id\": \"engineer@example.com\",\n      \"max_budget_tokens\": 50000,\n      \"enforce_limit\": true,\n      \"is_blocked\": false\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -502,11 +746,10 @@
                 "mcp"
               ]
             }
-          },
-          "response": []
+          }
         },
         {
-          "name": "memory_store_fact",
+          "name": "Reset Token Usage",
           "request": {
             "method": "POST",
             "header": [
@@ -525,7 +768,12 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 22,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_fact\",\n    \"arguments\": {\n      \"key\": \"mcp_transport\",\n      \"value\": \"streamable-http\",\n      \"allowed_roles\": [\"engineer\"],\n      \"source\": \"agent\"\n    }\n  }\n}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"reset_token_usage\",\n    \"arguments\": {\n      \"caller_id\": \"engineer@example.com\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -536,11 +784,10 @@
                 "mcp"
               ]
             }
-          },
-          "response": []
+          }
         },
         {
-          "name": "memory_list_threads",
+          "name": "Get Token Ledger",
           "request": {
             "method": "POST",
             "header": [
@@ -559,41 +806,12 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 23,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_list_threads\",\n    \"arguments\": {\n      \"limit\": 50\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
-          "name": "memory_cleanup",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
+              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 1,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"get_token_ledger\",\n    \"arguments\": {\n      \"caller_id\": null,\n      \"limit\": 50\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
               }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 24,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_cleanup\",\n    \"arguments\": {\n      \"older_than_days\": 30\n    }\n  }\n}"
             },
             "url": {
               "raw": "{{localhoat_api_host}}/mcp",
@@ -604,42 +822,7 @@
                 "mcp"
               ]
             }
-          },
-          "response": []
-        },
-        {
-          "name": "memory_store_summary",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 25,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"memory_store_summary\",\n    \"arguments\": {\n      \"thread_id\": \"{{threadId}}\",\n      \"summary\": \"Verified FastMCP Streamable HTTP memory tools.\",\n      \"allowed_roles\": [\"engineer\"],\n      \"message_count\": 3\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
+          }
         }
       ]
     }

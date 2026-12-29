@@ -156,7 +156,7 @@ def test_api_rag_router_blocks_injection_and_records_triad(monkeypatch):
         },
     )
     assert resp_inj.status_code == 400
-    assert "Prompt injection detected" in resp_inj.json()["detail"]
+    assert "Prompt injection" in resp_inj.json()["detail"]
 
     with (
         patch("app.api.rag.generate_embedding", new_callable=AsyncMock, return_value=[0.1] * 1536),

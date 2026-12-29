@@ -94,6 +94,16 @@ TOOL_REQUIRED_ROLES: Dict[str, List[str]] = {
         "admin",
         "executive"
     ],
+    "ingest_document": ["engineer", "admin"],
+    "delete_document": ["engineer", "admin"],
+    "get_incident_status": ["engineer", "admin", "executive", "compliance_auditor"],
+    "approve_sdlc_checkpoint": ["admin", "engineer", "executive"],
+    "get_observability_metrics": ["admin", "compliance_auditor"],
+    "security_scan": ["admin"],
+    "get_token_usage": ["admin", "engineer", "compliance_auditor"],
+    "update_token_limit": ["admin", "engineer"],
+    "reset_token_usage": ["admin", "engineer"],
+    "get_token_ledger": ["admin", "engineer", "compliance_auditor"],
 }
 
 # Standardized MCP ToolAnnotations (MCP 2025-03-26 / 2026 spec)
@@ -180,6 +190,76 @@ TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
     "memory_store_summary": {
         "title": "Store Thread Summary",
         "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "ingest_document": {
+        "title": "Ingest Document",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "delete_document": {
+        "title": "Delete Document",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "get_incident_status": {
+        "title": "Get Incident Status",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "approve_sdlc_checkpoint": {
+        "title": "Approve SDLC Checkpoint",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": False,
+        "openWorldHint": False
+    },
+    "get_observability_metrics": {
+        "title": "Get Observability Metrics",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "security_scan": {
+        "title": "Security Scan",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "get_token_usage": {
+        "title": "Get Token Usage",
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "update_token_limit": {
+        "title": "Update Token Limit",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "reset_token_usage": {
+        "title": "Reset Token Usage",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "idempotentHint": True,
+        "openWorldHint": False
+    },
+    "get_token_ledger": {
+        "title": "Get Token Ledger",
+        "readOnlyHint": True,
         "destructiveHint": False,
         "idempotentHint": True,
         "openWorldHint": False
@@ -2967,6 +3047,291 @@ async def oauth_protected_resource_metadata(request: Any) -> Any:
             "Cache-Control": "public, max-age=300",
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Parity MCP Tools (matching REST API routes 1:1)
+# ---------------------------------------------------------------------------
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["ingest_document"])
+async def ingest_document(
+    document_id: str,
+    title: str,
+    content: str,
+    allowed_roles: Optional[List[str]] = None,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Ingest a document into the pgvector store (MCP parity for `POST /api/v1/documents`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("ingest_document", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    pre_violations = pre_mcp_call_guard(
+        "ingest_document", {"document_id": document_id, "title": title, "content": content}
+    )
+    if pre_violations:
+        return f"⛔ Pre-execution guardrail blocked ingest_document: {'; '.join(pre_violations)}"
+    safe_roles = sanitize_roles_for_query(allowed_roles or ["engineer"])
+    if not safe_roles:
+        return "⛔ At least one valid allowed_role is required."
+    try:
+        from app.db import get_active_embedding_model
+        from app.rag.ingestion import chunk_text
+
+        chunks = chunk_text(content)
+        embeddings = [await generate_embedding(c) for c in chunks]
+        await DatabaseManager.ingest_document_chunks(
+            document_id=document_id,
+            title=title,
+            chunks=chunks,
+            embeddings=embeddings,
+            allowed_roles=safe_roles,
+            embedding_model=get_active_embedding_model(),
+        )
+        return json.dumps({
+            "document_id": document_id,
+            "title": title,
+            "chunks_ingested": len(chunks),
+            "allowed_roles": safe_roles,
+        })
+    except Exception as exc:
+        return f"⛔ Document ingestion failed: {exc}"
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["delete_document"])
+async def delete_document(
+    document_id: str,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Delete a document and its chunks (MCP parity for `DELETE /api/v1/documents/{id}`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("delete_document", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    id_violations = PolicyEngine.validate_safe_identifier(document_id, label="document_id")
+    if id_violations:
+        return f"⛔ Invalid document_id: {'; '.join(id_violations)}"
+    try:
+        deleted = await DatabaseManager.delete_document(document_id)
+        return json.dumps({"document_id": document_id, "deleted": bool(deleted)})
+    except Exception as exc:
+        return f"⛔ Document deletion failed: {exc}"
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["get_incident_status"])
+async def get_incident_status(
+    incident_id: str,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Poll outcome of an incident (MCP parity for `GET /api/v1/sdlc/status/{incident_id}`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("get_incident_status", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    id_violations = PolicyEngine.validate_safe_identifier(incident_id, label="incident_id")
+    if id_violations:
+        return f"⛔ Invalid incident_id: {'; '.join(id_violations)}"
+    try:
+        from app.main import app as fastapi_app
+
+        result = getattr(fastapi_app.state, "incident_results", {}).get(incident_id)
+        if result is not None:
+            return json.dumps(result)
+        task = getattr(fastapi_app.state, "incident_tasks", {}).get(incident_id)
+        if task is not None and not task.done():
+            return json.dumps({"status": "processing", "incident_id": incident_id})
+        return json.dumps({"status": "not_found", "incident_id": incident_id})
+    except Exception as exc:
+        return f"⛔ Incident status lookup failed: {exc}"
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["approve_sdlc_checkpoint"])
+async def approve_sdlc_checkpoint(
+    thread_id: str,
+    human_approved: bool = True,
+    expected_patch_sha256: Optional[str] = None,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Resume a paused SDLC checkpoint (MCP parity for `POST /api/v1/sdlc/approve`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("approve_sdlc_checkpoint", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    id_violations = PolicyEngine.validate_safe_identifier(thread_id, label="thread_id")
+    if id_violations:
+        return f"⛔ Invalid thread_id: {'; '.join(id_violations)}"
+    try:
+        from agent.workflow import LangGraphSDLCWorkflow
+
+        workflow = LangGraphSDLCWorkflow(require_hitl_for_high_risk=True)
+        result = await workflow.resume_from_checkpoint(
+            thread_id=thread_id,
+            human_approved=human_approved,
+            expected_patch_sha256=expected_patch_sha256,
+        )
+        return json.dumps({"status": "ok", "result": result})
+    except Exception as exc:
+        return f"⛔ SDLC checkpoint approval failed: {exc}"
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["get_observability_metrics"])
+async def get_observability_metrics(
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Return telemetry snapshot (MCP parity for `GET /api/v1/metrics/observability`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("get_observability_metrics", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    return json.dumps({
+        "summary": tracer.get_metrics_summary(),
+        "recent_traces": tracer.get_recent_metrics(limit=20),
+    })
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["security_scan"])
+async def security_scan(
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Scan codebase for events & errors (MCP parity for `GET /api/v1/scan`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("security_scan", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    try:
+        from app.main import scan_codebase_for_events_errors
+
+        result = scan_codebase_for_events_errors(root_dir=str(Path.cwd()))
+        return json.dumps({
+            "status": "completed",
+            "files_scanned": result["files_scanned"],
+            "summary": result["summary"],
+        })
+    except Exception as exc:
+        return f"⛔ Security scan failed: {exc}"
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["get_token_usage"])
+async def get_token_usage(
+    caller_id: Optional[str] = None,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Retrieve token usage & limits (MCP parity for `GET /api/v1/tokens/usage`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("get_token_usage", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    attribution = _resolve_caller_attribution(auth_token)
+    target = (
+        caller_id
+        or attribution.get("caller_email")
+        or attribution.get("caller_sub")
+        or "anonymous"
+    )
+    try:
+        limits = await DatabaseManager.get_token_managed_limits(caller_id=target)
+        return json.dumps({"caller_id": target, "limits": limits})
+    except Exception as exc:
+        used = mcp_token_breaker.get_usage(target)
+        return json.dumps({
+            "caller_id": target,
+            "current_tokens": used,
+            "max_budget_tokens": mcp_token_breaker.max_tokens_per_issue,
+            "tier": "fallback",
+            "error": str(exc),
+        })
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["update_token_limit"])
+async def update_token_limit(
+    caller_id: str,
+    max_budget_tokens: Optional[int] = None,
+    enforce_limit: Optional[bool] = None,
+    is_blocked: Optional[bool] = None,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Update managed token limit (MCP parity for `POST /api/v1/tokens/limit`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("update_token_limit", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    if max_budget_tokens is not None:
+        mcp_token_breaker.max_tokens_per_issue = max_budget_tokens
+    if enforce_limit is not None:
+        mcp_token_breaker.set_enforce_limit(caller_id, enforce_limit)
+    if is_blocked is not None:
+        mcp_token_breaker.set_blocked(caller_id, is_blocked)
+    try:
+        updated = await DatabaseManager.set_token_managed_limit(
+            caller_id=caller_id,
+            max_budget_tokens=max_budget_tokens,
+            enforce_limit=enforce_limit,
+            is_blocked=is_blocked,
+        )
+        return json.dumps({"status": "success", "limit": updated})
+    except Exception:
+        return json.dumps({
+            "status": "success",
+            "caller_id": caller_id,
+            "max_budget_tokens": max_budget_tokens or mcp_token_breaker.max_tokens_per_issue,
+            "enforce_limit": bool(enforce_limit) if enforce_limit is not None else False,
+            "is_blocked": bool(is_blocked) if is_blocked is not None else False,
+            "storage": "memory_fallback",
+        })
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["reset_token_usage"])
+async def reset_token_usage(
+    caller_id: str,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Reset token usage for a caller (MCP parity for `POST /api/v1/tokens/reset`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("reset_token_usage", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    mcp_token_breaker.reset(caller_id)
+    try:
+        success = await DatabaseManager.reset_token_usage(caller_id)
+        return json.dumps({"status": "success", "caller_id": caller_id, "reset_db": success})
+    except Exception:
+        return json.dumps({"status": "success", "caller_id": caller_id, "reset_db": False})
+
+
+@mcp.tool(annotations=TOOL_ANNOTATIONS["get_token_ledger"])
+async def get_token_ledger(
+    caller_id: Optional[str] = None,
+    limit: int = 50,
+    auth_token: Optional[str] = None,
+    user_roles: Optional[List[str]] = None,
+) -> str:
+    """Retrieve token consumption ledger (MCP parity for `GET /api/v1/tokens/ledger`)."""
+    roles = _resolve_tool_roles(auth_token=auth_token, user_roles=user_roles)
+    allowed_acl, acl_err = check_tool_permission("get_token_ledger", roles)
+    if not allowed_acl:
+        return f"⛔ {acl_err}"
+    attribution = _resolve_caller_attribution(auth_token)
+    target = (
+        caller_id
+        or attribution.get("caller_email")
+        or attribution.get("caller_sub")
+        or "anonymous"
+    )
+    try:
+        events = await DatabaseManager.get_token_usage_ledger(caller_id=target, limit=limit)
+        return json.dumps({"caller_id": target, "count": len(events), "events": events})
+    except Exception as exc:
+        return json.dumps({"caller_id": target, "count": 0, "events": [], "error": str(exc)})
 
 
 @mcp.custom_route("/health", methods=["GET"])

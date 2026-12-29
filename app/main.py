@@ -1563,6 +1563,71 @@ class SDLCApproveRequest(BaseModel):
     expected_patch_sha256: Optional[str] = None
 
 
+class SDLCProposePatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    branch_name: str = Field(..., min_length=1, max_length=200)
+    patch_content: str = Field(..., min_length=1)
+
+
+class SkillRecallRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(..., min_length=1, max_length=2000)
+    max_skills: int = Field(default=2, ge=1, le=10)
+
+
+@secured_router.post("/api/v1/sdlc/propose-patch", tags=["SDLC"])
+async def propose_patch_endpoint(payload: SDLCProposePatchRequest):
+    """Propose a validated code patch (REST parity for MCP `propose_patch`)."""
+    user = current_user_ctx.get()
+    if not {"admin", "engineer"}.intersection(user.roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Forbidden: proposing patches requires admin or engineer role.",
+        )
+    from app.mcp.gateway import propose_patch
+
+    result = await propose_patch(
+        branch_name=payload.branch_name,
+        patch_content=payload.patch_content,
+        user_roles=list(user.roles),
+    )
+    if str(result).startswith("⛔"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(result))
+    return {"status": "accepted", "result": result}
+
+
+@secured_router.post("/api/v1/sdlc/skills/recall", tags=["SDLC"])
+async def recall_hermes_skills_endpoint(payload: SkillRecallRequest):
+    """Recall reusable Hermes skills (REST parity for MCP `recall_hermes_skills`)."""
+    user = current_user_ctx.get()
+    from app.mcp.gateway import recall_hermes_skills
+
+    result = await recall_hermes_skills(
+        query=payload.query,
+        max_skills=payload.max_skills,
+        user_roles=list(user.roles),
+    )
+    if str(result).startswith("⛔"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(result))
+    return {"status": "ok", "skills": result}
+
+
+@secured_router.get("/api/v1/gateway/metadata", tags=["Observability"])
+async def get_gateway_metadata_endpoint():
+    """Return RFC 9728 gateway metadata (REST parity for MCP `get_gateway_metadata`)."""
+    import json
+
+    from app.mcp.gateway import get_gateway_metadata
+
+    raw = await get_gateway_metadata()
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {"raw": raw}
+
+
 @secured_router.post("/api/v1/sdlc/approve", tags=["SDLC"])
 async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
     """Resume a paused HITL SDLC workflow checkpoint with human approval."""
