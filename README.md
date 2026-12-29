@@ -6,7 +6,8 @@
 - [2. Quick Start](#2-quick-start)
 - [3. Architecture and Simple Flow](#3-architecture-and-simple-flow)
 - [4. Core Design Decisions and Why](#4-core-design-decisions-and-why)
-  - [Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE](#single-pass-sql-rrf-dense-halfvec-and-sparse-tsvector-in-one-cte)
+  - [4.1 Core Design Decisions Table](#41-core-design-decisions-table)
+  - [4.2 Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE](#42-single-pass-sql-rrf-dense-halfvec-and-sparse-tsvector-in-one-cte)
 - [5. Security and Guardrails](#5-security-and-guardrails)
 - [6. Subsystems](#6-subsystems)
 - [7. Tech Stack](#7-tech-stack)
@@ -42,6 +43,8 @@ flowchart LR
 ```
 ![Zero-Trust Enterprise AI Control Planes](images/Zero-Trust_Enterprise_AI_Control_Planes.png)
 ## 4. Core Design Decisions and Why
+### 4.1 Core Design Decisions Table
+**Table 4.1 — Core design decisions, mechanisms, and architectural rationale.**
 | Decision | What it does | Why it matters |
 |---|---|---|
 | **In-DB RBAC pre-filter** | `WHERE d.allowed_roles ?\| $2::text[]` before `ORDER BY` similarity, backed by a `jsonb_ops` GIN index | Unauthorized rows never enter ranking or RAM; `jsonb_ops` (not `jsonb_path_ops`) is what accelerates `?\|` |
@@ -62,7 +65,7 @@ WHERE d.allowed_roles ?| $2::text[]        -- RBAC enforced here, before ranking
 ORDER BY c.embedding::halfvec(1536) <=> $1::vector::halfvec(1536)
 LIMIT $3;
 ```
-### Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE
+### 4.2 Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE
 Hybrid retrieval fuses semantic (dense) and keyword (sparse) signals without leaving the database:
 ```sql
 -- Single-pass hybrid retrieval: dense halfvec cosine + sparse GIN tsvector,
@@ -166,6 +169,7 @@ Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTel
 ## 9. Key Numbers
 ~50–75% vector RAM savings · 60 req/min · 8K/req & 50K/issue token budgets · 12-step cap · **599 tests pass** · 30-case replay **1.000** · AMM maturity **100/100 (Level 5)**.
 ## 10. Interview Q and A
+**Table 10.1 — Frequently asked architecture, security, and RAG evaluation questions.**
 | Question | Answer |
 |---|---|
 | Why filter in the DB instead of Python? | Post-filtering top-k causes recall starvation (valid docs miss the cutoff) and leaks restricted rows into app RAM or the LLM prompt. `WHERE d.allowed_roles ?\| $2::text[]` excludes unauthorized chunks before vector ranking. |
