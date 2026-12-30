@@ -46,3 +46,13 @@ api_token_breaker = TokenCircuitBreaker(
     max_tokens_per_request=_env_positive_int("API_MAX_TOKENS_PER_REQUEST", 8000),
     max_tokens_per_issue=_env_positive_int("API_MAX_TOKENS_PER_ISSUE", 50000),
 )
+
+
+api_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=_env_positive_int("API_RATE_LIMIT_MAX_REQUESTS", 60),
+    window_seconds=_env_positive_float("API_RATE_LIMIT_WINDOW_SECONDS", 60.0),
+)
+api_token_breaker = TokenCircuitBreaker(
+    max_tokens_per_request=_env_positive_int("API_MAX_TOKENS_PER_REQUEST", 8000),
+    max_tokens_per_issue=_env_positive_int("API_MAX_TOKENS_PER_ISSUE", 50000),
+)
