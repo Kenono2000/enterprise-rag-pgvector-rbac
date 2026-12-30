@@ -55,11 +55,12 @@ from app.db.llm import (
 )
 from app.db.manager import DatabaseManager
 from app.observability import tracer
-from app.rag import ContextAssembler, RAGTriadEvaluator, build_faith_scripture_tail
+from app.rag import ContextAssembler, build_faith_scripture_tail
 from app.rag.answer_improver import apply_answer_improvement
 from app.rag.runtime import api_rate_limiter, api_token_breaker
 from app.services.governance_guard import (
     enforce_citation_policy,
+    enforce_rag_grounding_gate,
     evaluate_rag_response,
     provenance_headers,
 )
@@ -417,7 +418,7 @@ async def query_rag(request: RAGQueryRequest, response: Response):
         )
     )
     gen_ms = round((time.perf_counter() - gen_start) * 1000, 2)
-    answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+    answer_text, triad_score, gate_blocked = enforce_rag_grounding_gate(
         question=request.question,
         answer=sanitized_answer,
         context_chunks=rows,
@@ -607,7 +608,7 @@ async def stream_rag(request: RAGQueryRequest):
                 SecretScanner.redact_secrets("".join(full_answer))
             )
         )
-        answer_text, triad_score, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        answer_text, triad_score, gate_blocked = enforce_rag_grounding_gate(
             question=request.question,
             answer=sanitized,
             context_chunks=rows,

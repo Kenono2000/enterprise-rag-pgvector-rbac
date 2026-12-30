@@ -33,7 +33,12 @@ from quality_gate.ai_governance.prompt_injection import (
     sanitize_untrusted_chunk as _qg_sanitize_chunk,
 )
 from quality_gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
-from quality_gate.rag_guardrails import GroundingGuardrail, extract_keywords
+from quality_gate.rag_guardrails import (
+    GroundingGuardrail,
+    RAGTriadEvaluator,
+    RAGTriadScore,
+    extract_keywords,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -517,6 +522,86 @@ class GovernanceCheckResult:
 _CITATION_BLOCK_MESSAGE = _DEFAULT_BLOCKED_MESSAGE
 
 
+def repair_answer_citations(
+    answer: str,
+    context_chunks: list[dict],
+    prompt: str = "",
+) -> str:
+    """Deterministically repair distress Scripture excerpts and attach missing citations."""
+    if not (answer or "").strip() or not context_chunks:
+        return answer
+    lowered = answer.lower()
+    if any(phrase in lowered for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES):
+        return answer
+    # Pastoral repair first: for distress/guilt prompts, shorten long or
+    # shame-heavy Scripture quotations to focused mercy/grace excerpts.
+    repaired, _ = focus_distress_scripture_quotes(answer, prompt, context_chunks)
+    # Verse-level repair next: attach citations to verbatim quoted Scripture
+    # and strongly matching paraphrases so an otherwise grounded answer is not
+    # blocked for a missing citation.
+    repaired, _ = attach_quote_citations(repaired, context_chunks)
+    repaired, _ = attach_scripture_references(repaired, context_chunks)
+    repaired, _ = attach_paraphrase_citations(repaired, context_chunks)
+    return repaired
+
+
+def enforce_rag_grounding_gate(
+    question: str,
+    answer: str,
+    context_chunks: list[dict],
+    *,
+    strict: bool | None = None,
+    min_context_similarity: float | None = None,
+    min_pastoral_faithfulness: float = 0.75,
+) -> tuple[str, RAGTriadScore, bool]:
+    """Run citation repair before the RAG Triad gate and avoid false shield-only blocks.
+
+    When ``RAGTriadEvaluator.enforce_grounding_gate`` blocks strictly because
+    ``attribution_vs_endorsement < SHIELD_THRESHOLD`` (due to uncited empathetic
+    or pastoral framing sentences) while ``status != "FAIL"``,
+    ``endorsement_score == 0.0``, and ``faithfulness >= min_pastoral_faithfulness``,
+    the repaired answer is preserved with a diagnostic warning instead of being
+    replaced with ``SAFE_REFUSAL_TEXT``.
+    """
+    repaired = repair_answer_citations(answer, context_chunks, prompt=question)
+    gated_answer, triad, gate_blocked = RAGTriadEvaluator.enforce_grounding_gate(
+        question=question,
+        answer=repaired,
+        context_chunks=context_chunks,
+        strict=strict,
+        min_context_similarity=min_context_similarity,
+    )
+    if not gate_blocked:
+        return gated_answer, triad, False
+
+    has_conf_gate_block = any(
+        "Application-layer confidence gate:" in d for d in triad.diagnostics
+    )
+    is_shield_only_pastoral_fp = (
+        triad.status != "FAIL"
+        and triad.endorsement_score == 0.0
+        and triad.faithfulness >= min_pastoral_faithfulness
+        and triad.attribution_vs_endorsement < RAGTriadEvaluator.SHIELD_THRESHOLD
+        and not has_conf_gate_block
+    )
+    if is_shield_only_pastoral_fp:
+        triad.diagnostics.append(
+            "Attribution-vs-Endorsement shield warning overridden: "
+            f"endorsement=0.00, faithfulness={triad.faithfulness:.2f}, "
+            f"status={triad.status} (pastoral/conversational framing)."
+        )
+        logger.warning(
+            "Overriding shield-only grounding block: shield=%.2f "
+            "endorsement=%.2f faithfulness=%.2f status=%s",
+            triad.attribution_vs_endorsement,
+            triad.endorsement_score,
+            triad.faithfulness,
+            triad.status,
+        )
+        return repaired, triad, False
+    return gated_answer, triad, True
+
+
 def enforce_citation_policy(
     answer: str,
     context_chunks: list[dict],
@@ -529,15 +614,7 @@ def enforce_citation_policy(
     lowered = answer.lower()
     if any(phrase in lowered for phrase in GroundingGuardrail.UNKNOWN_ADMISSION_PHRASES):
         return answer, gate_blocked
-    # Pastoral repair first: for distress/guilt prompts, shorten long or
-    # shame-heavy Scripture quotations to focused mercy/grace excerpts.
-    answer, _ = focus_distress_scripture_quotes(answer, prompt, context_chunks)
-    # Verse-level repair next: attach citations to verbatim quoted Scripture
-    # and strongly matching paraphrases so an otherwise grounded answer is not
-    # blocked for a missing citation.
-    answer, _ = attach_quote_citations(answer, context_chunks)
-    answer, _ = attach_scripture_references(answer, context_chunks)
-    answer, _ = attach_paraphrase_citations(answer, context_chunks)
+    answer = repair_answer_citations(answer, context_chunks, prompt=prompt)
     if GroundingGuardrail.CITATION_PATTERN.search(answer):
         return answer, gate_blocked
     mode = (os.getenv("RAG_CITATION_ENFORCEMENT", "block") or "block").strip().lower()

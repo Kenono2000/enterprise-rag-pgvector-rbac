@@ -2141,11 +2141,13 @@ def _render_rag_interface() -> None:
                         st.session_state["_rag_modules_refreshed"] = True
                     from agent.quality_control import SecretScanner
                     from app.rag.answer_improver import apply_answer_improvement
-                    from app.rag.evaluator import RAGTriadEvaluator
-                    from app.services.governance_guard import enforce_citation_policy
+                    from app.services.governance_guard import (
+                        enforce_citation_policy,
+                        enforce_rag_grounding_gate,
+                    )
 
                     response_text, _ui_triad, _ui_gate_blocked = (
-                        RAGTriadEvaluator.enforce_grounding_gate(
+                        enforce_rag_grounding_gate(
                             question=prompt_input,
                             answer=response_text,
                             context_chunks=citations,
@@ -2159,12 +2161,30 @@ def _render_rag_interface() -> None:
                         _ui_triad.context_relevance, _ui_triad.faithfulness,
                         _ui_triad.answer_relevance, _ui_triad.diagnostics,
                     )
+                    if _ui_gate_blocked or _ui_triad.status != "PASS":
+                        print(
+                            f"RAG UI GUARDRAIL enforce_grounding_gate #1 "
+                            f"gate_blocked={_ui_gate_blocked} status={_ui_triad.status} "
+                            f"composite={_ui_triad.composite_score:.3f} "
+                            f"context_rel={_ui_triad.context_relevance:.3f} "
+                            f"faith={_ui_triad.faithfulness:.3f} "
+                            f"ans_rel={_ui_triad.answer_relevance:.3f} "
+                            f"diagnostics={_ui_triad.diagnostics}",
+                            flush=True,
+                        )
+                    _was_gate_blocked = _ui_gate_blocked
                     response_text, _ui_gate_blocked = enforce_citation_policy(
                         response_text,
                         citations,
                         _ui_gate_blocked,
                         prompt=prompt_input,
                     )
+                    if _ui_gate_blocked and not _was_gate_blocked:
+                        print(
+                            "RAG UI GUARDRAIL enforce_citation_policy "
+                            f"blocked=True chunks={len(citations)}",
+                            flush=True,
+                        )
 
                     def _sanitize_ui_regen(text: str) -> str:
                         return PromptInjectionSanitizer.neutralize_exfiltration_markdown(
@@ -2192,6 +2212,7 @@ def _render_rag_interface() -> None:
                             str(r.get("content", "")) for r in citations
                         ],
                         domain=os.getenv("GOVERNANCE_DOMAIN") or None,
+                        check_groundedness=False,
                     )
                     logger.debug(
                         "RAG UI debug: evaluate_rag_response allowed=%s blocked=%s "
@@ -2202,6 +2223,15 @@ def _render_rag_interface() -> None:
                         len(citations),
                         (_draft_before_gov or "")[:160],
                     )
+                    if _output_governance.blocked or not _output_governance.grounded:
+                        print(
+                            "RAG UI GUARDRAIL evaluate_rag_response "
+                            f"allowed={_output_governance.allowed} "
+                            f"blocked={_output_governance.blocked} "
+                            f"grounded={_output_governance.grounded} "
+                            f"chunks={len(citations)}",
+                            flush=True,
+                        )
                     if _output_governance.blocked:
                         response_text = (
                             _output_governance.blocked_message
@@ -2243,14 +2273,12 @@ def _render_rag_interface() -> None:
                 try:
                     import hashlib
 
-                    from app.rag.evaluator import RAGTriadEvaluator
+                    from app.services.governance_guard import enforce_rag_grounding_gate
 
-                    _eval_answer, triad_score, gate_blocked = (
-                        RAGTriadEvaluator.enforce_grounding_gate(
-                            question=prompt_input,
-                            answer=response_text,
-                            context_chunks=citations,
-                        )
+                    _eval_answer, triad_score, gate_blocked = enforce_rag_grounding_gate(
+                        question=prompt_input,
+                        answer=response_text,
+                        context_chunks=citations,
                     )
                     logger.debug(
                         "RAG UI debug: enforce_grounding_gate #2 gate_blocked=%s "
@@ -2260,6 +2288,14 @@ def _render_rag_interface() -> None:
                         triad_score.context_relevance, triad_score.faithfulness,
                         triad_score.answer_relevance, triad_score.diagnostics,
                     )
+                    if gate_blocked or triad_score.status != "PASS":
+                        print(
+                            f"RAG UI GUARDRAIL enforce_grounding_gate #2 "
+                            f"gate_blocked={gate_blocked} status={triad_score.status} "
+                            f"composite={triad_score.composite_score:.3f} "
+                            f"diagnostics={triad_score.diagnostics}",
+                            flush=True,
+                        )
                     tracer.record_rag_triad(
                         question=prompt_input,
                         answer=_eval_answer,

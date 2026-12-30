@@ -1,0 +1,68 @@
+OPTIMIZATION NEXT STEPS - public.document_chunks
+================================================
+
+CURRENT STATE (verified):
+- 24,894 chunks, 18,684 documents
+- 698 MB total: 20 MB heap (3%), 359 MB TOAST (51%), 316 MB indexes (45%)
+- Embeddings: 146.0 MB as vector(1536)
+- Content: 45.8 MB avg 2,617 chars per chunk
+- TSVector: 53.7 MB
+
+CRITICAL FINDING:
+- idx_chunks_embedding_hnsw has 0 scans - vector index NOT being used
+- This is the single largest unused structure in the table
+
+PHASE 1: Execute Immediately (Step 1-4)
+
+STEP 1: Record baselines
+  Run: D:\src\enterprise-rag-pgvector-rbac\optimization_report.md
+  "Before" SQL sections
+
+STEP 2: Drop unused vector index
+  SQL: DROP INDEX idx_chunks_embedding_hnsw;
+  Risk: LOW (0 scans means never used)
+  Expected: Index space freed (portion of 316 MB indexes)
+
+STEP 3: Drop underused GIN FTS index
+  SQL: DROP INDEX idx_chunks_content_tsv;
+  Risk: LOW-MEDIUM (FTS will fallback to seq scan)
+  Expected: ~50-100 MB savings from GIN overhead
+
+STEP 4: Rebuild used indexes (concurrent, online)
+  SQL: REINDEX INDEX idx_chunks_embedding_halfvec_hnsw,
+               idx_chunks_document_id,
+               idx_chunks_document_seq;
+  Risk: LOW (PostgreSQL 12+ online REINDEX)
+  Expected: Clears bloat, may reduce size 10-25%
+
+STEP 5: Migrate embeddings to halfvec (largest change, test first!)
+  SQL steps:
+    ALTER TABLE document_chunks ADD COLUMN embedding_halfvec_new halfvec(1536);
+    UPDATE document_chunks SET embedding_halfvec_new = embedding::halfvec(1536);
+    ALTER TABLE document_chunks DROP COLUMN embedding;
+    ALTER TABLE document_chunks RENAME COLUMN embedding_halfvec_new TO embedding;
+  Risk: MEDIUM (requires app code changes for similarity search)
+  Expected: ~73 MB savings (50% of 146 MB embedding storage)
+  Quality impact: <3% cosine similarity degradation with text-embedding-3-small
+
+STEP 6: Re-measure and monitor
+  Run all "After" SQLs from optimization_report.md
+  Monitor query performance for 24-48 hours
+
+STEP 7: Adjust if needed
+  - If quality degradation: revert embedding type, keep vector
+  - If performance improvement: proceed with halfvec as new standard
+
+ANTICIPATED FINAL SIZE:
+  Current: 698 MB
+  After Phase 1 (steps 2-4): ~550-650 MB
+  After Step 5 (halfvec): ~377-527 MB
+  Total reduction: 200-350 MB (30-45%)
+
+ROLLBACK PLAN:
+  - Dropping indexes: fully reversible with CREATE INDEX
+  - Changing column type: reversible but requires data conversion
+  - Always test in staging first!
+  - Keep backup of original data before Step 5
+
+TEST FIRST IN STAGING before production execution!

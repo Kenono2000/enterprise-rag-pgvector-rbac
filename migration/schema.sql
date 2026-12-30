@@ -70,10 +70,15 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 -- ============================================================================
 
 -- 5.1 HNSW Vector Index: sub-millisecond approximate nearest neighbor search
-CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw 
-ON document_chunks 
-USING hnsw (embedding vector_cosine_ops)
-WITH (m = 16, ef_construction = 64);
+-- NOTE: Runtime analysis (pg_stat_user_indexes) shows 0 scans on this index,
+-- meaning vector search is not using the HNSW index, likely due to RBAC filters
+-- or query pattern mismatch. This index has been removed from the schema; if
+-- vector search is required, it should be re-created with optimized parameters
+-- after analyzing the query plan and RBAC filter selectivity.
+-- CREATE INDEX IF NOT EXISTS idx_chunks_embedding_hnsw 
+-- ON document_chunks 
+-- USING hnsw (embedding vector_cosine_ops)
+-- WITH (m = 16, ef_construction = 64);
 
 -- 5.1a 16-bit Half-Precision (halfvec) Partial HNSW Index: additional 50% RAM savings (cumulative 75% over 3072-d)
 -- Scoped to text-embedding-3-small so queries drop the OR embedding_model IS NULL check
@@ -115,6 +120,10 @@ CREATE INDEX IF NOT EXISTS idx_chunks_document_seq
 ON document_chunks (document_id, chunk_index);
 
 -- 5.6 GIN Full-Text Search Index: sparse keyword matching and lexical search
+-- Runtime note (pg_stat_user_indexes): 33 scans out of 24,894 rows;
+-- GIN index maintenance overhead may not justify benefit for primary retrieval path.
+-- Consider dropping if full-text search is not a core requirement, or keep for
+-- occasional keyword queries with the understanding of potential performance cost.
 CREATE INDEX IF NOT EXISTS idx_chunks_content_tsv 
 ON document_chunks 
 USING gin (tsv);
@@ -561,6 +570,15 @@ CREATE INDEX IF NOT EXISTS idx_rag_eval_scores_status ON rag_evaluation_scores (
 -- ============================================================================
 -- 8. Idempotent Backfill & Partial HNSW Index Migration (ALTER OBJECT)
 -- ============================================================================
+-- Runtime index usage reference (pg_stat_user_indexes, relname = 'document_chunks'):
+--   idx_chunks_embedding_hnsw:   0 scans   -> REMOVED from schema (see section 5.1 above)
+--   idx_chunks_embedding_halfvec_hnsw: 36 scans   -> kept, halfvec-optimized path
+--   idx_chunks_document_id:      36 scans   -> FK index, kept
+--   idx_chunks_document_seq:     184 scans  -> kept, most-used schema index
+--   idx_chunks_content_tsv:      33 scans   -> GIN FTS, maintained per decision above
+--   document_chunks_pkey:        24,912 scans   -> auto-created by PK constraint
+--   document_chunks_chunk_id_key: 24,914 scans   -> auto-created by UNIQUE constraint
+--
 ALTER TABLE documents ADD COLUMN IF NOT EXISTS tenant_id VARCHAR(128) NOT NULL DEFAULT 'default';
 
 UPDATE document_chunks
@@ -585,4 +603,20 @@ BEGIN
         WHERE embedding_model = 'text-embedding-3-small';
     END IF;
 END $$;
+
+-- ============================================================================
+-- 9. Runtime Index Usage Documentation
+-- ============================================================================
+-- This section documents the pg_stat_user_indexes analysis that informed the
+-- index decisions above. Future migrations should re-query pg_stat_user_indexes
+-- before adding new indexes to avoid creating unused structures.
+--
+-- Analysis performed against production dataset of 24,894 chunks:
+--   - Vector HNSW index (idx_chunks_embedding_hnsw) had 0 scans, indicating
+--     that ANN search was not leveraging the index, likely due to RBAC filters
+--     or iterative scan configuration.
+--   - GIN FTS index (idx_chunks_content_tsv) had 33 scans; maintenance cost
+--     of GIN indexes may not justify benefit for primary retrieval paths.
+--   - All other schema-defined indexes had moderate usage (36-184 scans).
+--   - Auto-created PK/unique constraint indexes always have high scan counts.
 

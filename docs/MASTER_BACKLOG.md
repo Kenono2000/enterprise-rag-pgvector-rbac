@@ -1,8 +1,8 @@
 # Master Backlog — consolidated, ranked queue
 
 **Scope:** `enterprise-rag-pgvector-rbac` (this repo) + its pinned companion package `quality-gate` (v0.2.2).
-**Date:** 2026-12-28. **Consolidates:** every suggestion from both original backlog lists, the crosswalk gap
-register (§D in `docs/OWASP_2026_ALIGNMENT.md`), and everything newly surfaced during Batch 1 work.
+**Date:** 2026-12-29. **Consolidates:** every suggestion from both original backlog lists, the crosswalk gap
+register (§D in `docs/OWASP_2026_ALIGNMENT.md`), Batch 1–5 work, and Dec 29, 2026 news-discovered AI engineering ideas.
 
 Maintenance rule: any new control or renamed safeguard updates the matching row here in the same commit;
 gaps live only in this doc (no silent drift between docs, backlog, and code). Done items and session-open
@@ -69,6 +69,16 @@ decisions are kept so nothing dangles.
 | Test-suite stability pass — root-cause the Windows tmp-flake pattern (transient failed/error runs vanishing on rerun); CI-trust item | observed this session | rag | S–M | 11 |
 | Embedding-space probes — membership/inversion testing if ever self-hosting engines (documented accepted-risk posture on managed Neon meanwhile) | crosswalk §D-2 (LLM09) | rag | M | 8 (deferred) |
 | *(folded, not separate)* per-role query-volume routing monitoring → absorbed into Change-point monitor scope | `SECURITY.md` annex note | rag | — | — |
+| #20 Anti-sycophancy / pushback-resistance regression gate (multi-turn evidence-flip tests) | Dec 29 news — [Fortune](https://fortune.com/2026/12/28/ai-chatbots-sycophantic-research-medical-questions-llms-tech-openai-anthropic-google/) via *The Frontier* (82.6% safe advice dropped on pushback) | rag+qg | S–M | 12 |
+| #21 Credential-isolation & staging-env egress guard (short-lived creds, artifact separation, immutable access logs) | Dec 29 news — [CNBC](https://www.cnbc.com/2026/12/29/google-says-attacker-stole-code-of-gemini-ai-models-in-cyber-breach.html) (Gemini 4 test-env breach, Form 8-K) | qg+rag | S–M | 12 |
+| #22 Automated historical-bug → CI-check synthesizer (mine closed fixes to propose deterministic AST/Ruff/pytest checks) | Dec 29 news — [The New Stack](https://thenewstack.io/claude-generated-ci-checks/) (Claude Code CI checks, ~40% past bugs) | qg | M | 11 |
+| #23 Silent-telemetry & device-scan policy gate (flag undocumented fingerprinting/system queries in MCP/CLI tools) | Dec 29 news — [The Decoder](https://the-decoder.com/anthropic-apologizes-for-secretly-collecting-claude-users-device-data-and-says-its-deleting-it/) (Anthropic "Umber Finch") | qg+rag | S | 11 |
+| #24 Async event-loop / pre-LLM blocking-call lint & `/health` concurrency probe | Dec 29 news — [The New Stack](https://thenewstack.io/vercel-sdk-event-loop/) (Vercel AI SDK 8s Node.js stall) | rag+qg | S | 10 |
+| #25 Cryptanalysis / offensive-capability refusal eval suite (block exploit generation, allow defensive PQ migration) | Dec 29 news — [TechCrunch](https://techcrunch.com/2026/12/27/google-says-its-adding-guardrails-to-prevent-gemini-from-weakening-cryptography/) / [MarkTechPost](https://www.marktechpost.com/2026/12/28/google-deepmind-gemini-cryptanalysis-safeguards/) | rag+qg | S | 10 |
+| #26 Scoped no-shell tool surface + PR spec-version pinning (pin prompt-registry/spec hash per agent PR) | Dec 29 news — [The New Stack](https://thenewstack.io/opencode-code-mode-api/) (OpenCode 2.7) & *The Frontier* forum | qg+rag | S–M | 10 |
+| #27 Bossless peer-recruiting agent-team benchmark (A/B vs hierarchical supervisor on token/cost budget) | Dec 29 news — [The Decoder](https://the-decoder.com/ai-coding-agents-work-better-and-cheaper-when-you-fire-their-boss-microsoft-tests-suggest/) (Microsoft SMAT, 73% pass) | rag | M | 9 |
+| #28 Honeypot / decoy canary markers for recon agents + security-bot PR SLA alert | Dec 29 news — [HN / Trapman](https://github.com/colombo-77/trapman) & VentureBeat (26-day missed bot PR) | rag | M | 8 |
+| #29 Narrow-finetune broad-misalignment check (fold into #15 model-promotion harness) | Dec 29 research — [arXiv 2612.41736](https://arxiv.org/abs/2612.41736) | rag | M | 8 |
 
 ---
 
@@ -95,6 +105,16 @@ decisions are kept so nothing dangles.
 | 17 | Values-aware care metrics (DemenCare rubric) | research | rag | M | 9 |
 | 18 | ~~Prompt-as-code registry w/ canary rollout~~ | innovation | rag | M | 9 | **done** — Batch 5 #18 |
 | 19 | Embedding-space probes (deferred posture, §D-2) | new | rag | M | 8 |
+| 20 | Anti-sycophancy / pushback-resistance regression gate | news | rag+qg | S–M | 12 |
+| 21 | Credential-isolation & staging-env egress guard (Gemini 4 breach lesson) | news | qg+rag | S–M | 12 |
+| 22 | Automated historical-bug → CI-check synthesizer | news | qg | M | 11 |
+| 23 | Silent-telemetry & device-scan policy gate ("Umber Finch" safeguard) | news | qg+rag | S | 11 |
+| 24 | Async event-loop / pre-LLM blocking-call lint & `/health` probe | news | rag+qg | S | 10 |
+| 25 | Cryptanalysis / offensive-capability refusal eval suite | news | rag+qg | S | 10 |
+| 26 | Scoped no-shell tool surface + PR spec-version pinning | news | qg+rag | S–M | 10 |
+| 27 | Bossless peer-recruiting agent-team benchmark (Microsoft SMAT pattern) | news | rag | M | 9 |
+| 28 | Honeypot / decoy canary markers + security-bot PR SLA alert | news | rag | M | 8 |
+| 29 | Narrow-finetune broad-misalignment check (arXiv 2612.41736; pair w/ #15) | research | rag | M | 8 |
 
 ### Suggested sequencing
 - **Batch 2:** #1 → #2 → #7, with **#10 stability folded in first** as a trust prerequisite.
@@ -102,6 +122,7 @@ decisions are kept so nothing dangles.
 - **Batch 4:** #5 staged epic + #8/#11/#12.
 - **Opportunistic:** #9/#13/#14 whenever their repos are next touched.
 - **Capacity allows:** #15–#19.
+- **Batch 6 (Dec 29 news intake):** #20 → #21 → #23 → #22 (high-signal security/trust wins first); pair #29 with #15; #24–#26 opportunistic; #27–#28 R&D / capacity allows.
 
 ### Notes on ranking
 - Scores combine Effort + Severity + Risk (E+S+R ≤15); lower effort and higher risk/severity rank higher.
