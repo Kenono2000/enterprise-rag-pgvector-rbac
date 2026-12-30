@@ -379,39 +379,6 @@
           "response": []
         },
         {
-          "name": "Propose Patch",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "url": {
-              "raw": "{{localhoat_api_host}}/api/v1/sdlc/propose-patch",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "sdlc",
-                "propose-patch"
-              ]
-            },
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"branch_name\": \"feature/example-patch\",\n  \"patch_content\": \"diff --git a/README.md b/README.md\\n--- a/README.md\\n+++ b/README.md\\n@@ -1 +1 @@\\n-old\\n+new\\n\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
           "name": "Recall Hermes Skills",
           "request": {
             "method": "POST",
@@ -632,7 +599,7 @@
   "variable": [
     {
       "key": "localhoat_api_host",
-      "value": "http://localhost:8001"
+      "value": "http://localhost:8000"
     },
     {
       "key": "google_id_token",

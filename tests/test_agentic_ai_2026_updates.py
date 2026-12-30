@@ -25,7 +25,6 @@ from app.mcp.gateway import (
     memory_recall,
     post_mcp_call_guard,
     pre_mcp_call_guard,
-    propose_patch,
     recall_hermes_skills,
     run_sdlc_crew,
 )
@@ -109,14 +108,6 @@ async def test_fastmcp_pre_and_post_call_guardrails(monkeypatch):
             auth_token=os.getenv("VALID_MOCK_TOKEN", "mock_token_default"),
         )
         assert "Pre-execution guardrail blocked run_sdlc_crew" in crew_ssrf
-
-    # 3. propose_patch blocks SSRF & encoded traversal
-    patch_res = await propose_patch(
-        branch_name="feature/safe",
-        patch_content='url = "http://169.254.169.254/latest/meta-data/"',
-        user_roles=["engineer"],
-    )
-    assert "⛔ Patch security gate failed" in patch_res
 
     # 4. recall_hermes_skills blocks injected query and sanitizes returned skills
     skill_inj = await recall_hermes_skills(

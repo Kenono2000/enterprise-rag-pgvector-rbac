@@ -23,3 +23,11 @@ SELECT * FROM public.rag_evaluation_scores;
 /*
 SELECT version();
 */
+
+SELECT
+  pg_size_pretty(pg_relation_size(c.oid))                         AS heap,
+  pg_size_pretty(pg_table_size(c.oid) - pg_relation_size(c.oid)) AS toast,
+  pg_size_pretty(pg_indexes_size(c.oid))                         AS indexes,
+  pg_size_pretty(pg_total_relation_size(c.oid))                  AS total
+FROM pg_class c
+WHERE c.oid = 'public.document_chunks'::regclass;

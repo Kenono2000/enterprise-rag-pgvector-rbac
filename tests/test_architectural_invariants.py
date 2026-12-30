@@ -500,14 +500,12 @@ def test_mcp_tool_schemas_forbid_extra_fields():
         MCPListDocumentsRequest,
         MCPMemoryCleanupRequest,
         MCPMemorySummaryRequest,
-        MCPPatchRequest,
         MCPSDLCCrewRequest,
         MCPSearchRequest,
     )
 
     models = (
         MCPSearchRequest,
-        MCPPatchRequest,
         MCPSDLCCrewRequest,
         MCPHermesSkillRequest,
         MCPListDocumentsRequest,

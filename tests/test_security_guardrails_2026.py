@@ -18,10 +18,8 @@ from app.db.manager import DatabaseManager
 from app.mcp.gateway import (
     MCPMemoryCleanupRequest,
     MCPMemorySummaryRequest,
-    _extract_diff_target_paths,
     memory_cleanup,
     memory_store_summary,
-    propose_patch,
     validate_mcp_token_binding,
 )
 from app.memory.store import SharedMemoryStore
@@ -225,24 +223,8 @@ def test_mcp_cleanup_and_summary_schemas_and_rfc8707_binding(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_propose_patch_blocks_diff_protected_paths_and_bad_cleanup(monkeypatch):
+async def test_mcp_blocks_bad_cleanup_and_injected_summary(monkeypatch):
     monkeypatch.setenv("REQUIRE_GOOGLE_AUTH", "false")
-    diff_payload = (
-        "diff --git a/.env b/.env\n"
-        "--- a/.env\n"
-        "+++ b/.env\n"
-        "@@ -1 +1 @@\n"
-        "+OPENAI_API_KEY=override\n"
-    )
-    assert ".env" in _extract_diff_target_paths(diff_payload)
-    res = await propose_patch(
-        branch_name="feature/innocent",
-        patch_content=diff_payload,
-        user_roles=["engineer"],
-    )
-    assert "⛔ Patch security gate failed" in res
-    assert "Protected path" in res
-
     with pytest.raises(ValidationError):
         await memory_cleanup(older_than_days=-1)
 

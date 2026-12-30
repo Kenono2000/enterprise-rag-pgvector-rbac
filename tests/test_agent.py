@@ -31,7 +31,7 @@ from agent import (
     verify_github_signature,
 )
 from app.main import RAGQueryRequest
-from app.mcp.gateway import MCPPatchRequest, MCPSearchRequest
+from app.mcp.gateway import MCPSearchRequest
 
 
 def git(root, *args):
@@ -116,7 +116,6 @@ def test_ast_verification():
 def test_schema_drift_guardrail():
     assert PolicyEngine.verify_schema_drift(RAGQueryRequest, {"question"}) == []
     assert PolicyEngine.verify_schema_drift(MCPSearchRequest, {"question"}) == []
-    assert PolicyEngine.verify_schema_drift(MCPPatchRequest, {"branch_name", "patch_content"}) == []
 
     class LaxModel(BaseModel):
         query: str

@@ -330,7 +330,6 @@ def test_outbound_http_clients_refuse_redirects():
 
     from agent import workflow as wf
     from app.db import databricks_search, gcp_search
-    from app.mcp import gateway as gw
 
     for mod in (gcp_search, databricks_search):
         src = inspect.getsource(mod)
@@ -338,13 +337,10 @@ def test_outbound_http_clients_refuse_redirects():
         # No plain client construction may remain.
         assert "httpx.AsyncClient(timeout=10.0)" not in src
 
-    # Both urllib call sites route through a no-redirect opener.
+    # Workflow urllib call site routes through a no-redirect opener.
     wf_src = inspect.getsource(wf)
     assert "_no_redirect_opener().open(req" in wf_src
     assert "request.urlopen(" not in wf_src
-    gw_src = inspect.getsource(gw._commit_and_create_pr)
-    assert "build_opener(_NoRedirect).open(req" in gw_src
-    assert "urlopen(req" not in gw_src
 
     # Behavioral contract: any 3xx redirect request is refused.
     handler = wf._NoRedirectHandler()

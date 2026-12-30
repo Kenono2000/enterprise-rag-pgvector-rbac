@@ -60,7 +60,6 @@ TOOL_REQUIRED_ROLES: Dict[str, List[str]] = {
         "executive"
     ],
     "list_documents": ["engineer", "compliance_auditor", "finance_executive", "admin", "executive"],
-    "propose_patch": ["engineer", "admin"],
     "run_sdlc_crew": ["engineer", "admin"],
     "recall_hermes_skills": [
         "engineer",
@@ -122,13 +121,6 @@ TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
         "readOnlyHint": True,
         "destructiveHint": False,
         "idempotentHint": True,
-        "openWorldHint": False
-    },
-    "propose_patch": {
-        "title": "Propose Code Patch",
-        "readOnlyHint": False,
-        "destructiveHint": False,
-        "idempotentHint": False,
         "openWorldHint": False
     },
     "run_sdlc_crew": {
@@ -275,18 +267,6 @@ class MCPSearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(..., min_length=1, description="Natural language search query.")
-    auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
-    user_roles: Optional[List[str]] = Field(
-        default=None,
-        description="Fallback roles when REQUIRE_GOOGLE_AUTH=false."
-    )
-
-
-class MCPPatchRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    branch_name: str = Field(..., min_length=1, description="Target git branch name.")
-    patch_content: str = Field(..., min_length=1, description="Unified diff or file patch content.")
     auth_token: Optional[str] = Field(default=None, description="Google OAuth ID token.")
     user_roles: Optional[List[str]] = Field(
         default=None,
@@ -783,27 +763,6 @@ def validate_mcp_token_binding(payload: Dict[str, Any]) -> Optional[str]:
         if not any(str(a).rstrip("/") in allowed_audiences for a in auds):
             return f"RFC 8707 audience mismatch: token aud '{token_aud}' not bound to MCP resource."
     return None
-
-
-def _extract_diff_target_paths(patch_content: str) -> List[str]:
-    """Extract target file paths from unified diff headers (`+++ b/...`, `--- a/...`, `diff --git`).
-    """
-    paths: List[str] = []
-    for line in (patch_content or "").splitlines():
-        if line.startswith("diff --git "):
-            parts = line.split()
-            for part in parts[2:]:
-                cleaned = part[2:] if part.startswith(("a/", "b/")) else part
-                if cleaned and cleaned != "/dev/null" and cleaned not in paths:
-                    paths.append(cleaned)
-        elif line.startswith(("+++ ", "--- ")):
-            raw = line[4:].strip().split("\t", 1)[0]
-            if raw == "/dev/null":
-                continue
-            cleaned = raw[2:] if raw.startswith(("a/", "b/")) else raw
-            if cleaned and cleaned not in paths:
-                paths.append(cleaned)
-    return paths
 
 
 def _extract_bearer_token_from_headers() -> Optional[str]:
@@ -1306,268 +1265,6 @@ async def search_sdlc_context(
         duration_ms=duration_ms,
     )
     return result_text
-
-
-def _commit_and_create_pr(
-    branch_name: str,
-    patch_content: str,
-    submitter: str,
-    affected_files: List[str],
-    repository: Optional[str] = None,
-) -> Optional[str]:
-    """Commit patch to remote branch and open a GitHub PR when configured."""
-    token = os.getenv("GITHUB_TOKEN")
-    repo = repository or os.getenv("GITHUB_REPOSITORY")
-    if not token or not repo or not affected_files:
-        return None
-    import json as _json
-    import shutil as _shutil
-    import subprocess as _subprocess
-    import tempfile as _tempfile
-    from urllib import request as _request
-
-    git_exe = _shutil.which("git") or "git"
-    repo_root = os.getenv("SDLC_REPO_ROOT") or os.getcwd()
-    try:
-        _subprocess.run(  # noqa: S603
-            [git_exe, "checkout", "-B", branch_name],
-            cwd=repo_root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        with _tempfile.NamedTemporaryFile(
-            "w",
-            suffix=".patch",
-            delete=False,
-            encoding="utf-8"
-        ) as tmp:
-            tmp.write(patch_content)
-            tmp_path = tmp.name
-        try:
-            _subprocess.run(  # noqa: S603
-                [git_exe, "apply", "--whitespace=nowarn", tmp_path],
-                cwd=repo_root,
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        finally:
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-        _subprocess.run(  # noqa: S603
-            [git_exe, "add", *affected_files],
-            cwd=repo_root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        _subprocess.run(  # noqa: S603
-            [git_exe, "commit", "-m", f"MCP propose_patch on {branch_name} by {submitter}"],
-            cwd=repo_root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        _subprocess.run(  # noqa: S603
-            [git_exe, "push", "-u", "origin", branch_name],
-            cwd=repo_root,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    except Exception as exc:
-        logger.warning("MCP propose_patch git commit/push failed: %s", exc)
-        return None
-
-    files_section = "\n\n### Affected Files\n" + "\n".join(f"- `{f}`" for f in affected_files)
-    body = _json.dumps({
-        "title": f"MCP Patch: {branch_name}",
-        "head": branch_name,
-        "base": os.getenv("GITHUB_BASE_BRANCH", "main"),
-        "body": (
-            f"Automated patch submitted via MCP `propose_patch` by `{submitter}`."
-            f"{files_section}"
-        ),
-    }).encode("utf-8")
-    req = _request.Request(
-        f"https://api.github.com/repos/{repo}/pulls",
-        data=body,
-        method="POST",
-        headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-    )
-    # Fail-closed redirect policy: a 3xx must never replay the GitHub bearer
-    # token to a redirected hop (CVE-2026-159632 class literal-IP/redirect SSRF).
-    class _NoRedirect(_request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-
-    try:
-        with _request.build_opener(_NoRedirect).open(req, timeout=15) as resp:  # noqa: S310
-            return _json.loads(resp.read().decode()).get("html_url")
-    except Exception as exc:
-        logger.warning("MCP propose_patch GitHub PR creation failed: %s", exc)
-        return None
-
-
-@mcp.tool(annotations=TOOL_ANNOTATIONS["propose_patch"])
-async def propose_patch(
-    branch_name: str,
-    patch_content: str,
-    auth_token: Optional[str] = None,
-    user_roles: Optional[List[str]] = None,
-    cap_proof: Optional[str] = None,
-) -> str:
-    """
-    Submit a code patch for review.
-
-    Parameters:
-    - branch_name: Target git branch name.
-    - patch_content: The patch content.
-    - auth_token: Optional Google ID token to verify submitter identity.
-    - user_roles: Optional fallback roles (only honored if REQUIRE_GOOGLE_AUTH=false).
-    - cap_proof: Optional delegated CapProof (Stage 2, §D-3) authorizing this
-      autonomous patch proposal. Standing bearer auth alone is insufficient.
-    """
-    t_start = time.perf_counter()
-    validated = MCPPatchRequest(
-        branch_name=branch_name,
-        patch_content=patch_content,
-        auth_token=auth_token,
-        user_roles=user_roles,
-    )
-    caller_roles, error = _resolve_tool_roles(validated.auth_token, validated.user_roles)
-    attribution = _resolve_caller_attribution(validated.auth_token)
-    caller_email = attribution.get("caller_email", "unknown")
-    submitter = (
-        caller_email
-        if caller_email and caller_email != "unknown"
-        else attribution.get("caller_sub", "anonymous")
-    )
-    if error:
-        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_msg = f"⛔ {error}"
-        tracer.record_mcp_tool_execution(
-            tool_name="propose_patch",
-            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-            result=err_msg,
-            roles=caller_roles,
-            duration_ms=duration_ms,
-            error=error,
-        )
-        return err_msg
-    allowed_acl, acl_err = check_tool_permission("propose_patch", caller_roles)
-    if not allowed_acl:
-        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_msg = f"⛔ {acl_err}"
-        tracer.record_mcp_tool_execution(
-            tool_name="propose_patch",
-            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-            result=err_msg,
-            roles=caller_roles,
-            duration_ms=duration_ms,
-            error=acl_err,
-        )
-        return err_msg
-    # --- Stage 2 (§D-3): provenance-grounded delegated authority ---
-    # CapProof enforcement is opt-in in Stage 2: when a cap_proof is presented
-    # it must be valid; absence is allowed (graceful rollout, mandatory from
-    # Stage 3).
-    if cap_proof is not None:
-        guard_allowed, guard_err = agent_guard.enforce("propose_patch", cap_proof)
-        if not guard_allowed:
-            duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-            err_msg = f"⛔ {guard_err}"
-            tracer.record_mcp_tool_execution(
-                tool_name="propose_patch",
-                parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-                result=err_msg,
-                roles=caller_roles,
-                duration_ms=duration_ms,
-                error="DelegatedAuthorityRequired",
-            )
-            return err_msg
-
-    allowed_rate, remaining_reqs, retry_after = mcp_rate_limiter.allow_request(submitter)
-    if not allowed_rate:
-        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_msg = f"⛔ Rate limit exceeded for caller '{submitter}'. Retry after {retry_after}s."
-        tracer.record_mcp_tool_execution(
-            tool_name="propose_patch",
-            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-            result=err_msg,
-            roles=caller_roles,
-            duration_ms=duration_ms,
-            error="RateLimitExceeded",
-        )
-        return err_msg
-
-    patch_tokens = TokenCircuitBreaker.estimate_tokens(validated.patch_content)
-    allowed_tokens, remaining_tokens, token_err = mcp_token_breaker.check_and_consume(
-        submitter, patch_tokens
-    )
-    if not allowed_tokens:
-        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_msg = f"⛔ {token_err}"
-        tracer.record_mcp_tool_execution(
-            tool_name="propose_patch",
-            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-            result=err_msg,
-            roles=caller_roles,
-            duration_ms=duration_ms,
-            error=token_err,
-        )
-        return err_msg
-
-    # Deterministic patch security gate: unified RuntimeToolPEP + protected path + secrets
-    patch_violations: List[str] = pre_mcp_call_guard(
-        "propose_patch",
-        {"branch_name": validated.branch_name, "patch_content": validated.patch_content},
-    )
-    patch_violations.extend(PolicyEngine.verify_protected_path(validated.branch_name))
-    diff_targets = _extract_diff_target_paths(validated.patch_content)
-    for diff_target in diff_targets:
-        patch_violations.extend(PolicyEngine.verify_protected_path(diff_target))
-    patch_violations.extend(PolicyEngine.scan_for_secrets(validated.patch_content))
-    if patch_violations:
-        duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-        err_detail = f"Patch security gate failed: {'; '.join(patch_violations)}"
-        err_msg = f"⛔ {err_detail}"
-        tracer.record_mcp_tool_execution(
-            tool_name="propose_patch",
-            parameters={"branch_name": validated.branch_name, "caller_sub": submitter},
-            result=err_msg,
-            roles=caller_roles,
-            duration_ms=duration_ms,
-            error=err_detail,
-        )
-        return err_msg
-
-    pr_url = _commit_and_create_pr(
-        branch_name=validated.branch_name,
-        patch_content=validated.patch_content,
-        submitter=submitter,
-        affected_files=diff_targets,
-    )
-    res = f"Patch submitted to {validated.branch_name} by {submitter}"
-    if pr_url:
-        res += f" | PR: {pr_url}"
-    duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
-    tracer.record_mcp_tool_execution(
-        tool_name="propose_patch",
-        parameters={
-            "branch_name": validated.branch_name,
-            "caller_sub": submitter,
-            "rate_limit_remaining": remaining_reqs,
-            "token_budget_remaining": remaining_tokens,
-        },
-        result=res,
-        roles=caller_roles,
-        duration_ms=duration_ms,
-    )
-    return res
 
 
 @mcp.tool(annotations=TOOL_ANNOTATIONS["run_sdlc_crew"])
@@ -2709,15 +2406,6 @@ async def get_gateway_metadata(
                 ),
             },
             {
-                "name": "propose_patch",
-                "risk_tier": "mutation_high_risk",
-                "required_roles": ["engineer", "admin"],
-                "rate_limit": (
-                    f"{mcp_rate_limiter.max_requests} req / "
-                    f"{mcp_rate_limiter.window_seconds}s"
-                ),
-            },
-            {
                 "name": "run_sdlc_crew",
                 "risk_tier": "orchestration_tiered",
                 "required_roles": ["engineer", "admin"],
@@ -2920,7 +2608,6 @@ def get_budget_policy() -> str:
         "max_steps": 10,
         "allowed_tools": [
             "search_sdlc_context",
-            "propose_patch",
             "run_sdlc_crew",
             "recall_hermes_skills",
             "get_gateway_metadata",
@@ -2937,7 +2624,6 @@ def get_budget_policy() -> str:
 _TOOL_REQUEST_MODELS: Dict[str, type[BaseModel]] = {
     "search_sdlc_context": MCPSearchRequest,
     "list_documents": MCPListDocumentsRequest,
-    "propose_patch": MCPPatchRequest,
     "run_sdlc_crew": MCPSDLCCrewRequest,
     "recall_hermes_skills": MCPHermesSkillRequest,
     "memory_chat": MCPMemoryChatRequest,
@@ -2960,7 +2646,6 @@ def compute_tool_manifest(
     tool_funcs = {
         "search_sdlc_context": search_sdlc_context,
         "list_documents": list_documents,
-        "propose_patch": propose_patch,
         "run_sdlc_crew": run_sdlc_crew,
         "recall_hermes_skills": recall_hermes_skills,
         "get_gateway_metadata": get_gateway_metadata,

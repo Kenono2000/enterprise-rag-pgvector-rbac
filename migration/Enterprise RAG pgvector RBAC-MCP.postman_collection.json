@@ -485,40 +485,6 @@
           }
         },
         {
-          "name": "Propose Patch",
-          "request": {
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Accept",
-                "value": "application/json, text/event-stream"
-              },
-              {
-                "key": "Mcp-Session-Id",
-                "value": "{{mcp_session_id}}"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"jsonrpc\": \"2.0\",\n  \"id\": 11,\n  \"method\": \"tools/call\",\n  \"params\": {\n    \"name\": \"propose_patch\",\n    \"arguments\": {\n      \"branch_name\": \"fix/issue-101\",\n      \"patch_content\": \"--- a/app/example.py\\n+++ b/app/example.py\\n@@ -1 +1 @@\\n-pass\\n+return True\",\n      \"cap_proof\": null\n    }\n  }\n}"
-            },
-            "url": {
-              "raw": "{{localhoat_api_host}}/mcp",
-              "host": [
-                "{{localhoat_api_host}}"
-              ],
-              "path": [
-                "mcp"
-              ]
-            }
-          },
-          "response": []
-        },
-        {
           "name": "Recall Hermes Skills",
           "request": {
             "method": "POST",
@@ -840,7 +806,7 @@
   "variable": [
     {
       "key": "localhoat_api_host",
-      "value": "http://localhost:8001"
+      "value": "http://localhost:8000"
     },
     {
       "key": "google_id_token",

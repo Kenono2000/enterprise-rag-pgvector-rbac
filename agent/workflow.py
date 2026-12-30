@@ -924,7 +924,10 @@ class PayloadPatchAgent:
             f"{', '.join(prev_files)}. Return a complete corrected patch set that "
             "still satisfies ALL requirements in the Issue Description (including "
             "adding/updating tests when requested). Do NOT silently drop a required "
-            "file or test; instead fix its search block using the exact file excerpt.\n\n"
+            "file or test; instead fix its search block using the exact file excerpt. "
+            "CRITICAL: `search` MUST be copied verbatim from the EXISTING file content "
+            "shown above, NEVER from new/proposed code, and `replace` MUST differ from "
+            "`search` (never emit a no-op identity patch).\n\n"
             if prev_files
             else ""
         )
@@ -1274,6 +1277,11 @@ class HermesSkillSynthesizer:
         verdict_label = (
             "PASS" if (judge_verdict or {}).get("passed", True) else "FAIL"
         )
+        pattern_heading = (
+            "## Verified Remediation Pattern"
+            if verdict_label == "PASS"
+            else "## Unverified Remediation Pattern (Judge FAILED)"
+        )
 
         markdown_content = (
             f"---\n"
@@ -1287,7 +1295,7 @@ class HermesSkillSynthesizer:
             f"* **Modified Targets**: {files_touched}\n"
             f"* **Judge Verdict**: `{verdict_label}` (score `{score}`) · "
             f"**Test Triage**: {triage_msg}\n"
-            f"## Verified Remediation Pattern\n"
+            f"{pattern_heading}\n"
             f"```python\n"
             f"{sample_patch}\n"
             f"```\n"
@@ -2147,15 +2155,28 @@ class LangGraphSDLCWorkflow:
                 for finding in verdict.findings:
                     _add_violation(finding)
 
+        verdict_dict = verdict.model_dump()
+        if violations and verdict_dict.get("passed"):
+            # Gate violations (e.g. unapplied patch / AST / ruff error) invalidate a
+            # passing LLM judge verdict so crew_trace and judge_verdict stay consistent.
+            verdict_dict["passed"] = False
+            verdict_dict["verdict"] = "FAIL"
+            verdict_dict["score"] = min(float(verdict_dict.get("score", 1.0)), 0.5)
+            verdict_dict["findings"] = list(verdict_dict.get("findings") or []) + [
+                f"blocking: {v}" for v in violations
+            ]
+
         trace = list(state.get("crew_trace") or [])
-        audit_summary = f"Judge verdict={verdict.verdict} (score={verdict.score})"
+        audit_summary = (
+            f"Judge verdict={verdict_dict['verdict']} (score={verdict_dict['score']})"
+        )
         if violations:
             audit_summary += f"; {len(violations)} gate violation(s): {violations[0][:160]}"
         task_out = self.crew.record_task(
             self.crew.AUDITOR,
             "audit_patches",
             audit_summary,
-            status="completed" if not violations and verdict.passed else "failed",
+            status="completed" if not violations and verdict_dict["passed"] else "failed",
         )
         trace.append(task_out.model_dump())
         if violations:
@@ -2169,7 +2190,7 @@ class LangGraphSDLCWorkflow:
             logger.warning("")
         return {
             "violations": violations,
-            "judge_verdict": verdict.model_dump(),
+            "judge_verdict": verdict_dict,
             "crew_trace": trace,
         }
 
@@ -2855,7 +2876,15 @@ class LangGraphSDLCWorkflow:
                     for p in (state.get("patches") or [])
                 }
                 patch_paths.discard("")
-                if present and patch_paths and set(present) >= patch_paths:
+                violations_present = bool(state.get("violations"))
+                judge_passed = bool((state.get("judge_verdict") or {}).get("passed", True))
+                if (
+                    present
+                    and patch_paths
+                    and set(present) >= patch_paths
+                    and not violations_present
+                    and judge_passed
+                ):
                     # Every proposed patch was an identity replacement over content
                     # already verbatim present: the work is done. This is a clean
                     # idempotent resolution, not a failure.
@@ -2876,6 +2905,20 @@ class LangGraphSDLCWorkflow:
                         "pushed": False,
                         "pr_url": None,
                         "git_error": None,
+                    }
+                if violations_present or not judge_passed:
+                    reason = "; ".join(state.get("violations") or []) or (
+                        "Judge verdict failed and no file changes were applied."
+                    )
+                    card.status = "rejected"
+                    card.reason = f"No patches applied due to gate/judge failures: {reason}"
+                    return {
+                        "outcome_status": "failed",
+                        "status": "failed",
+                        "approval_card": card.model_dump(),
+                        "pushed": False,
+                        "pr_url": None,
+                        "git_error": reason,
                     }
                 return {
                     "status": "no_changes",

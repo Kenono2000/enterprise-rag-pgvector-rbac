@@ -7,7 +7,7 @@
 #   1. Verifies we are in the enterprise-rag-pgvector-rbac repo
 #   2. Ensures git is on main and pulls latest
 #   3. Sets dev-mode environment variables (SDLC_PUSH=true, GITHUB_TOKEN, etc.)
-#   4. Starts uvicorn on http://localhost:8001
+#   4. Starts uvicorn on http://localhost:8000
 #   5. Polls /health until the service is ready
 #
 # Usage:
@@ -16,7 +16,7 @@
 [CmdletBinding()]
 param(
     # Port the FastAPI service listens on.
-    [int]$Port = 8001,
+    [int]$Port = 8000,
 
     # Repo root directory (defaults to the script's own directory).
     [string]$RepoRoot = $PSScriptRoot,
@@ -119,7 +119,7 @@ Write-Host "  SDLC_DEFAULT_REPO        = $env:SDLC_DEFAULT_REPO" -ForegroundColo
 Write-Host "NOTE: These env vars apply only to this PowerShell session." -ForegroundColor DarkGray
 
 #-------------------------------------------------------------------------------
-# 4. Start uvicorn on port 8001
+# 4. Start uvicorn on port 8000
 #-------------------------------------------------------------------------------
 Write-Host "`n[3/5] Starting uvicorn on http://localhost:$Port..." -ForegroundColor Yellow
 
