@@ -2083,12 +2083,10 @@ class LangGraphSDLCWorkflow:
         return {
             "file_snapshots": snapshots,
             "applied_files": applied_files,
-            "already_present_files": (
-                list(state.get("already_present_files") or []) + already_present
-            ),
-            # Merge apply-time violations with any audit violations already in
-            # state so they survive across apply → audit → repair → apply cycles.
-            "violations": list(state.get("violations") or []) + apply_violations,
+            "already_present_files": already_present,
+            # Replace violations with the current attempt's apply-time issues so
+            # resolved attempt-0 errors do not leak into attempt-1 audits.
+            "violations": apply_violations,
         }
 
     async def audit_patches(self, state: AgentState) -> Dict[str, Any]:
@@ -3400,6 +3398,34 @@ class LangGraphSDLCWorkflow:
                 logger.info("Created GitHub PR %s for branch '%s'.", pr_url, branch)
                 return pr_url
         except Exception as exc:
+            # If a PR already exists for this head branch (HTTP 422), look it up
+            # and return its URL so callers still get a valid link.
+            if getattr(exc, "code", None) == 422:
+                owner = repo_slug.split("/", 1)[0]
+                lookup_req = request.Request(
+                    f"https://api.github.com/repos/{repo_slug}/pulls"
+                    f"?head={owner}:{branch}&state=open",
+                    method="GET",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                try:
+                    with _no_redirect_opener().open(lookup_req, timeout=15) as resp:  # noqa: S310
+                        existing_prs = json.loads(resp.read().decode())
+                        if existing_prs:
+                            existing_url = existing_prs[0]["html_url"]
+                            logger.info(
+                                "Reusing existing GitHub PR %s for branch '%s'.",
+                                existing_url,
+                                branch,
+                            )
+                            return existing_url
+                except Exception as lookup_exc:
+                    logger.debug(
+                        "Existing PR lookup failed for %s (head=%s): %s",
+                        repo_slug,
+                        branch,
+                        lookup_exc,
+                    )
             logger.warning(
                 "GitHub PR creation API failed for %s (head=%s): %s",
                 repo_slug,

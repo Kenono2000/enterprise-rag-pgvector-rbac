@@ -1481,7 +1481,7 @@ async def submit_incident(submission: IncidentSubmission):
         "issue_id": incident_id,
         "action": "opened",
         "issue": {
-            "number": 1,
+            "number": incident_id,
             "title": submission.title,
             "body": submission.description,
             "labels": [submission.type, submission.severity],
