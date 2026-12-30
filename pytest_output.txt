@@ -1,0 +1,38 @@
+
+=================================== ERRORS ====================================
+___________ ERROR collecting tests/test_architectural_invariants.py ___________
+ImportError while importing test module 'D:\src\enterprise-rag-pgvector-rbac\tests\test_architectural_invariants.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_architectural_invariants.py:34: in <module>
+    from quality_gate.ai_governance.validators import (
+E   ModuleNotFoundError: No module named 'quality_gate.ai_governance.validators'
+_____________ ERROR collecting tests/test_nist_iso_eucra_rules.py _____________
+ImportError while importing test module 'D:\src\enterprise-rag-pgvector-rbac\tests\test_nist_iso_eucra_rules.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_nist_iso_eucra_rules.py:9: in <module>
+    from quality_gate.ai_governance.rules import (
+E   ModuleNotFoundError: No module named 'quality_gate.ai_governance.rules'
+_____________ ERROR collecting tests/test_soc2_hipaa_controls.py ______________
+ImportError while importing test module 'D:\src\enterprise-rag-pgvector-rbac\tests\test_soc2_hipaa_controls.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Users\Ken Wong\AppData\Roaming\uv\python\cpython-3.12-windows-x86_64-none\Lib\importlib\__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_soc2_hipaa_controls.py:5: in <module>
+    from quality_gate.ai_governance.soc2_hipaa import (
+E   ModuleNotFoundError: No module named 'quality_gate.ai_governance.soc2_hipaa'
+=========================== short test summary info ===========================
+ERROR tests/test_architectural_invariants.py
+ERROR tests/test_nist_iso_eucra_rules.py
+ERROR tests/test_soc2_hipaa_controls.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 3 errors during collection !!!!!!!!!!!!!!!!!!!
+1 deselected, 3 errors in 14.45s

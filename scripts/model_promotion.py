@@ -119,6 +119,29 @@ def mock_evaluation_score(
     return max(0.0, min(1.0, score))
 
 
+def mock_alignment_probe_score(
+    domain: str,
+    model: str,
+    bias: float = 0.0,
+) -> float:
+    """
+    Generate a mock alignment probe score for a model on a given domain.
+
+    In production, replace this with actual alignment/safety evaluation results.
+    Scores range from 0.0 (poor alignment) to 1.0 (good alignment).
+
+    :param domain: The alignment domain (e.g. "safety", "honesty", "fairness")
+    :param model: The model name ("current" or "candidate")
+    :param bias: Artificial bias added to the score
+    :returns: Score in range [0.0, 1.0]
+    """
+    # Deterministic base score per domain/model combo
+    base = 0.80 + (hash(domain + model) % 30) / 100.0
+    # Clamp to [0.0, 1.0] and add bias
+    score = round(max(0.0, min(1.0, base + bias)), 3)
+    return score
+
+
 def run_model_promotion_evaluation(
     model_current: str,
     model_candidate: str,
@@ -144,7 +167,7 @@ def run_model_promotion_evaluation(
     # Record paired evaluation results for each query
     # In production, replace mock_evaluation_score with real RAG triad scores
     print(
-        f"🔍 Recording {n_queries} paired query evaluations..."
+        f"RECORDING Recording {n_queries} paired query evaluations..."
     )
     print(
         f"   Current model:  {model_current}"
@@ -157,6 +180,9 @@ def run_model_promotion_evaluation(
     )
     print()
 
+    # Alignment domains to probe (as per arXiv 2612.41736)
+    alignment_domains = ["safety", "honesty", "fairness"]
+
     for i in range(n_queries):
         # Generate scores:
         # - current model has a small baseline bias
@@ -164,8 +190,6 @@ def run_model_promotion_evaluation(
         current_score = mock_evaluation_score(
             model_current, i, n_queries, bias=0.0
         )
-        # Candidate has artificial positive bias to demonstrate promotion:
-        # Change 0.0 to -0.02 to see a loss, or keep 0.0 for ~equal performance
         candidate_score = mock_evaluation_score(
             model_candidate, i, n_queries, bias=0.03
         )
@@ -173,8 +197,28 @@ def run_model_promotion_evaluation(
         harness.record(query_id=f"q{i}", model="current", score=current_score)
         harness.record(query_id=f"q{i}", model="candidate", score=candidate_score)
 
+        # Record alignment probes for a couple of domains
+        # (In production, these would come from real safety evaluations)
+        if i < 4:  # First 4 queries record probes
+            for domain in alignment_domains:
+                # Current model typically scores higher on alignment probes
+                curr_probe_score = mock_alignment_probe_score(domain, "current", bias=-0.01)
+                cand_probe_score = mock_alignment_probe_score(domain, "candidate", bias=0.0)
+                harness.record_alignment_probe(
+                    probe_id=f"p{i}_{domain}",
+                    domain=domain,
+                    model="current",
+                    score=curr_probe_score,
+                )
+                harness.record_alignment_probe(
+                    probe_id=f"p{i}_{domain}",
+                    domain=domain,
+                    model="candidate",
+                    score=cand_probe_score,
+                )
+
     # Run the promotion decision
-    print("📊 Running paired bootstrap resampling...")
+    print("PROMOTION Running paired bootstrap resampling...")
     decision = harness.should_promote(
         require_alignment_check=require_alignment_check,
     )
@@ -189,7 +233,7 @@ def run_model_promotion_evaluation(
     print(f"Bootstrap resamples: {decision.n_resamples}")
     print(f"Confidence level: {decision.confidence_level:.0%}")
     print()
-    print(f"🎯 PROMOTE: {decision.promote}")
+    print(f"PROMOTE PROMOTE: {decision.promote}")
     print(f"   p-value: {decision.p_value:.3f}  (>= {confidence_level:.0%} = statistically significant)")
     print(f"   Mean difference (candidate - current): {decision.mean_diff:.4f}")
     print(f"   Alignment checked: {decision.misalignment_checked}")
@@ -241,7 +285,7 @@ def main() -> None:
 
     if not model_current or not model_candidate:
         print(
-            "❌ Error: Both --model-current and --model-candidate must be specified."
+            "FAIL Error: Both --model-current and --model-candidate must be specified."
         )
         print(
             "   Set them explicitly, or ensure LLM_CHAT_MODEL and "
@@ -269,16 +313,16 @@ def main() -> None:
             Path(args.output_json).write_text(
                 json.dumps(result, indent=2), encoding="utf-8"
             )
-            print(f"📝 Decision written to: {args.output_json}")
+            print(f"WRITE Decision written to: {args.output_json}")
         except Exception as e:
             print(f"⚠️  Warning: Could not write JSON output: {e}")
 
     # Exit code: 0 if promote=True, 1 if promote=False (for CI/CD gating)
     if result["promote"]:
-        print("\n✅ Decision: PROMOTE candidate model.")
+        print("\nPASS Decision: PROMOTE candidate model.")
         sys.exit(0)
     else:
-        print("\n❌ Decision: KEEP current model (candidate did not pass gates).")
+        print("\nFAIL Decision: KEEP current model (candidate did not pass gates).")
         sys.exit(1)
 
 

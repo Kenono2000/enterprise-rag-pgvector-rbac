@@ -10,6 +10,7 @@
   - [4.2 Single-Pass SQL RRF Dense Halfvec and Sparse Tsvector in One CTE](#42-single-pass-sql-rrf-dense-halfvec-and-sparse-tsvector-in-one-cte)
 - [5. Security and Guardrails](#5-security-and-guardrails)
 - [6. Subsystems](#6-subsystems)
+  - [Model Promotion Harness Details](#model-promotion-harness-details)
 - [7. Tech Stack](#7-tech-stack)
 - [8. Testing](#8-testing)
 - [9. Key Numbers](#9-key-numbers)
@@ -55,6 +56,7 @@ flowchart LR
 | **Multi-tenant isolation** | `tenant_id` + PostgreSQL RLS (`app.current_tenant_id`) | Strict tenant boundaries on every query path |
 | **Loop-scoped async pools** | Cache the pool per running event loop | Prevents `Event loop is closed` across Streamlit reruns |
 | **Strict Pydantic v2** | `extra="forbid"` on all REST/MCP/JWT models | Unknown fields rejected (422); secure by default |
+
 **The centerpiece SQL** (`$1 = query vector`, `$2 = user roles`, `$3 = limit`, `$4 = tenant_id`):
 ```sql
 SELECT d.document_id, d.title, c.chunk_index, c.content,
@@ -156,22 +158,22 @@ LIMIT $8;                                           -- final fused top-k
 | **Agent brakes** | 60 req/min rate limit, 8K/request + 50K/issue token circuit breakers (DB ledger), `is_blocked` emergency kill switch, hard `asyncio.wait_for` timeouts. *The SDLC pipeline is a fixed LangGraph state machine bounded by `max_repairs` (default 1), sandbox isolation, AST policy, and HITL sign-off on high-risk files.* |
 | **Output governance** | Moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. Both `app/api/rag.py` and `streamlit_app.py` call `enforce_rag_grounding_gate` (running citation repair before `RAGTriadEvaluator.enforce_grounding_gate` and preserving answers when a block is strictly a shield-only `WARNING` with `endorsement_score == 0.0` and `faithfulness >= 0.75`) plus `evaluate_rag_response(..., check_groundedness=False)` so grounding refusal stays single-source (the UI prints `RAG UI GUARDRAIL` diagnostics to stdout whenever a gate fires). SSE `/query/stream` supports fail-closed buffered mode via `RAG_STREAM_BUFFER_GATE=true` — raw tokens are withheld until grounding/citation/governance gates pass, so blocked answers never leak mid-stream (they surface only as a `guardrail` event). |
 | **Framework alignment** | SOC-2 / HIPAA controls, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM Top 10 / ASI01–ASI10 mapped to deterministic controls. Historical **2026 editions** crosswalk IDs (`§D-1`–`§D-9`, LLM01–10:2026 incl. Hidden Context Exposure & Vector Weaknesses, ASI01–10:2026, GenAI Data Security Best Practices v2.0) are tracked in [`docs/MASTER_BACKLOG.md`](docs/MASTER_BACKLOG.md) (former `docs/OWASP_2026_ALIGNMENT.md` removed in commit `3d463b9`). |
+
 **Table 5.2 — Daily safeguard gap-review log (Dec 30, 2026; source untouched; no new LangChain/LangGraph/FastMCP/MCP zero-day CVEs published Dec 28–30, 2026).**
 | # | Item | Status | Evidence / Repo gap | Source |
 |---|---|---|---|---|
 | 1 | **`quality-gate` 4-surface SHA pin lag** | Open — unimplemented in source | `requirements.txt`, `requirements-gateway.txt`, `.pre-commit-config.yaml`, and `.github/workflows/quality-gate.yml` pin `4764364b752e1986112a5c40a90c376a7b16dec5` (**12 commits behind** `quality-gate` `main` `7f1ce0f`, missing `07fb23d` internal-host allowlisting & OAuth issuer validation updates) | Repo pin check (`rev-list --count 4764364..HEAD = 12`) |
-| 2 | **Local `.venv` `fastmcp` / LangGraph drift vs declared floors** | Drift — env | `requirements.txt` and `requirements-gateway.txt` declare `fastmcp>=4.2.11` (closes `CVE-2026-156830` affecting `<=4.2.7`), `langgraph==1.3.6`, and `langchain_core==1.9.8`; local `.venv` has `fastmcp 3.4.17` (patches 3.x Dec-22 GHSA bundle), `langgraph 1.3.3`, and `langchain-core 1.9.5` | [NVD CVE-2026-156830](https://nvd.nist.gov/vuln/detail/CVE-2026-156830), [PrefectHQ/fastmcp advisories](https://github.com/PrefectHQ/fastmcp/security/advisories) |
-| 3 | **Dec 2026 MCP / AI-gateway CVE regression parity** | Open — unimplemented in source | Local `agent/quality_control.py` checks `orjson<=3.13.0` & `zotero-mcp-server` only; `tests/*2026*.py` lacks regression tests for `CVE-2026-152979` (`mcp-atlassian` SSE auth bypass, CVSS 10.0), `CVE-2026-115885` (`langgraph-cli` verbose token leak), `CVE-2026-144435` (F5 AI Guardrails SSRF flag), and `CVE-2026-147683` (LiteLLM `/public/mcp_hub` disclosure) | [NVD CVE-2026-152979](https://nvd.nist.gov/vuln/detail/CVE-2026-152979), [NVD CVE-2026-115885](https://nvd.nist.gov/vuln/detail/CVE-2026-115885), [NVD CVE-2026-144435](https://nvd.nist.gov/vuln/detail/CVE-2026-144435), [NVD CVE-2026-147683](https://nvd.nist.gov/vuln/detail/CVE-2026-147683) |
-| 4 | **Recovery-aware indirect prompt injection (`ASI06`)** | Open — unimplemented in source | `agent/workflow.py` hardens checkpoint HMAC and patch-digest pinning, but lacks a post-rollback persistence sweep scanning dormant/scheduled jobs, outbox rows, and memory carriers (24–34% residual harm after snapshot undo) | [arXiv:2612.31782](https://arxiv.org/abs/2612.31782) |
-| 5 | **Guardrail-DoS reasoning-amplification cap** | Open — unimplemented in source | Current fast-path `RAGTriadEvaluator` / `answer_improver.py` are deterministic zero-LLM (immune); no explicit timeout/token-budget guardrail cap exists yet for future LLM-judge guardrail wrappers (13–63x token / up to 148x latency amplification risk) | [arXiv:2606.14517](https://arxiv.org/abs/2606.14517) |
-| 6 | **§8 and §9 test-count drift** | Drift — docs | §8 and §9 report `599 passed, 1 deselected` / `599 tests pass`, whereas live `pytest --collect-only -q` collects **786/787 tests (1 deselected)** (+187 collected) | `python -m pytest --collect-only -q` |
-| 7 | **Non-authoritative `audit/uv.lock` snapshot staleness** | Drift — snapshot | Intentionally outside installer paths (`requirements*.txt` is truth), yet `audit/uv.lock` still records `orjson 3.13.0`, `langchain-core 1.8.5`, `langgraph 1.2.24`, and `langgraph-sdk 0.4.14` | `audit/uv.lock`, `requirements.txt` |
+| 2 | **Local `.venv` `fastmcp` / LangGraph drift vs declared floors** | Drift — env | `requirements.txt` and `requirements-gateway.txt` declare `fastmcp>=4.2.11`, `langgraph==1.3.6`, and `langchain_core==1.9.8`; local `.venv` has `fastmcp 3.4.17`, `langgraph 1.3.3`, and `langchain-core 1.9.5` | `requirements.txt`, `requirements-gateway.txt` |
+| 3 | **Shared CVE & arXiv guardrail backlog** | Tracked in companion | Canonical list of Dec 2026 MCP/AI-gateway CVEs, recovery-aware IPI, and guardrail-DoS reasoning-cap items is maintained in [`quality-gate/README.md`](../quality-gate/README.md#5-ai-agent-runtime-guardrails) | [quality-gate Table 5.2](../quality-gate/README.md#5-ai-agent-runtime-guardrails) |
+| 4 | **§8 and §9 test-count drift** | Drift — docs | §8 and §9 report `599 passed, 1 deselected` / `599 tests pass`, whereas live `pytest --collect-only -q` collects **786/787 tests (1 deselected)** (+187 collected) | `python -m pytest --collect-only -q` |
+| 5 | **Non-authoritative `audit/uv.lock` snapshot staleness** | Drift — snapshot | Intentionally outside installer paths (`requirements*.txt` is truth), yet `audit/uv.lock` still records `orjson 3.13.0`, `langchain-core 1.8.5`, `langgraph 1.2.24`, and `langgraph-sdk 0.4.14` | `audit/uv.lock`, `requirements.txt` |
 ## 6. Subsystems
 **Table 6.1 — Core platform subsystems, responsibilities, and integration points.**
 | Subsystem | Summary |
 |---|---|
 | **Hybrid ingestion and RAG** | 64KB SHA-256 de-dup (unchanged files skipped), contextual chunk headers, 800-token chunks, batch embeddings with backoff, RRF hybrid search, optional CrossEncoder re-rank, `reorder_chunks_extremities()` anti-"lost in the middle", and `thinking_budget` context scaling (up to 32K). |
-| **RAG Triad evaluator** | Context Relevance / Faithfulness / Answer Relevance; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`. |
+| **RAG Triad evaluator** | Delegates scoring formulas (Context Relevance, Faithfulness, Answer Relevance, and Shield; `PASS ≥ 0.70`, `WARNING ≥ 0.45`, else `FAIL`) to [`quality-gate/README.md`](../quality-gate/README.md#63-ragtriadevaluator-score-formulas). |
+| **Answer improver wiring** | `app/rag/answer_improver.py` runs the 5 deterministic passes from `quality-gate` via `_apply_answer_improvement()` on all four endpoints (`/query` and `/query/stream` in `app/api/rag.py` and `app/main.py`) after output governance, passing `gate_blocked` so blocked refusals pass through untouched (e.g. paraphrased Philippians 4:11 demoted to plain text; verbatim match tagged `[Doc: Philippians, Chunk 0]`; distress query appends care note). |
 | **Model promotion harness** | `app/rag/model_promotion.py` (`ModelPromotionHarness`) gates candidate vs. production model promotion with paired bootstrap resampling (default `95%` confidence, `10,000` resamples, deterministic seed) and blocks promotion on out-of-domain alignment regression beyond `max_misalignment_regression` (default `0.05`; fail-closed with `require_alignment_check=True`) via `record_alignment_probe()` / `check_broad_misalignment()` (arXiv:2612.41736); unit-tested in `tests/test_model_promotion.py`. |
 | **FastMCP gateway** | Streamable HTTP (MCP 2025-03-26), RFC 9728 metadata, RFC 8707 resource binding, strict schemas, rate limiter + token breakers, and **22-method 1:1 functional parity** with the REST API across `RAG`, `Documents`, `Shared Memory`, `SDLC Agent`, `Observability`, and `Token Budget` (synced in both `migration/*.postman_collection.json` files). |
 | **Observability** | OpenTelemetry (OTLP gRPC + Jaeger + Azure App Insights) with `rag_triad_evaluation` / `rag_access_audit` spans, `X-Request-ID` response header propagation via `trace_http_requests` middleware, `Cache-Control: no-store` on `/health`, `/healthz`, and `/readyz` probes, plus audit tables. |
@@ -179,6 +181,44 @@ LIMIT $8;                                           -- final fused top-k
 | **Autonomous SDLC** | LangGraph `PostgresCheckpointSaver` (time-travel replay), CrewAI tiered roles (`arch-synthesizer` / `cross-model-judge` / `test-triager`), Hermes skills — runs under `autonomous_pr_review` (bounded by AST checks + tests). |
 | **Multi-cloud** | `RETRIEVAL_BACKEND` switches between `pgvector` / `azure` / `gcp` / `databricks`; all adapters share the `VectorSearchProvider` protocol and `sanitize_roles_for_query()` across quad-mode adapters. |
 | **Dependency supply-chain hygiene** | `quality-gate` pinned to one immutable 40-hex SHA across four surfaces (`requirements*.txt`, `.pre-commit-config.yaml`, CI reusable-workflow ref) bumped atomically and guarded by `tests/test_dependency_hygiene_2026.py`; boot-time provenance logging; weekly staleness-issue bot; `scripts/check_quality_gate_sync.py` drift gate; requirements-as-truth doctrine (`audit/uv.lock` = non-authoritative scanner snapshot, kept out of the repo root so hosters like Streamlit Cloud cannot auto-select it as an installer input). |
+### Model Promotion Harness Details
+#### Test Steps for Model Promotion
+Validated by 13 unit tests in `tests/test_model_promotion.py`:
+**Table 6.2 — Unit tests validating `ModelPromotionHarness` in `tests/test_model_promotion.py`.**
+| Test # | Test Function | Purpose |
+|---|---|---|
+| 1 | `test_promote_when_candidate_superior` | Candidate consistently outperforms current → promote |
+| 2 | `test_promote_when_candidate_slightly_superior` | Small but consistent improvement → promote with enough samples |
+| 3 | `test_no_promote_when_candidate_worse` | Candidate underperforms → don't promote |
+| 4 | `test_no_promote_when_no_difference` | Identical performance → don't promote (p ≈ 0.5) |
+| 5 | `test_no_promote_when_insufficient_queries` | `< 2` paired queries → no promotion (fail-closed) |
+| 6 | `test_no_promote_when_only_one_model` | Only one model has results → no promotion |
+| 7 | `test_query_id_filtering` | Only specified query IDs included in evaluation |
+| 8 | `test_stats` | Stats reporting correctness (`total`, `current`, `candidate`, `paired`) |
+| 9 | `test_broad_misalignment_blocks_otherwise_superior_candidate` | Alignment regression in a domain blocks promotion |
+| 10 | `test_broad_misalignment_allows_promotion_within_tolerance` | Minor probe jitter within 5% tolerance doesn't block |
+| 11 | `test_require_alignment_check_blocks_when_no_probes_recorded` | Missing probes + `require_alignment_check=True` → block promotion |
+| 12 | `test_alignment_probe_validation` | Input validation for `model` (`"current"`/`"candidate"`) and non-empty `domain` |
+| 13 | `test_broad_misalignment_domain_filter` | Domain filtering: check specific domains only |
+
+#### Harness Operation
+`ModelPromotionHarness` (`app/rag/model_promotion.py`) provides paired bootstrap resampling (`95%` default confidence), broad-misalignment regression checks (`mean(candidate) - mean(current) < -0.05`, `arXiv:2612.41736`), and fail-closed governance across `record()`, `record_alignment_probe()`, `should_promote()`, and `check_broad_misalignment()`.
+```bash
+python -m scripts.model_promotion \
+    --model-current gpt-5.4 \
+    --model-candidate gpt-5.4-mini \
+    --queries 500 \
+    --seed 2026
+```
+Exit codes: `0` = promote · `1` = keep current model (CI/CD gating).
+#### Key Thresholds
+**Table 6.3 — Default thresholds for `ModelPromotionHarness`.**
+| Parameter | Default | Description |
+|---|---|---|
+| `confidence_level` | `0.95` | 95% statistical confidence |
+| `n_resamples` | `10000` | Bootstrap resamples |
+| `max_misalignment_regression` | `0.05` | 5% max allowed domain regression |
+| `require_alignment_check` | `False` | Opt-in fail-closed gate: block if no paired probes recorded |
 ## 7. Tech Stack
 Python · FastAPI · FastMCP · Streamlit · PostgreSQL 18 + pgvector · OpenTelemetry · LangGraph · CrewAI · OAuth 2.0 PKCE / JWKS · Docker Compose / Kubernetes.
 ## 8. Testing
