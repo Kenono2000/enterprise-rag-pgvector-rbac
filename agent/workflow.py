@@ -359,31 +359,44 @@ def issue_markers(*texts: str) -> List[str]:
 
 
 def tree_contains_all_markers(markers: List[str], root: Path) -> bool:
-    """True only if every marker occurs in at least one tracked file under
-    ``root`` (fixed-string ``git grep``).
+    """True only if every marker occurs in at least one tracked non-binary file under
+    ``root`` (single ``git ls-files -z`` + byte substring scan).
 
     Fails open — returns False on tooling errors, timeouts, or outside a git
     repository — so the pre-flight can never wrongly skip real work.
     """
-    if not markers:
+    if not markers or any("\n" in m or "\r" in m for m in markers):
         return False
-    for marker in markers:
+    try:
+        proc = subprocess.run(  # noqa: S603
+            ["git", "ls-files", "-z"],  # noqa: S607
+            cwd=str(root),
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if proc.returncode != 0:
+        return False
+    missing = {m.encode("utf-8") for m in markers}
+    for raw_rel in proc.stdout.split(b"\0"):
+        if not raw_rel:
+            continue
+        file_path = root / raw_rel.decode("utf-8", errors="surrogateescape")
         try:
-            proc = subprocess.run(  # noqa: S603
-                ["git", "grep", "-q", "-F", "-I", "--", marker],  # noqa: S607
-                cwd=str(root),
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=30,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return False
-        if proc.returncode != 0:
-            # rc==1 → marker genuinely absent; rc>=2 → tooling error. Both
-            # fail open (do not skip).
-            return False
-    return True
+            if not file_path.is_file():
+                continue
+            data = file_path.read_bytes()
+        except OSError:
+            continue
+        # Match git grep -I binary detection (NUL byte in initial 8KB chunk).
+        if b"\x00" in data[:8000]:
+            continue
+        missing = {m for m in missing if m not in data}
+        if not missing:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
