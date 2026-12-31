@@ -503,9 +503,8 @@ secured_router = APIRouter(dependencies=[Depends(require_auth)])
 # FastMCP 4 Streamable HTTP sub-application, built at import time so the
 # combined lifespan below can drive its session manager. Built with an explicit
 # path="/mcp" so the sub-app serves its endpoint at its own /mcp route; it is
-# mounted at "/mcp" (added LAST, after every REST route) so FastMCP endpoints
-# are namespaced under /mcp (e.g., /mcp/v1/models) and don't conflict with
-# REST API routes.
+# mounted at "/" (added LAST, after every REST route) so the outer /mcp maps to
+# the inner /mcp with no 307/404 redirect.
 try:
     from app.mcp.gateway import mcp as mcp_gateway
     mcp_http_app = mcp_gateway.http_app(path="/mcp")
@@ -1642,10 +1641,10 @@ app.include_router(secured_router)
 # this module - see app/api/rag.py).
 app.include_router(rag_api_router)
 
-# Mount FastMCP at /mcp so its endpoints (including /v1/models) are namespaced
-# under /mcp and don't conflict with REST API routes
+# Mount FastMCP at "/" after all REST routers so the sub-app's /mcp endpoint
+# is reachable directly at /mcp without shadowing REST routes.
 if mcp_http_app is not None:
-    app.mount("/mcp", mcp_http_app)
+    app.mount("/", mcp_http_app)
     logger.info("Mounted FastMCP 4 Streamable HTTP application at /mcp")
 
 

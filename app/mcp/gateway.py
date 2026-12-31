@@ -845,7 +845,8 @@ def validate_mcp_tool_auth_posture(
         []
     )
     is_privileged = (
-        ann.get("readOnlyHint") is False
+        not ann
+        or ann.get("readOnlyHint") is False
         or ann.get("destructiveHint") is True
         or any(r in {"admin", "engineer"} for r in (effective_roles or []))
     )

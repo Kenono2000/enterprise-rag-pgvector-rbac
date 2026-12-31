@@ -22,11 +22,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import random
 import sys
-from typing import Dict, List
+from pathlib import Path
+from typing import Dict
 
-from app.rag.model_promotion import ModelPromotionHarness, ModelResult
+from app.rag.model_promotion import ModelPromotionHarness
 
 
 def parse_args() -> argparse.Namespace:
@@ -234,7 +234,10 @@ def run_model_promotion_evaluation(
     print(f"Confidence level: {decision.confidence_level:.0%}")
     print()
     print(f"PROMOTE PROMOTE: {decision.promote}")
-    print(f"   p-value: {decision.p_value:.3f}  (>= {confidence_level:.0%} = statistically significant)")
+    print(
+        f"   p-value: {decision.p_value:.3f}  "
+        f"(>= {confidence_level:.0%} = statistically significant)"
+    )
     print(f"   Mean difference (candidate - current): {decision.mean_diff:.4f}")
     print(f"   Alignment checked: {decision.misalignment_checked}")
     print(f"   Alignment passed: {decision.misalignment_passed}")
@@ -252,10 +255,6 @@ def run_model_promotion_evaluation(
     print(f"  - Alignment safety check: {'PASSED' if decision.misalignment_passed else 'BLOCKED'}")
     if decision.regressed_domains:
         print(f"  - Domains with regression: {', '.join(decision.regressed_domains)}")
-
-    # Write JSON output if requested
-    if args := __import__("sys").argv:
-        pass  # placeholder; we'll handle output-json after main()
 
     # Return decision as dict for further processing / JSON serialization
     return {
@@ -309,7 +308,6 @@ def main() -> None:
     if args.output_json:
         import json
         try:
-            Path = __import__("pathlib").Path
             Path(args.output_json).write_text(
                 json.dumps(result, indent=2), encoding="utf-8"
             )

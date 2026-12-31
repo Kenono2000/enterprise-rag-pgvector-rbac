@@ -381,7 +381,7 @@ async def test_run_destructive_patch_never_committed(seeded_repo):
             "content": "def test_only():\n    assert True\n",
         }],
     ))
-    assert result["status"] == "no_changes"
+    assert result["status"] == "rejected"
     assert "Destructive shrink" in result["approval_card"]["reason"]
     assert len(git(seeded_repo, "log", "--oneline").stdout.strip().splitlines()) == 1
     assert (seeded_repo / "tests" / "test_legacy.py").read_text(encoding="utf-8") == original

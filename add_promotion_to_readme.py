@@ -1,7 +1,14 @@
 with open('README.md', 'r', encoding='utf-8', errors='replace') as f:
     lines = f.readlines()
 
-new_row = '| **Model promotion harness** | `app/rag/model_promotion.py` (`ModelPromotionHarness`) gates candidate vs. production model promotion with paired bootstrap resampling (default `95%` confidence, `10,000` resamples, deterministic seed) and blocks promotion on out-of-domain alignment regression beyond `max_misalignment_regression` (default `0.05`; fail-closed with `require_alignment_check=True`) via `record_alignment_probe()` / `check_broad_misalignment()` (arXiv:2612.41736); unit-tested in `tests/test_model_promotion.py`. |'
+new_row = (
+    "| **Model promotion harness** | `app/rag/model_promotion.py` (`ModelPromotionHarness`) gates "
+    "candidate vs. production model promotion with paired bootstrap resampling (default `95%` "
+    "confidence, `10,000` resamples, deterministic seed) and blocks promotion on out-of-domain "
+    "alignment regression beyond `max_misalignment_regression` (default `0.05`; fail-closed with "
+    "`require_alignment_check=True`) via `record_alignment_probe()` / `check_broad_misalignment()` "
+    "(arXiv:2612.41736); unit-tested in `tests/test_model_promotion.py`. |"
+)
 
 # Find the '## 7. Tech Stack' line and insert before it
 insert_idx = None
