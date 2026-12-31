@@ -155,9 +155,9 @@ LIMIT $8;                                           -- final fused top-k
 | **App integration with `quality-gate`** | Enforces `RuntimeToolPEP` via `app/services/runtime_guard.py`, `ast_policy` ([`quality-gate`: 3. What It Checks](../quality-gate/README.md#3-what-it-checks)), `PromptInjectionGuard`, 60 req/min rate limit, 8K/req + 50K/issue DB-ledger token breakers, and `is_blocked` kill switch — see [`quality-gate`: 5. AI Agent Runtime Guardrails](../quality-gate/README.md#5-ai-agent-runtime-guardrails) for rule internals. |
 | **Output governance** | Moderation, PII redaction, domain disclaimers (`healthcare`/`legal`/`financial`), and `X-AI-Generated` / `X-AI-Model` provenance headers. |
 | **Grounding and buffered SSE** | `app/api/rag.py` and `streamlit_app.py` call `enforce_rag_grounding_gate` (citation repair before gating; preserves shield-only `WARNING` when `endorsement_score == 0.0` and `faithfulness >= 0.75`) plus `evaluate_rag_response(..., check_groundedness=False)`. SSE `/query/stream` supports fail-closed buffering (`RAG_STREAM_BUFFER_GATE=true`) so blocked answers surface only as a `guardrail` event. |
-| **Framework alignment** | SOC-2 / HIPAA, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM/ASI01–ASI10 controls; historical `§D-1`–`§D-9` crosswalk IDs are tracked in [`docs/MASTER_BACKLOG.md`](docs/MASTER_BACKLOG.md). |
+| **Framework alignment** | SOC-2 / HIPAA, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM/ASI01–ASI10 controls; historical `§D-1`–`§D-9` crosswalk IDs are tracked in [`MASTER_BACKLOG.md`](MASTER_BACKLOG.md). |
 
-Active drift items, dependency-pin status, and the consolidated backlog are tracked in [`docs/MASTER_BACKLOG.md`](docs/MASTER_BACKLOG.md).
+Active drift items, dependency-pin status, and the consolidated backlog are tracked in [`MASTER_BACKLOG.md`](MASTER_BACKLOG.md).
 ## 6. Subsystems
 **Table 6.1 — Core platform subsystems, responsibilities, and integration points.**
 | Subsystem | Summary |
