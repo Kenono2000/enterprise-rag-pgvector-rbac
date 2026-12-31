@@ -503,10 +503,9 @@ secured_router = APIRouter(dependencies=[Depends(require_auth)])
 # FastMCP 4 Streamable HTTP sub-application, built at import time so the
 # combined lifespan below can drive its session manager. Built with an explicit
 # path="/mcp" so the sub-app serves its endpoint at its own /mcp route; it is
-# mounted at "/" (added LAST, after every REST route) so the outer /mcp maps to
-# the inner /mcp with no redirect. Mounting at a nested prefix (e.g. "/mcp")
-# would make the real endpoint /mcp/mcp and leave /mcp itself 307-redirecting
-# to a 404, which MCP hosts report as a 30s connection timeout.
+# mounted at "/mcp" (added LAST, after every REST route) so FastMCP endpoints
+# are namespaced under /mcp (e.g., /mcp/v1/models) and don't conflict with
+# REST API routes.
 try:
     from app.mcp.gateway import mcp as mcp_gateway
     mcp_http_app = mcp_gateway.http_app(path="/mcp")
@@ -756,6 +755,14 @@ async def healthz(response: Response):
     """Kubernetes / container liveness probe."""
     response.headers["Cache-Control"] = "no-store"
     return {"status": "alive"}
+
+
+# Redirect /v1/models to /mcp/v1/models for OpenAI-compatible clients
+# FastMCP exposes the actual models endpoint at /mcp/v1/models (requires auth)
+@app.get("/v1/models", include_in_schema=False)
+async def models_redirect():
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(url="/mcp/v1/models", status_code=307)
 
 
 @app.get("/readyz", tags=["Health"])
@@ -1628,18 +1635,17 @@ async def approve_sdlc_checkpoint(payload: SDLCApproveRequest):
 # Mount the FastMCP 4 Streamable HTTP sub-application as the catch-all route.
 # MUST be registered after every FastAPI endpoint above: Starlette matches
 # routes in registration order, so this catch-all Mount would otherwise shadow
-# any REST route declared later in this module. With the mount at "/", the
-# sub-app's internal /mcp endpoint is reachable at the outer /mcp path with no
-# redirect, and the combined lifespan (above) keeps its session manager alive.
-# See https://gofastmcp.com/deployment/http#integration-with-web-frameworks
+# Mount REST routers first so they take precedence
 app.include_router(secured_router)
 # Canonical Zero-Trust RAG query pipeline (single implementation shared with
 # tests; consolidates the former inline duplicates that had drifted out of
 # this module - see app/api/rag.py).
 app.include_router(rag_api_router)
 
+# Mount FastMCP at /mcp so its endpoints (including /v1/models) are namespaced
+# under /mcp and don't conflict with REST API routes
 if mcp_http_app is not None:
-    app.mount("/", mcp_http_app)
+    app.mount("/mcp", mcp_http_app)
     logger.info("Mounted FastMCP 4 Streamable HTTP application at /mcp")
 
 
