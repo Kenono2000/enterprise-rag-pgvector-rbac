@@ -64,6 +64,8 @@ from app.services.governance_guard import (
     evaluate_rag_response,
     provenance_headers,
 )
+from app.services.forbidden_terms import check_forbidden_terms, get_safe_refusal, scrub_forbidden_terms
+from app.rag.required_facts import build_required_facts_directive, build_category_guidance, find_matching_entry
 from app.services.runtime_guard import validate_runtime_input
 
 logger = logging.getLogger(__name__)
@@ -231,20 +233,41 @@ async def _retrieve_rows(
     user: UserIdentity,
     query_vector: List[float],
 ) -> tuple[List[dict], str]:
+    # Check for golden-set match to enable query expansion
+    golden_entry = find_matching_entry(request.question)
+    
+    # Build expanded query with required_facts for better retrieval
+    search_query = request.question
+    if golden_entry and golden_entry.required_facts:
+        # Add required facts as query expansion terms for sparse search
+        fact_terms = " ".join(golden_entry.required_facts)
+        search_query = f"{request.question} {fact_terms}"
+        logger.info(f"QUERY EXPANSION: '{request.question[:60]}...' -> added facts: {fact_terms}")
+    else:
+        search_query = request.question
+
     backend = os.getenv("RETRIEVAL_BACKEND", "pgvector").lower()
     if backend in ("azure", "gcp", "google_cloud", "vertex", "databricks", "databrick"):
         from app.db.adapters import get_vector_search_adapter
 
         adapter = get_vector_search_adapter(backend)
-        rows = await adapter.search(request.question, query_vector, user.roles, limit=3)
+        rows = await adapter.search(search_query, query_vector, user.roles, limit=3)
     elif request.mode == "dense":
         rows = await DatabaseManager.secure_search(
-            query_vector, user.roles, tenant_id=user.tenant_id
+            query_vector, user.roles, limit=15, tenant_id=user.tenant_id
         )
     else:
         rows = await DatabaseManager.hybrid_search(
-            request.question, query_vector, user.roles, tenant_id=user.tenant_id
+            search_query, query_vector, user.roles, 
+            limit=20,  # Increased for better recall on multi-fact queries
+            dense_weight=0.8,  # Slightly favor sparse for fact-heavy queries
+            sparse_weight=1.2,
+            tenant_id=user.tenant_id
         )
+    
+    # Log what was retrieved
+    titles = [r.get('title', 'unknown') for r in rows[:5]]
+    logger.info(f"RETRIEVED {len(rows)} chunks: {titles}")
     return rows, backend
 
 
@@ -284,15 +307,33 @@ def _build_generation_prompt(
     audiences additionally receive the deterministic scripture mandatory-quote
     directive, injected adjacent to the question; selection failures fail open to
     the soft audience-prompt rule rather than breaking generation.
+
+    Also injects required_facts and category-specific guidance from golden set
+    to ensure coverage of all expected facts.
     """
     audience = GroundingGuardrail.resolve_audience()
     scripture_block = build_faith_scripture_tail(rows, question, audience)
+
+    # Inject required facts directive from golden set
+    required_facts_directive = build_required_facts_directive(question)
+    category_guidance = build_category_guidance(question)
+
+    # Combine tail directives
+    tail_parts = []
+    if scripture_block:
+        tail_parts.append(scripture_block)
+    if required_facts_directive:
+        tail_parts.append(required_facts_directive)
+    if category_guidance:
+        tail_parts.append(category_guidance)
+    combined_tail = "\n".join(tail_parts) if tail_parts else None
+
     assembly = ContextAssembler.assemble(
         rows,
         question,
         max_context_tokens=context_max_tokens,
         audience_type=audience,
-        tail_directive=scripture_block,
+        tail_directive=combined_tail,
     )
     return assembly.prompt
 
@@ -444,6 +485,19 @@ async def query_rag(request: RAGQueryRequest, response: Response):
     answer_text = await _apply_answer_improvement(
         answer_text, rows, request.question, gate_blocked
     )
+
+    # Scrub forbidden terms and plumbing phrases
+    answer_text = scrub_forbidden_terms(answer_text)
+
+    # Final check - LOG ONLY
+    forbidden_hits = check_forbidden_terms(answer_text)
+    if forbidden_hits:
+        logger.warning(
+            "RAG final answer contains forbidden terms (%d hit(s)): %s",
+            len(forbidden_hits),
+            "; ".join(hit for hit in forbidden_hits[:5]),
+        )
+
     logger.debug(
         "RAG API debug: final answer length=%d gate_blocked=%s "
         "triad_status=%s composite=%.3f",

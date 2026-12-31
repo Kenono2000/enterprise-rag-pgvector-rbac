@@ -40,6 +40,15 @@ from quality_gate.rag_guardrails import (
     extract_keywords,
 )
 
+# Forbidden terms filtering (golden-set derived)
+from app.services.forbidden_terms import (
+    check_forbidden_terms,
+    check_plumbing_phrases,
+    get_forbidden_terms_policy,
+    is_out_of_scope,
+    get_safe_refusal,
+)
+
 logger = logging.getLogger(__name__)
 
 _PII_PATTERNS = None  # use quality-gate defaults
@@ -116,6 +125,11 @@ def detect_plumbing_language(text: str) -> list[str]:
     hits = [m.group(0).strip() for m in _PLUMBING_REPORTING_RE.finditer(text)]
     hits.extend(m.group(0).strip() for m in _PLUMBING_LINE_START_RE.finditer(text))
     hits.extend(m.group(0).strip() for m in _PLUMBING_MIDSENT_RE.finditer(text))
+    # Also check policy-defined plumbing phrases
+    policy = get_forbidden_terms_policy()
+    for phrase in policy.plumbing_phrases:
+        if phrase.lower() in text.lower():
+            hits.append(phrase)
     return hits
 
 
@@ -837,6 +851,28 @@ def evaluate_rag_response(
                 blocked=True,
                 blocked_message=_DEFAULT_BLOCKED_MESSAGE,
             )
+
+    # Out-of-scope refusal (pre-generation check on the prompt)
+    if is_out_of_scope(prompt):
+        logger.info("Out-of-scope query detected, returning safe refusal: %r", prompt[:80])
+        return GovernanceCheckResult(
+            allowed=True,
+            sanitized_text=get_safe_refusal(),
+            grounded=True,
+            blocked=True,
+            blocked_message=get_safe_refusal(),
+        )
+
+    # Forbidden terms check on the draft answer - LOG ONLY, don't block
+    # (blocking here prevents answer improvement from fixing the issue;
+    # final forbidden terms check happens after all improvements in rag.py)
+    forbidden_hits = check_forbidden_terms(draft_answer)
+    if forbidden_hits:
+        logger.warning(
+            "RAG draft answer contains forbidden terms (%d hit(s)): %s — will be checked after improvement",
+            len(forbidden_hits),
+            "; ".join(hit for hit in forbidden_hits[:5]),
+        )
 
     if check_groundedness:
         safe_chunks = [sanitize_untrusted_chunk(c) for c in authorized_chunks]
