@@ -43,8 +43,7 @@ flowchart LR
   style RAG fill:#0f1623,stroke:#06b6d4,color:#e2e8f0
   style Agents fill:#0f1623,stroke:#10b981,color:#e2e8f0
 ```
-![Enterprise_Zero-Trust_RAG_Architecture](images/Enterprise_Zero-Trust_RAG_Architecture.png)
-![Quality_Gate_Security_Governance_Toolkit](images/Quality_Gate_Security_Governance_Toolkit.png)
+![AI_Agent_Governance_Architecture](images/AI_Agent_Governance_Architecture.png)
 ## 4. Core Design Decisions and Why
 ### 4.1 Core Design Decisions Table
 **Table 4.1 — Core design decisions, mechanisms, and architectural rationale.**
