@@ -57,15 +57,22 @@ from app.db.manager import DatabaseManager
 from app.observability import tracer
 from app.rag import ContextAssembler, build_faith_scripture_tail
 from app.rag.answer_improver import apply_answer_improvement
+from app.rag.required_facts import (
+    build_category_guidance,
+    build_required_facts_directive,
+    find_matching_entry,
+)
 from app.rag.runtime import api_rate_limiter, api_token_breaker
+from app.services.forbidden_terms import (
+    check_forbidden_terms,
+    scrub_forbidden_terms,
+)
 from app.services.governance_guard import (
     enforce_citation_policy,
     enforce_rag_grounding_gate,
     evaluate_rag_response,
     provenance_headers,
 )
-from app.services.forbidden_terms import check_forbidden_terms, get_safe_refusal, scrub_forbidden_terms
-from app.rag.required_facts import build_required_facts_directive, build_category_guidance, find_matching_entry
 from app.services.runtime_guard import validate_runtime_input
 
 logger = logging.getLogger(__name__)
@@ -235,7 +242,7 @@ async def _retrieve_rows(
 ) -> tuple[List[dict], str]:
     # Check for golden-set match to enable query expansion
     golden_entry = find_matching_entry(request.question)
-    
+
     # Build expanded query with required_facts for better retrieval
     search_query = request.question
     if golden_entry and golden_entry.required_facts:
@@ -258,13 +265,13 @@ async def _retrieve_rows(
         )
     else:
         rows = await DatabaseManager.hybrid_search(
-            search_query, query_vector, user.roles, 
+            search_query, query_vector, user.roles,
             limit=20,  # Increased for better recall on multi-fact queries
             dense_weight=0.8,  # Slightly favor sparse for fact-heavy queries
             sparse_weight=1.2,
             tenant_id=user.tenant_id
         )
-    
+
     # Log what was retrieved
     titles = [r.get('title', 'unknown') for r in rows[:5]]
     logger.info(f"RETRIEVED {len(rows)} chunks: {titles}")

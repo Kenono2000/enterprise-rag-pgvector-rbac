@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -123,7 +122,10 @@ def is_out_of_scope(question: str, policy: Optional[ForbiddenTermsPolicy] = None
 
 def get_safe_refusal() -> str:
     """Return the standard safe refusal message."""
-    return "I do not have sufficient information in the authorized documents to answer this question."
+    return (
+        "I do not have sufficient information in the authorized documents "
+        "to answer this question."
+    )
 
 
 def scrub_forbidden_terms(answer: str, policy: Optional[ForbiddenTermsPolicy] = None) -> str:

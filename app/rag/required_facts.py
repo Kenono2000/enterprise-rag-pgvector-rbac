@@ -56,7 +56,12 @@ def get_required_facts_map() -> Dict[str, GoldenSetEntry]:
     global _REQUIRED_FACTS_MAP
     if _REQUIRED_FACTS_MAP is None:
         # Default location relative to this file
-        default_path = Path(__file__).parent.parent.parent.parent / "quality-gate" / "golden-set" / "golden_set.jsonl"
+        default_path = (
+            Path(__file__).parent.parent.parent.parent
+            / "quality-gate"
+            / "golden-set"
+            / "golden_set.jsonl"
+        )
         if default_path.exists():
             _REQUIRED_FACTS_MAP = load_golden_set(default_path)
         else:

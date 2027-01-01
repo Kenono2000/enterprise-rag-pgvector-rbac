@@ -259,18 +259,14 @@ def test_issue_markers_extraction_and_filters():
     assert "JSONResponse" not in markers  # plain word, no structural shape
 
 
-def test_tree_contains_all_markers_semantics(tmp_path, tmp_path_factory):
-    git(tmp_path, "init")
-    (tmp_path / "impl.py").write_text(
-        "alpha_beta_gamma = 1\ndelete_me_later = 2\n", encoding="utf-8"
-    )
-    _commit_all(tmp_path)
-    assert tree_contains_all_markers(["alpha_beta_gamma"], tmp_path) is True
-    assert tree_contains_all_markers(["alpha_beta_gamma", "delta_epsilon_zeta"], tmp_path) is False
-    assert tree_contains_all_markers([], tmp_path) is False
+def test_tree_contains_all_markers_semantics(seeded_repo, tmp_path_factory):
+    # Reuses seeded_repo (tracks value.py with compute_value) to avoid spawning git init/commit.
+    assert tree_contains_all_markers(["compute_value"], seeded_repo) is True
+    assert tree_contains_all_markers(["compute_value", "delta_epsilon_zeta"], seeded_repo) is False
+    assert tree_contains_all_markers([], seeded_repo) is False
     # Outside a git repository → fail open (never skip work on uncertainty).
     elsewhere = tmp_path_factory.mktemp("not_a_repo")
-    assert tree_contains_all_markers(["alpha_beta_gamma"], elsewhere) is False
+    assert tree_contains_all_markers(["compute_value"], elsewhere) is False
 
 
 def test_route_after_initialize_mapping():
@@ -330,9 +326,7 @@ async def test_preflight_fails_open(seeded_repo, monkeypatch):
     })
     assert out2["preflight_skip"] is False
 
-    # Markers referenced by the issue are absent from the tree → do not skip.
-    (seeded_repo / "absent_feature.py").write_text("x = 1\n", encoding="utf-8")
-    _commit_all(seeded_repo)
+    # Markers referenced by the issue are already absent from seeded_repo → do not skip.
     out3 = await wf.initialize({
         "payload": make_payload(
             906,

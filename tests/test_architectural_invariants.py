@@ -615,6 +615,15 @@ def test_no_dynamic_execution_call_sites_in_production_source():
     # Check non-production directories via quality-gate's scan_file (skipping prod dirs
     # already parsed and cached in _parsed_production_asts).
     prod_roots = set(PRODUCTION_SOURCE_DIRS)
+    # Fast byte regex pre-filter: skips ast.parse() on files lacking any banned call syntax
+    # while preserving 100% scan_file coverage across all non-production files (incl. tests/).
+    _gap = rb"(?:\\\r?\n|\s)*"
+    _direct = b"|".join(re.escape(n.encode("ascii")) for n in sorted(BANNED_CALLS))
+    _attrs = b"|".join(
+        rb"\b" + re.escape(c.encode("ascii")) + _gap + rb"\." + _gap + re.escape(a.encode("ascii"))
+        for c, a in sorted(BANNED_ATTR_CALLS)
+    )
+    _banned_re = re.compile(rb"(?:\b(?:" + _direct + rb")|" + _attrs + rb")" + _gap + rb"\(")
     for dirpath, dirnames, filenames in os.walk(REPO_ROOT):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
         dp = pathlib.Path(dirpath)
@@ -625,6 +634,12 @@ def test_no_dynamic_execution_call_sites_in_production_source():
             if not filename.endswith(".py"):
                 continue
             path = dp / filename
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                continue
+            if not _banned_re.search(raw):
+                continue
             for ln, construct, _ in scan_file(path):
                 violations.append(f"{path}:{ln} {construct}")
 

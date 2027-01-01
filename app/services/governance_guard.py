@@ -43,10 +43,9 @@ from quality_gate.rag_guardrails import (
 # Forbidden terms filtering (golden-set derived)
 from app.services.forbidden_terms import (
     check_forbidden_terms,
-    check_plumbing_phrases,
     get_forbidden_terms_policy,
-    is_out_of_scope,
     get_safe_refusal,
+    is_out_of_scope,
 )
 
 logger = logging.getLogger(__name__)
@@ -869,7 +868,8 @@ def evaluate_rag_response(
     forbidden_hits = check_forbidden_terms(draft_answer)
     if forbidden_hits:
         logger.warning(
-            "RAG draft answer contains forbidden terms (%d hit(s)): %s — will be checked after improvement",
+            "RAG draft answer contains forbidden terms (%d hit(s)): %s "
+            "— will be checked after improvement",
             len(forbidden_hits),
             "; ".join(hit for hit in forbidden_hits[:5]),
         )
