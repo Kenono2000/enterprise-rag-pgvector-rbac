@@ -1,6 +1,6 @@
 # Master Backlog Consolidated Ranked Queue
 **Scope:** `enterprise-rag-pgvector-rbac` (this repo) + its pinned companion package `quality-gate` (v0.2.2).
-**Date:** 2026-12-30. **Consolidates:** every suggestion from both original backlog lists, historical OWASP 2026 crosswalk gap IDs (`§D-1`–`§D-9`), Batch 1–5 work, and Dec 29, 2026 news-discovered AI engineering ideas.
+**Date:** 2026-12-31. **Consolidates:** every suggestion from both original backlog lists, historical OWASP 2026 crosswalk gap IDs (`§D-1`–`§D-9`), Batch 1–5 work, Dec 29, 2026 news-discovered AI engineering ideas, Dec 31 `quality-gate` additions (`#30`), and the Kafka R&D investigation (`#31–#35`).
 Maintenance rule: any new control or renamed safeguard updates the matching row here in the same commit; gaps live only in this doc (no silent drift between docs, backlog, and code). Done items and resolved decisions are kept so nothing dangles.
 > **Note on `docs/OWASP_2026_ALIGNMENT.md`:** References to `§D-1`–`§D-9` below are historical crosswalk IDs from the earlier `docs/OWASP_2026_ALIGNMENT.md` file, which was removed from `docs/` in commit `3d463b9` (cleanup of obsolete docs). Do not treat it as an active file path.
 ## ✅ Completed Batch 1
@@ -59,6 +59,11 @@ Maintenance rule: any new control or renamed safeguard updates the matching row 
 | #28 Honeypot / decoy canary markers for recon agents + security-bot PR SLA alert | Dec 29 news — [HN / Trapman](https://github.com/colombo-77/trapman) & VentureBeat (26-day missed bot PR) | rag | M | 8 |
 | #29 Narrow-finetune broad-misalignment check (folded into #15 `app/rag/model_promotion.py`) — **done** | Dec 29 research — [arXiv 2612.41736](https://arxiv.org/abs/2612.41736) | rag | M | 8 |
 | #30 Dec 31 2026 `quality-gate` additions: `mcp-shell <0.6.0` (`CVE-2026-55581`), MCP schema-codegen validation (`CVE-2026-133995`), `SkillManifestScanner` `git remote add` / `git push --all --tags` flags (Unit 42 `/index.md`), `RuntimeToolPEP` LLM-judge caps (`arXiv:2606.14517`) & post-rollback sweep (`arXiv:2612.31782`), and `AuditLogger` `IEEE Std 2863-2026` / Five Eyes harness cross-ref | Dec 31 review (moved from `quality-gate/README.md` Table 5.1) | qg | M | 11 |
+| #31 Kafka Phase 1: Foundation (KRaft `docker-compose.yml` profile, pinned `aiokafka`, Pydantic v2 topic contracts) | Dec 31 R&D investigation (see below) | rag | M | 9 |
+| #32 Kafka Phase 2: Async RAG ingestion, RBAC chunk tags, idempotent `asyncpg` writer & DLQ | Dec 31 R&D investigation (see below) | rag | L | 9 |
+| #33 Kafka Phase 3: SDLC event bus (`sdlc.*` topics) & `testcontainers` integration tests | Dec 31 R&D investigation (see below) | rag | M | 8 |
+| #34 Kafka Phase 4: Pre-deploy AST/policy rules (`acks="all"`, TLS/SASL, DLQ, RBAC chunk schema) | Dec 31 R&D investigation (see below) | qg+rag | S–M | 9 |
+| #35 Kafka Phase 5: Kafka Exporter, Prometheus/Grafana SLO dashboards & Alertmanager DR runbooks | Dec 31 R&D investigation (see below) | rag | M | 7 |
 
 *(Note: per-role query-volume routing monitoring from the `SECURITY.md` annex was folded into `#7` `RoleVolumeMonitor`.)*
 ## 📋 Full Master Queue Ranked E+S+R <=15
@@ -93,10 +98,17 @@ Maintenance rule: any new control or renamed safeguard updates the matching row 
 | 27 | Bossless peer-recruiting agent-team benchmark (Microsoft SMAT pattern) | news | rag | M | 9 | pending — R&D |
 | 28 | Honeypot / decoy canary markers + security-bot PR SLA alert | news | rag | M | 8 | pending — R&D |
 | 29 | ~~Narrow-finetune broad-misalignment check (arXiv 2612.41736; folded into #15)~~ | research | rag | M | 8 | **done** — folded into `#15` (`app/rag/model_promotion.py`) |
+| 30 | Dec 31 `quality-gate` hardening (`CVE-2026-55581`, `CVE-2026-133995`, Unit 42 `/index.md`, `RuntimeToolPEP` caps, `IEEE Std 2863-2026`) | review | qg | M | 11 | pending — Batch 6 |
+| 31 | Kafka Phase 1: Foundation (KRaft profile, `aiokafka`, Pydantic v2 contracts) | R&D | rag | M | 9 | pending — R&D (optional track) |
+| 32 | Kafka Phase 2: Async RAG ingestion pipeline, RBAC chunk tags & `rag.dlq` | R&D | rag | L | 9 | pending — R&D (optional track) |
+| 33 | Kafka Phase 3: SDLC event bus (`sdlc.*`) & `testcontainers` CI tests | R&D | rag | M | 8 | pending — R&D (optional track) |
+| 34 | Kafka Phase 4: Pre-deploy Kafka AST/policy gates (`quality-gate` + `.quality-gate.yaml`) | R&D | qg+rag | S–M | 9 | pending — R&D (optional track) |
+| 35 | Kafka Phase 5: Runtime observability, SLOs & Alertmanager DR runbooks | R&D | rag | M | 7 | pending — R&D (optional track) |
 ### Suggested Sequencing Remaining Work
-- **Batch 6 (high-signal security/trust wins):** `#20` → `#21` → `#23` → `#22`.
+- **Batch 6 (high-signal security/trust wins):** `#20` → `#21` → `#23` → `#30` → `#22`.
 - **Opportunistic / fast follow:** `#24`, `#25`, `#26` (pair `#26` with `#18` `prompt_registry.py`).
 - **R&D / capacity allows:** `#27`, `#28` (`#29` folded into `#15` `app/rag/model_promotion.py`).
+- **R&D / optional infrastructure track (10-week phased Kafka adoption):** `#31` → `#34` (pre-deploy rules can ship early, no broker required) → `#32` → `#33` → `#35`. Live queries remain on single-pass PostgreSQL CTE (pgvector + `tsvector` + RBAC).
 - **Deferred:** `#19` (accepted managed-Neon risk; revisit only if self-hosting embedding engines).
 ### Notes on ranking
 - Scores combine Effort + Severity + Risk (E+S+R ≤15); lower effort and higher risk/severity rank higher.
@@ -108,7 +120,8 @@ Consolidated from external R&D notes (formerly `C:\Users\Ken Wong\RAG\docs\`) an
 - **Data flow:** `Document Ingestion -> rag.documents.raw -> Chunking Worker -> rag.chunks.ready -> Embedding Worker -> rag.vectors.upsert -> Idempotent asyncpg Writer (PostgreSQL + pgvector RBAC)` (with `rag.dlq` for poisoned payloads and `rag.audit.feedback` feeding `app/rag/care_metrics.py` and `app/rag/evaluator.py`).
 - **Client library:** Prefer `aiokafka` (native `asyncio` to match FastAPI + `asyncpg`) or `confluent-kafka` pinned in `requirements.txt` following the atomic dependency hygiene rules enforced by `tests/test_dependency_hygiene_2026.py`.
 - **Observability:** Propagate existing OpenTelemetry `traceparent` headers in Kafka message headers so ingestion, chunking, embedding, and `asyncpg` upsert stay linked in `app/observability.py`.
-- **Recommended topic matrix:**
+
+**Table R.1 — Recommended Kafka topic matrix for async RAG pipelines.**
 | Topic | Partition Key | Partitions | RF | Cleanup Policy | Retention | `min.insync.replicas` | Purpose |
 |---|---|---|---|---|---|---|---|
 | `rag.documents.raw` | `doc_id` | 3 | 3 | `compact,delete` | 7d (`604800000` ms) | 2 | Raw uploaded PDFs/DOCX/YouTube sources before chunking |
@@ -127,7 +140,7 @@ Consolidated from external R&D notes (formerly `C:\Users\Ken Wong\RAG\docs\`) an
 - **Testing infrastructure:** Reuse already-installed `testcontainers==4.15.0` (`testcontainers.kafka.KafkaContainer`) for pytest integration tests against a real broker; use Pact-style contract tests for message format compatibility; validate consumer group coordination, offset management, and idempotency (retry without duplicate vector rows).
 - **CI/CD pipeline checklist:** Kafka service container (`apache/kafka` or `bitnami/kafka:3`) → topic creation & config check → unit/integration pytest (`-k kafka`) → schema compatibility validation → `kafka-producer-perf-test` / `kafka-consumer-perf-test` → failure simulation (broker loss, partition rebalance, network partition) → security audit (TLS, SASL/SCRAM or OAuth2, least-privilege ACLs) → gate decision → deploy.
 ### 3. Quality Gate Framework quality-gate and .quality-gate.yaml
-- **Automated SLO thresholds:**
+**Table R.2 — Automated Kafka quality-gate SLO thresholds.**
 | Quality Attribute | Metric | Threshold |
 |---|---|---|
 | Message Delivery | Latency (p95 end-to-end) | `< 100ms` |
