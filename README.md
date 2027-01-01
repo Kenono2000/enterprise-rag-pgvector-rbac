@@ -158,6 +158,7 @@ LIMIT $8;                                           -- final fused top-k
 | **Framework alignment** | SOC-2 / HIPAA, NIST AI RMF, ISO/IEC 42001, EU AI Act (EN 18286:2026), and OWASP LLM/ASI01–ASI10 controls; historical `§D-1`–`§D-9` crosswalk IDs are tracked in [`MASTER_BACKLOG.md`](MASTER_BACKLOG.md). |
 
 Active drift items, dependency-pin status, and the consolidated backlog are tracked in [`MASTER_BACKLOG.md`](MASTER_BACKLOG.md).
+
 **Table 5.2 — Daily safeguard gap-review log (Dec 31, 2026; source untouched; new `CVE-2026-55581`, `CVE-2026-133995`, and Unit 42 `/index.md` campaign tracked alongside open Dec 30 items).**
 | # | Item | Status | Evidence / Repo gap | Source |
 |---|---|---|---|---|

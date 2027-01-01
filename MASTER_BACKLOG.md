@@ -58,6 +58,7 @@ Maintenance rule: any new control or renamed safeguard updates the matching row 
 | #27 Bossless peer-recruiting agent-team benchmark (A/B vs hierarchical supervisor on token/cost budget) | Dec 29 news — [The Decoder](https://the-decoder.com/ai-coding-agents-work-better-and-cheaper-when-you-fire-their-boss-microsoft-tests-suggest/) (Microsoft SMAT, 73% pass) | rag | M | 9 |
 | #28 Honeypot / decoy canary markers for recon agents + security-bot PR SLA alert | Dec 29 news — [HN / Trapman](https://github.com/colombo-77/trapman) & VentureBeat (26-day missed bot PR) | rag | M | 8 |
 | #29 Narrow-finetune broad-misalignment check (folded into #15 `app/rag/model_promotion.py`) — **done** | Dec 29 research — [arXiv 2612.41736](https://arxiv.org/abs/2612.41736) | rag | M | 8 |
+| #30 Dec 31 2026 `quality-gate` additions: `mcp-shell <0.6.0` (`CVE-2026-55581`), MCP schema-codegen validation (`CVE-2026-133995`), `SkillManifestScanner` `git remote add` / `git push --all --tags` flags (Unit 42 `/index.md`), `RuntimeToolPEP` LLM-judge caps (`arXiv:2606.14517`) & post-rollback sweep (`arXiv:2612.31782`), and `AuditLogger` `IEEE Std 2863-2026` / Five Eyes harness cross-ref | Dec 31 review (moved from `quality-gate/README.md` Table 5.1) | qg | M | 11 |
 
 *(Note: per-role query-volume routing monitoring from the `SECURITY.md` annex was folded into `#7` `RoleVolumeMonitor`.)*
 ## 📋 Full Master Queue Ranked E+S+R <=15
@@ -100,9 +101,9 @@ Maintenance rule: any new control or renamed safeguard updates the matching row 
 ### Notes on ranking
 - Scores combine Effort + Severity + Risk (E+S+R ≤15); lower effort and higher risk/severity rank higher.
 - Historical `§D-1`–`§D-9` tags refer to the removed `docs/OWASP_2026_ALIGNMENT.md` crosswalk (removed in commit `3d463b9`).
-## 🔬 R&D Investigation: Kafka in RAG, SDLC, and Quality Gate (2026-12-31)
+## 🔬 R and D Investigation Kafka in RAG SDLC and Quality Gate 2026-12-31
 Consolidated from external R&D notes (formerly `C:\Users\Ken Wong\RAG\docs\`) and aligned to the actual Python-first stack (`fastapi==0.170.3`, `asyncpg==0.32.0`, `langgraph==1.3.6`, `crewai==1.15.56`, `fastmcp>=4.2.11`, `opentelemetry-*==1.46.2`, `testcontainers==4.15.0`) and companion `quality-gate` repo. No Kafka client is installed yet.
-### 1. RAG Pipeline Integration (`enterprise-rag-pgvector-rbac`)
+### 1. RAG Pipeline Integration enterprise-rag-pgvector-rbac
 - **Design posture:** Keep live query retrieval on the single-pass PostgreSQL CTE (pgvector + `tsvector` + RBAC) so broker latency never sits on the sync user-query path. Use Kafka strictly for decoupled async ingestion, re-embedding, memory sync, cache invalidation, and audit/feedback streams.
 - **Data flow:** `Document Ingestion -> rag.documents.raw -> Chunking Worker -> rag.chunks.ready -> Embedding Worker -> rag.vectors.upsert -> Idempotent asyncpg Writer (PostgreSQL + pgvector RBAC)` (with `rag.dlq` for poisoned payloads and `rag.audit.feedback` feeding `app/rag/care_metrics.py` and `app/rag/evaluator.py`).
 - **Client library:** Prefer `aiokafka` (native `asyncio` to match FastAPI + `asyncpg`) or `confluent-kafka` pinned in `requirements.txt` following the atomic dependency hygiene rules enforced by `tests/test_dependency_hygiene_2026.py`.
@@ -117,14 +118,15 @@ Consolidated from external R&D notes (formerly `C:\Users\Ken Wong\RAG\docs\`) an
 | `rag.retrieval.context` | `session_id` | 4 | 3 | `delete` | 14d (`1209600000` ms) | 2 | Optional async context streaming / multi-turn state |
 | `rag.audit.feedback` | `session_id` | 2 | 2 | `delete` | 14d (`1209600000` ms) | 2 | Evaluation, A/B test, and CARE metrics stream |
 | `rag.dlq` | `doc_id` | 1–3 | 3 | `delete` | 30d | 2 | Failed/unparseable payloads with error metadata |
+
 - **Consumer groups & patterns:** Embedding workers (`rag.chunks.ready`), idempotent vector-store writers (`rag.vectors.upsert` with manual offset commit after DB write), memory/cache sync workers (`rag.memory.events`), monitoring/audit group (all topics). Enforce `acks="all"`, `retries>=3`, `enable_auto_commit=False`, bounded `max_poll_records`, backpressure tuning, and DLQ routing.
-### 2. SDLC Integration (`agent/` and `sdlc_harness/`)
+### 2. SDLC Integration agent and sdlc_harness
 - **Event-driven workflow transitions:** Emit structured events from `agent/workflow.py` and `sdlc_harness/langgraph_workflow.py` (`sdlc.task.queued`, `sdlc.patch.ready`, `sdlc.gate.result`, `sdlc.pr.opened`) so agents stay decoupled and replayable without introducing mid-workflow HITL pause gates.
 - **Local dev & IaC:** Add an optional KRaft single-node `apache/kafka` profile to `docker-compose.yml` (currently only `app` is defined). For staging/prod, provision clusters/topics/ACLs via IaC (Terraform `kafka_cluster`/`kafka_topic`/`kafka_acl`, Pulumi, or Strimzi Operator on Kubernetes).
 - **Dependency & contract management:** Pin Kafka client versions and maintain a broker-vs-client compatibility matrix. Define message contracts with Pydantic v2 (`pydantic==2.12.5`) schemas (plus optional Schema Registry Avro/JSON backward/forward compatibility checks).
 - **Testing infrastructure:** Reuse already-installed `testcontainers==4.15.0` (`testcontainers.kafka.KafkaContainer`) for pytest integration tests against a real broker; use Pact-style contract tests for message format compatibility; validate consumer group coordination, offset management, and idempotency (retry without duplicate vector rows).
 - **CI/CD pipeline checklist:** Kafka service container (`apache/kafka` or `bitnami/kafka:3`) → topic creation & config check → unit/integration pytest (`-k kafka`) → schema compatibility validation → `kafka-producer-perf-test` / `kafka-consumer-perf-test` → failure simulation (broker loss, partition rebalance, network partition) → security audit (TLS, SASL/SCRAM or OAuth2, least-privilege ACLs) → gate decision → deploy.
-### 3. Quality Gate Framework (`quality-gate` and `.quality-gate.yaml`)
+### 3. Quality Gate Framework quality-gate and .quality-gate.yaml
 - **Automated SLO thresholds:**
 | Quality Attribute | Metric | Threshold |
 |---|---|---|
@@ -136,13 +138,14 @@ Consolidated from external R&D notes (formerly `C:\Users\Ken Wong\RAG\docs\`) an
 | Scalability | Partitions per broker | `< 4,000` |
 | Schema Compatibility | Backward/forward compatibility | `100%` pass |
 | DLQ Hygiene | Dead-letter message count | `0` unexpected |
+
 - **Gate stages:**
   1. **Pre-deploy (no broker required):** AST/policy rules in `quality-gate` (`gate/ai_governance/`) checking `enable_idempotence`/`acks="all"`, TLS/SASL flags, no plaintext prod brokers, DLQ routing, and mandatory RBAC metadata fields on `rag.chunks.*` schemas; topic config & schema compatibility validation; ACL audit. Mirror rule IDs in `.quality-gate.yaml` and `agent/quality_control.py`.
   2. **Post-deploy:** `kafka-topics.sh --describe`, `kafka-consumer-groups.sh --describe`, `kafka-producer-perf-test`, `kafka-consumer-perf-test`, consumer lag check, p95 ingest-to-searchable latency, broker loss / rebalance resilience tests.
   3. **Runtime observability & alerting:** Kafka Exporter (`kafka_consumer_lag`, `topic_error_rate`, `broker_network_latency`) → Prometheus → Grafana → Alertmanager + OpenTelemetry/Jaeger end-to-end tracing. Alert on ISR drops, consumer lag spikes, and deserialization errors.
 - **Security controls:** TLS encryption in transit for all client-broker traffic, SASL/SCRAM or OAuth2 authentication, least-privilege ACLs per service identity, Schema Registry subject-level permissions, and encryption at rest.
 - **CI wiring:** Extend `.github/workflows/reusable-quality-gate.yml` with an optional Kafka integration/contract job gated by `testcontainers` or a KRaft service container.
-### 4. Phased Implementation Roadmap (10 Weeks)
+### 4. Phased Implementation Roadmap 10 Weeks
 | Phase | Weeks | Deliverables |
 |---|---|---|
 | Phase 1: Foundation | 1–2 | Provision KRaft Kafka (local/Testcontainers → staging → prod), finalize topic matrix & Pydantic/Schema Registry contracts, add pinned `aiokafka`/`confluent-kafka` client |
