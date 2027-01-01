@@ -9,7 +9,7 @@ jobs:
   quality-gate:
     # Pinned to the same immutable ref as requirements*/pre-commit (see
     # tests/test_dependency_hygiene_2026.py for the consistency assertion).
-    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@4764364b752e1986112a5c40a90c376a7b16dec5
+    uses: Kenono2000/quality-gate/.github/workflows/reusable-quality-gate.yml@f6b3b27cc1a27cc88e8dfff1630de04783d7c56b
     with:
       diff-only: true
       enable-ruff: true
