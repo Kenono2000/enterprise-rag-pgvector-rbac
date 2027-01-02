@@ -567,16 +567,16 @@ def _log_quality_gate_provenance() -> None:
     startup.
     """
     try:
-        import quality_gate
+        import gate
 
-        module_path = Path(quality_gate.__file__ or "<unknown>")
+        module_path = Path(gate.__file__ or "<unknown>")
         vendored = "site-packages" not in str(module_path)
         try:
             from importlib.metadata import version as dist_version
 
             resolved = dist_version("quality-gate")
         except Exception:
-            resolved = getattr(quality_gate, "__version__", "unreleased")
+            resolved = getattr(gate, "__version__", "unreleased")
         logger.info(
             "quality-gate provenance: version=%s vendored_shadow=%s path=%s",
             resolved,

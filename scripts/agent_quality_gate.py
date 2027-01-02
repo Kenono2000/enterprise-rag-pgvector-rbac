@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List
 
-from quality_gate.ai_governance.pipeline import run_governance_gate
+from gate.ai_governance.pipeline import run_governance_gate
 
 from agent.quality_control import (
     QualityControlPipeline,

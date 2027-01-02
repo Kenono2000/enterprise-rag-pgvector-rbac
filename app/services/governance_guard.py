@@ -16,7 +16,7 @@ Plus deterministic output-side enforcement layers:
   support/crisis notes appended to answers for distressed queries).
 
 The prompt-injection, moderation, and PII-redaction engines are now
-provided by the shared `quality_gate.ai_governance.prompt_injection` module.
+provided by the shared `gate.ai_governance.prompt_injection` module.
 This file retains RAG-specific orchestration (groundedness, domain
 disclaimers, provenance headers) while delegating pattern matching to the
 reusable guard.
@@ -28,12 +28,12 @@ import os
 import re
 from dataclasses import dataclass
 
-from quality_gate.ai_governance.prompt_injection import PromptInjectionGuard
-from quality_gate.ai_governance.prompt_injection import (
+from gate.ai_governance.prompt_injection import PromptInjectionGuard
+from gate.ai_governance.prompt_injection import (
     sanitize_untrusted_chunk as _qg_sanitize_chunk,
 )
-from quality_gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
-from quality_gate.rag_guardrails import (
+from gate.ai_governance.prompt_injection import scan_text as _qg_scan_text
+from gate.rag_guardrails import (
     GroundingGuardrail,
     RAGTriadEvaluator,
     RAGTriadScore,
@@ -836,7 +836,7 @@ def evaluate_rag_response(
 ) -> GovernanceCheckResult:
     """Run moderation, injection sanitization, groundedness, PII, and domain checks.
 
-    Delegates pattern matching to quality_gate.ai_governance.prompt_injection.
+    Delegates pattern matching to gate.ai_governance.prompt_injection.
     """
     # Moderation via quality-gate guard.
     mod_result = _qg_scan_text(prompt)

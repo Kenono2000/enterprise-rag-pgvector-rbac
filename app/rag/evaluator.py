@@ -3,12 +3,12 @@ app/rag/evaluator.py
 --------------------
 Quantitative RAG Triad Evaluation and Hallucination Diagnostic Engine.
 
-Re-exports the deterministic RAG Triad evaluator from `quality_gate.rag_guardrails`.
+Re-exports the deterministic RAG Triad evaluator from `gate.rag_guardrails`.
 """
 
 from __future__ import annotations
 
-from quality_gate.rag_guardrails import (
+from gate.rag_guardrails import (
     COMMON_STOPWORDS,
     SENTENCE_SPLIT_PATTERN,
     TOKEN_PATTERN,

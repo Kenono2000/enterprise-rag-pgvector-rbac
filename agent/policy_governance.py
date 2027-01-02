@@ -15,8 +15,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from quality_gate.guardrails import RuntimeToolPEP
-from quality_gate.rag_guardrails import GroundingGuardrail as _BaseGroundingGuardrail
+from gate.guardrails import RuntimeToolPEP
+from gate.rag_guardrails import GroundingGuardrail as _BaseGroundingGuardrail
 
 
 class TokenCircuitBreaker:
@@ -212,7 +212,7 @@ class _PolicyGovernanceMixin:
         """
         Enforce OWASP ASI03 least-privilege tool scoping per LangGraph workflow node
         so read/audit nodes cannot invoke workspace-mutation or external-PR tools,
-        and run ``quality_gate.guardrails.RuntimeToolPEP.pre_tool_call`` for runtime PEP.
+        and run ``gate.guardrails.RuntimeToolPEP.pre_tool_call`` for runtime PEP.
         """
         allowed = cls.NODE_ALLOWED_TOOLS.get(node_name)
         if allowed is None:
@@ -402,7 +402,7 @@ class GroundingGuardrail(_BaseGroundingGuardrail):
     """
     Validates LLM-generated responses against strict grounding guardrails.
     Inherits citation validation and prefix-cached prompt assembly from
-    `quality_gate.rag_guardrails.GroundingGuardrail` and adds `prompts.json` lookup.
+    `gate.rag_guardrails.GroundingGuardrail` and adds `prompts.json` lookup.
     """
 
     # Marker emitted by quality_gate's assemble_prefix_cached_prompt between the

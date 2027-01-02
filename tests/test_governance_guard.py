@@ -2,7 +2,7 @@
 
 from unittest.mock import patch
 
-from quality_gate.rag_guardrails import RAGTriadEvaluator, RAGTriadScore
+from gate.rag_guardrails import RAGTriadEvaluator, RAGTriadScore
 
 from app.services.governance_guard import (
     enforce_rag_grounding_gate,

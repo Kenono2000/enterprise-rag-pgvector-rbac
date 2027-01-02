@@ -10,6 +10,6 @@ See quality_gate/ai_governance/contracts.py for the canonical
 """
 from __future__ import annotations
 
-from quality_gate.ai_governance.contracts import VectorSearchProvider  # noqa: F401
+from gate.ai_governance.contracts import VectorSearchProvider  # noqa: F401
 
 __all__ = ["VectorSearchProvider"]

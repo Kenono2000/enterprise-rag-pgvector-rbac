@@ -37,7 +37,7 @@ from typing import Dict, List
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 VENDORED_DIR = REPO_ROOT / "quality_gate"
-DEFAULT_UPSTREAM = REPO_ROOT.parent / "quality-gate" / "quality_gate"
+DEFAULT_UPSTREAM = REPO_ROOT.parent / "quality-gate" / "gate"
 
 # Directories excluded from hashing (bytecode caches etc.).
 _SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}

@@ -10,7 +10,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from quality_gate.ai_governance.contracts import VectorSearchProvider
+from gate.ai_governance.contracts import VectorSearchProvider
 
 from app.db.adapters import (
     AzureSearchAdapter,

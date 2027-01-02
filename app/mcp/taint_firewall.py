@@ -207,7 +207,7 @@ class TaintFirewall:
                 )
 
         # Validate the message content via the quality-gate inter-agent guard.
-        from quality_gate.guardrails import RuntimeToolPEP
+        from gate.guardrails import RuntimeToolPEP
 
         guard_result = RuntimeToolPEP.validate_inter_agent_handoff(
             message=message,

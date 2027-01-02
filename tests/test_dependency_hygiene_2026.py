@@ -76,31 +76,34 @@ class TestPinConsistency:
 
 class TestDeVendoredState:
     def test_vendored_tree_is_absent(self) -> None:
-        """Re-vendoring detector: the local quality_gate/ package must stay deleted."""
+        """Re-vendoring detector: no local quality_gate/ or gate/ package may exist."""
         assert not (REPO_ROOT / "quality_gate").exists(), (
-            "vendored quality_gate/ tree reappeared - it would shadow the "
-            "installed package; remove it and keep consuming the pinned "
-            "distribution"
+            "vendored quality_gate/ tree reappeared - remove it and keep "
+            "consuming the pinned distribution"
+        )
+        assert not (REPO_ROOT / "gate").exists(), (
+            "vendored gate/ tree reappeared - it would shadow the installed "
+            "package; remove it and keep consuming the pinned distribution"
         )
 
     def test_import_does_not_resolve_to_vendored_location(self) -> None:
-        import quality_gate
+        import gate
 
-        module_path = Path(quality_gate.__file__ or "").resolve()
-        assert module_path.parent != REPO_ROOT / "quality_gate", (
-            f"quality_gate resolves to the repo-local vendored location "
+        module_path = Path(gate.__file__ or "").resolve()
+        assert module_path.parent != REPO_ROOT / "gate", (
+            f"gate resolves to the repo-local vendored location "
             f"({module_path}); shadowing was reintroduced"
         )
         # Contract floor: the installed distribution must carry the Phase-2
         # absorbed controls (>= v0.2.0).
-        from quality_gate.ai_governance import SOC2_HIPAA_RULE_REGISTRY
+        from gate.ai_governance import SOC2_HIPAA_RULE_REGISTRY
 
         assert len(SOC2_HIPAA_RULE_REGISTRY) == 9
 
     def test_previously_missing_modules_resolve_fail_closed(self) -> None:
         """Phase-3 closure: governance/cli existed only upstream; both now import."""
-        import quality_gate.cli  # noqa: F401
-        from quality_gate.governance import GovernancePipeline  # noqa: F401
+        import gate.cli  # noqa: F401
+        from gate.governance import GovernancePipeline  # noqa: F401
 
 
 class TestOperationalArtifacts:

@@ -1816,7 +1816,7 @@ def _render_rag_interface() -> None:
             st.stop()
 
         try:
-            from quality_gate.governance import GovernancePipeline
+            from gate.governance import GovernancePipeline
         except ModuleNotFoundError:
             GovernancePipeline = None
 

@@ -1,12 +1,11 @@
-"""Tests for NIST AI RMF, ISO/IEC 42001, and EU CRA rules in quality_gate.ai_governance.rules."""
+"""Tests for NIST AI RMF, ISO/IEC 42001, and EU CRA rules in gate.ai_governance.rules."""
 
 from __future__ import annotations
 
 from typing import Any, List, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict
-from quality_gate.ai_governance.contracts import VectorSearchProvider as RealVectorSearchProvider
-from quality_gate.ai_governance.rules import (
+from gate.ai_governance.contracts import VectorSearchProvider as RealVectorSearchProvider
+from gate.ai_governance.rules import (
     RULE_REGISTRY,
     evaluate_all,
     evaluate_rule,
@@ -17,6 +16,7 @@ from quality_gate.ai_governance.rules import (
     rule_protocol_is_runtime_checkable,
     rule_search_is_coroutine,
 )
+from pydantic import BaseModel, ConfigDict
 
 # ---------------------------------------------------------------------------
 # Fixtures / Helpers
@@ -311,7 +311,7 @@ def test_registry_has_all_six_rules():
 
 def test_run_governance_gate_includes_nist_iso_eucra(tmp_path):
     """Verify run_governance_gate evaluates NIST/ISO/EU-CRA rules when context provided."""
-    from quality_gate.ai_governance.pipeline import run_governance_gate
+    from gate.ai_governance.pipeline import run_governance_gate
 
     # Provide minimal SOC-2/HIPAA context so those rules don't fail
     report = run_governance_gate(

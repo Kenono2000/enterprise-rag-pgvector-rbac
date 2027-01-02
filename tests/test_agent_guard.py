@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 
-from quality_gate.access_control import ApprovalToken
+from gate.access_control import ApprovalToken
 
 from app.auth.agent_guard import AgentGuard, agent_guard, mcp_cap_proof_ctx
 from app.auth.delegated_identity import (
@@ -300,7 +300,7 @@ def test_high_tier_tool_allowed_with_valid_hitl():
         guard._manager, tool_names=("run_sdlc_crew",), tier="high"
     )
     # Build an ApprovalToken bound to this CapProof
-    from quality_gate.access_control import RolePolicy
+    from gate.access_control import RolePolicy
 
     args_sha = RolePolicy.hash_args(proof.cap_proof_id)
     token = ApprovalToken(
@@ -325,7 +325,7 @@ def test_hitl_approval_wrong_args_sha_rejected():
     _, proof = _make_proof(
         guard._manager, tool_names=("run_sdlc_crew",), tier="high"
     )
-    from quality_gate.access_control import RolePolicy
+    from gate.access_control import RolePolicy
 
     token = ApprovalToken(
         principal_id=proof.principal_id,
@@ -348,7 +348,7 @@ def test_hitl_approval_wrong_principal_rejected():
     _, proof = _make_proof(
         guard._manager, tool_names=("run_sdlc_crew",), tier="high"
     )
-    from quality_gate.access_control import RolePolicy
+    from gate.access_control import RolePolicy
 
     token = ApprovalToken(
         principal_id="wrong-principal",
@@ -370,7 +370,7 @@ def test_hitl_approval_nonce_replay_blocked():
     _, proof = _make_proof(
         guard._manager, tool_names=("run_sdlc_crew",), tier="high"
     )
-    from quality_gate.access_control import RolePolicy
+    from gate.access_control import RolePolicy
 
     args_sha = RolePolicy.hash_args(proof.cap_proof_id)
     token = ApprovalToken(

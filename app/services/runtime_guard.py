@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Dict, List
 
-from quality_gate.guardrails import RuntimeToolPEP
+from gate.guardrails import RuntimeToolPEP
 
 from agent.guardrails import PolicyEngine
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
@@ -31,7 +31,7 @@ def validate_runtime_input(
     """
     Validate free-text inputs for any REST API route or MCP tool before execution.
 
-    Runs ``quality_gate.guardrails.RuntimeToolPEP.pre_tool_call`` together with
+    Runs ``gate.guardrails.RuntimeToolPEP.pre_tool_call`` together with
     prompt-injection detection (ASI01), SSRF / encoded path traversal checks
     (CVE-2026-32871 / ASI02), and AST dynamic-execution scanning (ASI05).
     """

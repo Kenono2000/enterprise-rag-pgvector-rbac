@@ -33,7 +33,7 @@ import sys
 from dataclasses import dataclass, field
 from typing import Callable
 
-from quality_gate.rag_guardrails import RAGTriadEvaluator, RAGTriadScore
+from gate.rag_guardrails import RAGTriadEvaluator, RAGTriadScore
 
 from agent.quality_control import (
     ASTPolicyGate,

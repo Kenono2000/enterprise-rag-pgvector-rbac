@@ -29,13 +29,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, NotRequired, Optional, Tuple, TypedDict
 from urllib import request
 
+from gate.maturity import AutonomyMaturityEvaluator as AutonomyMaturityEvaluator
+from gate.maturity import FactoryReadinessReport as FactoryReadinessReport
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, StateGraph
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, ConfigDict, Field
-from quality_gate.maturity import AutonomyMaturityEvaluator as AutonomyMaturityEvaluator
-from quality_gate.maturity import FactoryReadinessReport as FactoryReadinessReport
 
 from agent.guardrails import PolicyEngine, TokenCircuitBreaker
 from agent.parser import SDLCEvent, parse_github_webhook

@@ -25,7 +25,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
-from quality_gate.rag_guardrails import extract_keywords
+from gate.rag_guardrails import extract_keywords
 
 from app.rag.scripture_qa import ref_issues
 

@@ -20,8 +20,8 @@ from dotenv import find_dotenv, load_dotenv
 load_dotenv(find_dotenv(), override=False)
 
 from fastmcp import FastMCP
+from gate.guardrails import RuntimeToolPEP
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from quality_gate.guardrails import RuntimeToolPEP
 
 from agent.guardrails import PolicyEngine, SlidingWindowRateLimiter, TokenCircuitBreaker
 from agent.quality_control import PromptInjectionSanitizer, SecretScanner
@@ -837,7 +837,7 @@ def validate_mcp_tool_auth_posture(
     """
     Fail-closed guard against per-tool auth overrides or disabled client OAuth on
     privileged/non-read-only MCP tools (CVE-2026-115487 in genai-toolbox 0.26.0..1.14.0).
-    Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+    Delegates to ``gate.guardrails.RuntimeToolPEP``.
     """
     ann = TOOL_ANNOTATIONS.get(tool_name, {})
     effective_roles = required_roles if required_roles is not None else TOOL_REQUIRED_ROLES.get(

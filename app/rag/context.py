@@ -20,8 +20,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from gate.rag_guardrails import reorder_chunks_extremities
 from pydantic import BaseModel, ConfigDict
-from quality_gate.rag_guardrails import reorder_chunks_extremities
 
 from agent.guardrails import GroundingGuardrail, TokenCircuitBreaker
 
@@ -98,7 +98,7 @@ class ContextAssembler:
 
     @classmethod
     def reorder_chunks_extremities(cls, chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Delegate to `quality_gate.rag_guardrails.reorder_chunks_extremities`."""
+        """Delegate to `gate.rag_guardrails.reorder_chunks_extremities`."""
         return reorder_chunks_extremities(chunks)
 
     @classmethod

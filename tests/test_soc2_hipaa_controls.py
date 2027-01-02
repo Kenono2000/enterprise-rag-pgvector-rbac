@@ -1,8 +1,8 @@
-"""Tests for SOC-2 / HIPAA control rules in quality_gate.ai_governance.soc2_hipaa."""
+"""Tests for SOC-2 / HIPAA control rules in gate.ai_governance.soc2_hipaa."""
 
 from __future__ import annotations
 
-from quality_gate.ai_governance.soc2_hipaa import (
+from gate.ai_governance.soc2_hipaa import (
     SOC2_HIPAA_RULE_REGISTRY,
     evaluate_all,
     evaluate_rule,
@@ -405,7 +405,7 @@ def test_registry_has_all_nine_rules():
 
 def test_run_governance_gate_includes_soc2_hipaa(tmp_path):
     """Verify run_governance_gate evaluates SOC-2/HIPAA rules when context provided."""
-    from quality_gate.ai_governance.pipeline import run_governance_gate
+    from gate.ai_governance.pipeline import run_governance_gate
 
     report = run_governance_gate(
         target_root=tmp_path,

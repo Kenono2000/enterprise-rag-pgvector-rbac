@@ -26,9 +26,9 @@ from typing import (
 )
 from urllib.parse import urlsplit
 
+from gate.ai_governance.ast_policy import scan_source as _qg_scan_source
+from gate.guardrails import RuntimeToolPEP
 from pydantic import BaseModel, ConfigDict
-from quality_gate.ai_governance.ast_policy import scan_source as _qg_scan_source
-from quality_gate.guardrails import RuntimeToolPEP
 
 from agent.policy_governance import (
     GroundingGuardrail,
@@ -37,7 +37,7 @@ from agent.policy_governance import (
 )
 
 try:
-    from quality_gate import SlidingWindowRateLimiter
+    from gate import SlidingWindowRateLimiter
 except ModuleNotFoundError:  # pragma: no cover - optional external package
     class SlidingWindowRateLimiter:  # type: ignore[no-redef]
         """Minimal fallback when `quality_gate` is not installed."""
@@ -281,7 +281,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
     @classmethod
     def validate_shell_command(cls, command: str) -> List[str]:
         """Block shell auto-approval bypasses (${var@P}, $(), backticks, chained shells;
-        CVE-2026-149833). Delegates to ``quality_gate.guardrails.RuntimeToolPEP``."""
+        CVE-2026-149833). Delegates to ``gate.guardrails.RuntimeToolPEP``."""
         return list(RuntimeToolPEP.validate_shell_command(command).violations)
 
     @classmethod
@@ -296,7 +296,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         """
         Validate dynamic MCP stdio client/server registration payloads against
         unauthenticated RCE and OS command injection (CVE-2026-90898 / CVE-2026-105697).
-        Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+        Delegates to ``gate.guardrails.RuntimeToolPEP``.
         """
         return list(
             RuntimeToolPEP.validate_mcp_stdio_command(
@@ -319,7 +319,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         """
         Pin OAuth authorization/token endpoints to a verified HTTPS issuer origin to
         prevent credential & PKCE verifier leakage to rogue servers (CVE-2026-115563).
-        Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+        Delegates to ``gate.guardrails.RuntimeToolPEP``.
         """
         return list(
             RuntimeToolPEP.validate_oauth_endpoints(
@@ -392,7 +392,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         allowed_skill_registries: Optional[Sequence[str]] = None,
     ) -> List[str]:
         """Prevent controller-identity privilege escalation via tenant Secret, skill image, or MCP
-        endpoint refs (CVE-2026-150496). Delegates to ``quality_gate.guardrails.RuntimeToolPEP``."""
+        endpoint refs (CVE-2026-150496). Delegates to ``gate.guardrails.RuntimeToolPEP``."""
         return list(
             RuntimeToolPEP.validate_agent_run_spec(
                 spec,
@@ -411,7 +411,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         allowed_peer_agents: Optional[Sequence[str]] = None,
     ) -> List[str]:
         """Enforce human-auditable inter-agent messages and peer discovery allowlists (ASI07 /
-        ASI10). Delegates to ``quality_gate.guardrails.RuntimeToolPEP``."""
+        ASI10). Delegates to ``gate.guardrails.RuntimeToolPEP``."""
         return list(
             RuntimeToolPEP.validate_inter_agent_handoff(
                 message,
@@ -425,7 +425,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         """
         Block UI-misrepresentation MCP install deeplinks (`cursor://`, `vscode://`, `mcp/install`)
         using tab padding, control characters, or double-URL-encoded nested URIs
-        (CVE-2026-149027 / CWE-451). Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+        (CVE-2026-149027 / CWE-451). Delegates to ``gate.guardrails.RuntimeToolPEP``.
         """
         return list(RuntimeToolPEP.validate_mcp_install_uri(uri).violations)
 
@@ -439,7 +439,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         """
         Enforce absolute HTTPS webhook targets to prevent relative loopback auth bypasses
         (CVE-2026-55235 in langgraph-api < 0.10.0) and SSRF.
-        Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+        Delegates to ``gate.guardrails.RuntimeToolPEP``.
         """
         return list(
             RuntimeToolPEP.validate_webhook_target(
@@ -460,7 +460,7 @@ class PolicyEngine(_PolicyGovernanceMixin):
         """
         Capability-Based Access Control (CBAC): during untrusted ingestion or when context
         is tainted, expose only read-only tools to prevent Lethal Trifecta tool hijacking.
-        Delegates to ``quality_gate.guardrails.RuntimeToolPEP``.
+        Delegates to ``gate.guardrails.RuntimeToolPEP``.
         """
         return RuntimeToolPEP.filter_tools_for_phase(
             tools,

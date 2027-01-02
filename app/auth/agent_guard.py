@@ -50,8 +50,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from quality_gate.access_control import ApprovalToken, RolePolicy
-from quality_gate.audit import AuditLogger
+from gate.access_control import ApprovalToken, RolePolicy
+from gate.audit import AuditLogger
 
 from app.auth.delegated_identity import (
     IMPACT_TIER_RANK,

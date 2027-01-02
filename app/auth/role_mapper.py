@@ -300,12 +300,12 @@ def sanitize_roles_for_query(user_roles: Any) -> List[str]:
     """
     Defense-in-depth role sanitization shared by every retrieval path.
 
-    Delegates to `quality_gate.access_control.sanitize_roles_for_query` with
+    Delegates to `gate.access_control.sanitize_roles_for_query` with
     `KNOWN_ROLES` so neither SQL-injection payloads nor non-string claims can
     reach the ``allowed_roles ?| $N::text[]`` pre-filter. Returns [] when
     nothing survives (fail-closed).
     """
-    from quality_gate.access_control import sanitize_roles_for_query as _qg_sanitize
+    from gate.access_control import sanitize_roles_for_query as _qg_sanitize
 
     return _qg_sanitize(user_roles, known_roles=KNOWN_ROLES)
 
