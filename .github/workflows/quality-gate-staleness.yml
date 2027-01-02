@@ -1,17 +1,18 @@
 name: quality-gate staleness check
 
-# Weekly comparison of the pinned quality-gate ref (requirements.txt) against
-# upstream origin/main. Opens/refreshes ONE tracking issue while behind; the
-# issue is closed manually when a reviewed bump lands. Complements (does not
-# replace) the existing pre-commit-autoupdate.yml, which only maintains
-# .pre-commit-config.yaml.
+# Weekly check comparing the pinned quality-gate ref (4-surface immutable SHA)
+# against the latest upstream tag (and reporting ahead_by drift vs main).
+# When a newer release tag exists, atomically updates all four surfaces on
+# branch `chore/bump-quality-gate` and opens/updates ONE pull request.
+# Falls back to a single tracking issue if PR creation is disabled.
 on:
   schedule:
     - cron: "30 9 * * 1" # Mondays 09:30 UTC (offset from the 09:00 autoupdate job)
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+  pull-requests: write
   issues: write
 
 jobs:
@@ -19,8 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
-      - name: Compute drift vs pinned ref
+      - name: Compute drift vs latest tag and main
         id: drift
         env:
           UPSTREAM_REPO: Kenono2000/quality-gate
@@ -34,55 +37,110 @@ jobs:
             exit 1
           fi
           echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
-          # Authenticated call: anonymous api.github.com requests from shared
-          # runner IPs are rate-limited and fail silently into the skip path.
+
+          # Compare against HEAD using ahead_by (commits upstream has that pin lacks).
           RESPONSE=$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
             "https://api.github.com/repos/$UPSTREAM_REPO/compare/$PINNED...HEAD") || {
             echo "::warning::GitHub compare API unreachable; skipping this run."
             echo "behind=-1" >> "$GITHUB_OUTPUT"
+            echo "needs_bump=false" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          # compare/<pinned>...HEAD semantics: ahead_by = commits UPSTREAM has
-          # that the pin lacks (exactly "how stale is the pin"); behind_by
-          # answers the inverse question and reads 0 here. Use ahead_by only.
           BEHIND=$(echo "$RESPONSE" | jq -r '.ahead_by // empty')
           [ -n "$BEHIND" ] || BEHIND=$(echo "$RESPONSE" | jq -r '.total_commits // empty')
           echo "behind=${BEHIND:--1}" >> "$GITHUB_OUTPUT"
+
+          # Resolve latest release tag to an immutable 40-hex commit SHA.
+          TAGS_JSON=$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/$UPSTREAM_REPO/tags?per_page=1") || TAGS_JSON="[]"
+          TAG_NAME=$(echo "$TAGS_JSON" | jq -r '.[0].name // empty')
+          TAG_SHA=$(echo "$TAGS_JSON" | jq -r '.[0].commit.sha // empty')
+
+          NEEDS_BUMP="false"
+          TAG_AHEAD="0"
+          if [ -n "${TAG_NAME:-}" ] && [ -n "${TAG_SHA:-}" ] && [ "$TAG_SHA" != "$PINNED" ]; then
+            TAG_CMP=$(curl -sf -H "Authorization: Bearer ${GH_TOKEN}" \
+              "https://api.github.com/repos/$UPSTREAM_REPO/compare/$PINNED...$TAG_SHA") || TAG_CMP="{}"
+            TAG_AHEAD=$(echo "$TAG_CMP" | jq -r '.ahead_by // 0')
+            if [ "${TAG_AHEAD:-0}" -gt 0 ]; then
+              NEEDS_BUMP="true"
+            fi
+          fi
+
+          echo "tag_name=${TAG_NAME:-}" >> "$GITHUB_OUTPUT"
+          echo "tag_sha=${TAG_SHA:-}" >> "$GITHUB_OUTPUT"
+          echo "tag_ahead=${TAG_AHEAD:-0}" >> "$GITHUB_OUTPUT"
+          echo "needs_bump=$NEEDS_BUMP" >> "$GITHUB_OUTPUT"
+
           {
             echo "### quality-gate pin status"
             echo "- Pinned: \`$PINNED\`"
             echo "- Commits behind upstream main: ${BEHIND:-unknown}"
+            if [ -n "${TAG_NAME:-}" ]; then
+              echo "- Latest upstream tag: \`$TAG_NAME\` (\`$TAG_SHA\`, ahead_by=${TAG_AHEAD:-0})"
+            else
+              echo "- Latest upstream tag: *(none found)*"
+            fi
+            echo "- Auto-bump PR needed: \`$NEEDS_BUMP\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Open or refresh tracking issue
-        if: steps.drift.outputs.behind != '0' && steps.drift.outputs.behind != '-1' && steps.drift.outputs.behind != ''
+      - name: Open or update atomic 4-surface bump PR
+        if: steps.drift.outputs.needs_bump == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          BEHIND: ${{ steps.drift.outputs.behind }}
           PINNED: ${{ steps.drift.outputs.pinned }}
+          TARGET_SHA: ${{ steps.drift.outputs.tag_sha }}
+          TARGET_TAG: ${{ steps.drift.outputs.tag_name }}
+          BEHIND: ${{ steps.drift.outputs.behind }}
         run: |
           set -euo pipefail
-          TITLE="chore(deps): quality-gate pin is behind main"
-          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" \
-            --search "in:title \"$TITLE\" state:open" --json number --jq '.[0].number // empty')
-          BODY=$(cat <<EOF
-          Pinned ref \`$PINNED\` trails upstream \`main\` by **$BEHIND** commit(s)
-          (checked $(date -u +%Y-%m-%dT%H:%MZ)).
+          BRANCH="chore/bump-quality-gate"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          ### Reviewed bump checklist
-          1. Review upstream changes: https://github.com/Kenono2000/quality-gate/compare/$PINNED...main
-             Flag any NEW guardrail-enforcement scope (secret patterns, blocked packages,
-             high-risk prefixes) — these can start failing previously-green code.
-          2. Update ALL FOUR surfaces atomically in one commit:
-             - requirements.txt / requirements-gateway.txt (git+...@<sha>)
-             - .pre-commit-config.yaml (rev)
-             - .github/workflows/quality-gate.yml (reusable workflow uses ref)
-          3. Run: python -m pytest -q  and  python scripts/check_quality_gate_sync.py --strict
-          4. tests/test_dependency_hygiene_2026.py must stay green (ref consistency).
+          git checkout -B "$BRANCH"
+          sed -i "s/${PINNED}/${TARGET_SHA}/g" \
+            requirements.txt \
+            requirements-gateway.txt \
+            .pre-commit-config.yaml \
+            .github/workflows/quality-gate.yml
+
+          if git diff --quiet; then
+            echo "No pin changes detected after substitution."
+            exit 0
+          fi
+
+          git add requirements.txt requirements-gateway.txt .pre-commit-config.yaml .github/workflows/quality-gate.yml
+          git commit -m "chore(deps): bump quality-gate to ${TARGET_TAG} (${TARGET_SHA:0:7})"
+          git push --force-with-lease origin "$BRANCH"
+
+          TITLE="chore(deps): bump quality-gate to ${TARGET_TAG}"
+          BODY=$(cat <<EOF
+          Bumps all four pinned \`quality-gate\` surfaces atomically from \`${PINNED}\` to **\`${TARGET_TAG}\`** (\`${TARGET_SHA}\`).
+
+          ### Review checklist
+          1. Compare upstream changes: https://github.com/Kenono2000/quality-gate/compare/${PINNED}...${TARGET_SHA}
+          2. Verify CI checks pass (\`tests/test_dependency_hygiene_2026.py\`, Ruff, reusable quality-gate).
+          3. Check for any breaking package/API renames or new blocking guardrail rules before merging.
+
+          *(Pin was ${BEHIND} commit(s) behind upstream \`main\` when this PR was generated.)*
           EOF
           )
-          if [ -n "$EXISTING" ]; then
-            gh issue comment "$EXISTING" --body "Still $BEHIND commit(s) behind as of $(date -u +%Y-%m-%dT%H:%MZ)."
+
+          EXISTING_PR=$(gh pr list --repo "$GITHUB_REPOSITORY" \
+            --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "$TITLE" --body "$BODY"
           else
-            gh issue create --title "$TITLE" --body "$BODY"
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body "$BODY" || {
+              echo "::warning::PR creation failed (check workflow permissions); falling back to tracking issue."
+              ISSUE_TITLE="chore(deps): quality-gate pin is behind main"
+              EXISTING_ISSUE=$(gh issue list --repo "$GITHUB_REPOSITORY" \
+                --search "in:title \"$ISSUE_TITLE\" state:open" --json number --jq '.[0].number // empty')
+              if [ -n "$EXISTING_ISSUE" ]; then
+                gh issue comment "$EXISTING_ISSUE" --body "New tag \`${TARGET_TAG}\` (\`${TARGET_SHA}\`) available on branch \`${BRANCH}\`."
+              else
+                gh issue create --title "$ISSUE_TITLE" --body "$BODY"
+              fi
+            }
           fi
