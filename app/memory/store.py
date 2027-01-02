@@ -40,10 +40,12 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
+import secrets
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -51,7 +53,45 @@ from agent.guardrails import PolicyEngine
 from app.auth.role_mapper import sanitize_roles_for_query
 from app.db.llm import generate_embedding
 from app.db.manager import DatabaseManager
+from app.memory.supersession import MemorySupersessionLog
 from app.observability import tracer
+
+_supersession_log: Optional[MemorySupersessionLog] = None
+
+
+def _get_supersession_log() -> MemorySupersessionLog:
+    global _supersession_log
+    if _supersession_log is None:
+        key = os.getenv("MEMORY_SIGNING_KEY") or secrets.token_hex(32)
+        _supersession_log = MemorySupersessionLog(signing_key=key)
+    return _supersession_log
+
+
+def _record_fact_supersession(
+    key: str,
+    value: str,
+    source: str,
+    allowed_roles: Tuple[str, ...],
+    fact_id: str,
+) -> None:
+    """Record a signed fact version and supersede any prior version for ``key``."""
+    log = _get_supersession_log()
+    prev = log.get_current(key)
+    new_fact = log.store_fact(
+        key=key,
+        value=value,
+        source=source,
+        allowed_roles=allowed_roles,
+        actor=source,
+        fact_id=fact_id,
+    )
+    if prev is not None and prev.fact_id != new_fact.fact_id:
+        log.supersede_fact(
+            previous_fact_id=prev.fact_id,
+            new_fact=new_fact,
+            reason="upsert_overwrite",
+            actor=source,
+        )
 
 logger = logging.getLogger(__name__)
 
@@ -514,6 +554,7 @@ class SharedMemoryStore:
                     json.dumps(roles),
                     _format_vector(vec),
                 )
+            _record_fact_supersession(safe_key, value, source, tuple(roles), memory_id)
             return memory_id
         except Exception as exc:
             logger.error("store_fact failed for key=%s: %s", safe_key, exc)

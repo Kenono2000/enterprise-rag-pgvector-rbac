@@ -62,7 +62,7 @@ jobs:
           PINNED: ${{ steps.drift.outputs.pinned }}
         run: |
           set -euo pipefail
-          TITLE="chore(deps): quality-gate pin is $BEHIND commits behind main"
+          TITLE="chore(deps): quality-gate pin is behind main"
           EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" \
             --search "in:title \"$TITLE\" state:open" --json number --jq '.[0].number // empty')
           BODY=$(cat <<EOF

@@ -452,6 +452,23 @@ async def query_rag(request: RAGQueryRequest, response: Response):
             authorized_roles_evaluated=user.roles,
         )
 
+    # Apply consent-gated data minimization & secret redaction before prompt assembly.
+    from app.rag.data_minimization import ConsentLevel, minimize_for_consent
+
+    consent_tier = ConsentLevel.from_str(getattr(request, "consent_level", None))
+    if consent_tier == ConsentLevel.NONE:
+        consent_tier = ConsentLevel.L5
+    minimized = minimize_for_consent(rows, consent_tier)
+    safe_rows = []
+    for row, min_res in zip(rows, minimized, strict=True):
+        if min_res.content is not None and min_res.content_redacted:
+            patched = dict(row)
+            patched["content"] = min_res.content
+            safe_rows.append(patched)
+        else:
+            safe_rows.append(row)
+    rows = safe_rows
+
     citations = _build_citations(rows)
     avg_confidence = round(sum(c.similarity_score for c in citations) / len(citations), 3)
     prompt = _build_generation_prompt(rows, request.question, context_max_tokens)

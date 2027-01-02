@@ -913,9 +913,18 @@ def check_tool_permission(tool_name: str, roles: Optional[List[str]]) -> Tuple[b
     unrestricted = not required or "*" in required
     if roles is None:
         return True, None
-    if not roles:
-        if unrestricted:
-            return True, None
+    from app.mcp.stale_authority import authorize_mcp_tool
+
+    manifest_hash = hashlib.sha256(
+        f"{tool_name}:{','.join(sorted(required or []))}".encode("utf-8")
+    ).hexdigest()[:16]
+    allowed, err = authorize_mcp_tool(
+        tool_name=tool_name,
+        caller_roles=roles,
+        required_roles=list(required or []),
+        manifest_hash=manifest_hash,
+    )
+    if not unrestricted and not roles:
         return (
             False,
             f"Tool authorization error: Tool '{tool_name}' requires one of {required}. "
@@ -923,11 +932,26 @@ def check_tool_permission(tool_name: str, roles: Optional[List[str]]) -> Tuple[b
         )
     if unrestricted:
         return True, None
-    if any(r in required for r in roles):
-        return True, None
-    return False, (
-        f"Tool authorization error: Tool '{tool_name}' requires one of {required}. Current roles: "
-        f"{roles}"
+    return allowed, err
+
+
+from app.mcp.taint_firewall import HandoffResult, TaintFirewall  # noqa: E402
+
+mcp_taint_firewall = TaintFirewall()
+
+
+def validate_tool_handoff(
+    source_agent: str,
+    target_agent: str,
+    references: Tuple[str, ...],
+    message: str,
+) -> HandoffResult:
+    """Validate an inter-agent MCP handoff through the shared taint firewall."""
+    return mcp_taint_firewall.check_handoff(
+        source_agent=source_agent,
+        target_agent=target_agent,
+        references=references,
+        message=message,
     )
 
 
